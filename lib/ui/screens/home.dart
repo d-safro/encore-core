@@ -198,7 +198,7 @@ class _QuickPills extends ConsumerWidget {
                 }
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.only(left: 8, right: 10),
                 child: Row(
                   children: [
                     Container(
@@ -210,7 +210,7 @@ class _QuickPills extends ConsumerWidget {
                       ),
                       child: Icon(icon, size: 18, color: cs.primary),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         label,
@@ -232,8 +232,19 @@ class _QuickPills extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: LayoutBuilder(
         builder: (context, box) {
-          // a phone: two across; wider: three; a wide desktop window: all six in one row
-          final columns = box.maxWidth >= 900 ? 6 : (box.maxWidth >= 560 ? 3 : 2);
+          // a phone: two across; wider: three; all in one row when every label fits there on one line (else
+          // "Continue here" wraps onto two lines in a tile half as wide as its neighbours need)
+          final style = t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15);
+          final scaler = MediaQuery.textScalerOf(context);
+          var widest = 0.0;
+          for (final it in items) {
+            final tp = TextPainter(text: TextSpan(text: it.$2, style: style), textDirection: TextDirection.ltr, textScaler: scaler)
+              ..layout();
+            widest = widest > tp.width ? widest : tp.width;
+            tp.dispose();
+          }
+          final need = items.length * (8 + 32 + 8 + widest + 10) + (items.length - 1) * 8;
+          final columns = box.maxWidth >= need ? items.length : (box.maxWidth >= 560 ? 3 : 2);
           return GridView(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,

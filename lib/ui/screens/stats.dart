@@ -190,20 +190,14 @@ class _Body extends StatelessWidget {
             height: 172,
             children: [
               for (final (a, plays, _) in s.artists.take(20))
-                InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                ArtistCircleCard(
+                  name: a.name,
+                  cover: a.coverArt,
+                  size: 104,
+                  artist: a.name,
+                  artistImage: true,
+                  subtitle: plural(plays, 'play'),
                   onTap: a.id.isEmpty ? null : () => context.push('/artist/${a.id}'),
-                  child: SizedBox(
-                    width: 112,
-                    child: Column(
-                      children: [
-                        Cover(a.coverArt, size: 104, circle: true, icon: Icons.person, artist: a.name, artistImage: true),
-                        const SizedBox(height: 8),
-                        Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
-                        Text(plural(plays, 'play'), style: t.bodySmall),
-                      ],
-                    ),
-                  ),
                 ),
             ],
           ),

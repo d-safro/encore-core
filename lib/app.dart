@@ -484,6 +484,20 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
       // desktop: a clear gray under the mouse on anything clickable (rows, sidebar, buttons)
       hoverColor: isDesktop ? cs.onSurface.withValues(alpha: 0.09) : null,
       splashFactory: InkSparkle.splashFactory,
+      // desktop: a thin, quiet scrollbar with no track (Flutter's own is thick and has a gray track over the page's
+      // right edge); a little thicker while the mouse is on it
+      scrollbarTheme: isDesktop
+          ? ScrollbarThemeData(
+              thickness: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.hovered) ? 8 : 5),
+              radius: const Radius.circular(4),
+              crossAxisMargin: 2,
+              mainAxisMargin: 4,
+              trackVisibility: const WidgetStatePropertyAll(false),
+              thumbColor: WidgetStateProperty.resolveWith(
+                (s) => cs.onSurface.withValues(alpha: s.contains(WidgetState.dragged) || s.contains(WidgetState.hovered) ? 0.4 : 0.22),
+              ),
+            )
+          : null,
       appBarTheme: AppBarTheme(
         backgroundColor: cs.surface,
         surfaceTintColor: Colors.transparent,

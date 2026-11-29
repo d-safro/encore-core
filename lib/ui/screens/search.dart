@@ -324,30 +324,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (artists.isNotEmpty)
             Shelf(
               title: 'Artists',
-              height: 150,
+              height: 160,
               children: [
                 for (final a in artists)
-                  SizedBox(
-                    width: 110,
-                    child: InkWell(
-                      onTap: () {
-                        remember();
-                        addRecent(RecentItem('artist', a.id, a.name, subtitle: 'Artist', cover: a.coverArt));
-                        context.push('/artist/${a.id}');
-                      },
-                      child: Column(
-                        children: [
-                          Stack(
-                            children: [
-                              Cover(a.coverArt, size: 96, circle: true, icon: Icons.person),
-                              if (a.isLookup) Positioned(right: 0, top: 0, child: LookupBadge(a.lookup)),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(a.name, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis),
-                        ],
-                      ),
-                    ),
+                  ArtistCircleCard(
+                    name: a.name,
+                    cover: a.coverArt,
+                    badge: a.isLookup ? LookupBadge(a.lookup) : null,
+                    onTap: () {
+                      remember();
+                      addRecent(RecentItem('artist', a.id, a.name, subtitle: 'Artist', cover: a.coverArt));
+                      context.push('/artist/${a.id}');
+                    },
                   ),
               ],
             ),

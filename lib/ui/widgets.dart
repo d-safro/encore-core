@@ -259,31 +259,35 @@ class ArtBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
+    // clipped: a blur paints past its box, and the header's would run on as a lighter band under the row below
+    // it (the play buttons), and under the bar once the page is scrolled
     return SizedBox(
       height: height,
       width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
-            child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  bg.withValues(alpha: strength),
-                  bg.withValues(alpha: 0.85),
-                  bg,
-                ],
-                stops: const [0, 0.7, 1],
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
+              child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    bg.withValues(alpha: strength),
+                    bg.withValues(alpha: 0.85),
+                    bg,
+                  ],
+                  stops: const [0, 0.7, 1],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -551,6 +555,66 @@ class SongTile extends ConsumerWidget {
     // desktop: drag songs onto the queue, Liked songs or a playlist in the sidebar
     if (isDesktop && queueIndex == null && !song.isLookup) tile = songDragSource(songs: [song], child: tile);
     return tile;
+  }
+}
+
+/// An artist on a shelf (similar artists, search, your top artists): a round picture with the name under it, and
+/// the same rounded hover highlight as an album card.
+class ArtistCircleCard extends StatelessWidget {
+  const ArtistCircleCard({
+    super.key,
+    required this.name,
+    required this.cover,
+    this.onTap,
+    this.subtitle,
+    this.badge,
+    this.size = 96,
+    this.artist = '',
+    this.artistImage = false,
+  });
+  final String name, cover, artist;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final Widget? badge; // in the picture's corner (⬇)
+  final double size;
+  final bool artistImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return SizedBox(
+      width: size + 14,
+      child: Tappable(
+        onTap: onTap,
+        radius: 14,
+        outset: 6,
+        child: Column(
+          children: [
+            Stack(
+              children: [
+                Cover(cover, size: size, circle: true, icon: Icons.person_outline, artist: artist, artistImage: artistImage),
+                if (badge != null) Positioned(right: 0, top: 0, child: badge!),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              name,
+              maxLines: subtitle == null ? 2 : 1,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (subtitle != null)
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

@@ -204,6 +204,8 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(albumProvider(widget.id)),
           child: ListView(
+            // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
+            padding: EdgeInsets.zero,
             children: [
               _Header(
                 cover: a.coverArt,
@@ -447,6 +449,8 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
         }
 
         return ListView(
+          // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
+          padding: EdgeInsets.zero,
           children: [
             _Header(
               cover: a.coverArt,
@@ -549,39 +553,20 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               AsyncData(:final value) when value.isNotEmpty => [
                 Shelf(
                   title: 'Sounds like',
-                  height: 150,
+                  height: 160,
                   children: [
                     for (final s in value)
-                      SizedBox(
-                        width: 110,
-                        child: InkWell(
-                          onTap: () async {
-                            final hit = s.id.isNotEmpty
-                                ? s
-                                : (await ref.read(repoProvider).search(s.name)).artists.firstOrNull;
-                            if (hit != null && context.mounted) context.push('/artist/${hit.id}');
-                          },
-                          child: Column(
-                            children: [
-                              Cover(
-                                'ar-${s.id}',
-                                size: 96,
-                                circle: true,
-                                icon: Icons.person_outline,
-                                artist: s.name,
-                                artistImage: true,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                s.name,
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
+                      ArtistCircleCard(
+                        name: s.name,
+                        cover: 'ar-${s.id}',
+                        artist: s.name,
+                        artistImage: true,
+                        onTap: () async {
+                          final hit = s.id.isNotEmpty
+                              ? s
+                              : (await ref.read(repoProvider).search(s.name)).artists.firstOrNull;
+                          if (hit != null && context.mounted) context.push('/artist/${hit.id}');
+                        },
                       ),
                   ],
                 ),
@@ -590,28 +575,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
             },
             if ((info.value?.similar ?? const []).isNotEmpty)
               Shelf(
-                title: 'Similar artists (Last.fm)',
-                height: 150,
+                title: 'Similar artists',
+                height: 160,
                 children: [
                   for (final s in info.value!.similar)
-                    SizedBox(
-                      width: 110,
-                      child: InkWell(
-                        onTap: s.id.isEmpty ? null : () => context.push('/artist/${s.id}'),
-                        child: Column(
-                          children: [
-                            Cover(s.coverArt, size: 96, circle: true, icon: Icons.person),
-                            const SizedBox(height: 6),
-                            Text(
-                              s.name,
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
+                    ArtistCircleCard(
+                      name: s.name,
+                      cover: s.coverArt,
+                      onTap: s.id.isEmpty ? null : () => context.push('/artist/${s.id}'),
                     ),
                 ],
               ),
@@ -799,6 +770,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(playlistProvider(widget.id)),
           child: LazyListView(
+            padding: EdgeInsets.zero, // the header's art runs under the see-through bar (as on an album)
             header: [
               _Header(
                 cover: shownPlaylistCover(mine, p.coverArt),
