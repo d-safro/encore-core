@@ -487,6 +487,7 @@ class _PlaylistsTab extends ConsumerWidget {
                     pin: LibraryPin('playlist', p.id, p.name, cover: p.coverArt, subtitle: 'Playlist'),
                   ),
                 )),
+              ..._likedAlbumRows(context, ref),
               const SizedBox(height: 88),
             ],
           ),
@@ -674,6 +675,20 @@ class _PlaylistGrid extends ConsumerWidget {
             pin: pinOf(p),
           ),
         ),
+      for (final a in _likedAlbums(ref))
+        card(
+          cover: Cover(a.coverArt, size: double.infinity, radius: 14, icon: Icons.album_outlined),
+          title: a.name,
+          subtitle: _albumLine(a),
+          onTap: () => context.push('/album/${a.id}'),
+          onMenu: () => showCollectionMenu(
+            context,
+            ref,
+            a.name,
+            () async => (await ref.read(repoProvider).album(a.id)).songs,
+            pin: _albumPin(a),
+          ),
+        ),
     ];
     return CustomScrollView(
       slivers: [
@@ -694,6 +709,39 @@ class _PlaylistGrid extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Albums you hearted, newest first, like Spotify's saved albums: listed in the Library below your playlists
+/// (hearting an album doesn't put its songs in Liked songs). Pinned ones are shown with the pins instead.
+List<Album> _likedAlbums(WidgetRef ref) {
+  final pins = ref.watch(libraryPinsProvider);
+  final albums = ref.watch(starredProvider).value?.albums ?? const <Album>[];
+  return [for (final a in albums) if (!pins.any((x) => x.kind == 'album' && x.id == a.id)) a];
+}
+
+String _albumLine(Album a) => a.artist.isEmpty ? 'Album' : 'Album · ${a.artist}';
+
+LibraryPin _albumPin(Album a) => LibraryPin('album', a.id, a.name, cover: a.coverArt, subtitle: _albumLine(a));
+
+List<Widget> _likedAlbumRows(BuildContext context, WidgetRef ref) {
+  final albums = _likedAlbums(ref);
+  if (albums.isEmpty) return const [];
+  Future<List<Song>> songs(Album a) async => (await ref.read(repoProvider).album(a.id)).songs;
+  return [
+    const SectionTitle('Albums'),
+    for (final a in albums)
+      GestureDetector(
+        onSecondaryTap: () => showCollectionMenu(context, ref, a.name, () => songs(a), pin: _albumPin(a)),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          leading: Cover(a.coverArt, size: 54, icon: Icons.album_outlined),
+          title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall),
+          subtitle: Text(_albumLine(a), maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () => context.push('/album/${a.id}'),
+          onLongPress: () => showCollectionMenu(context, ref, a.name, () => songs(a), pin: _albumPin(a)),
+        ),
+      ),
+  ];
 }
 
 /// A pinned playlist's cover as the server has it now (the pin keeps the one it had when pinned).
