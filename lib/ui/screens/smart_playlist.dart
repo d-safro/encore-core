@@ -128,6 +128,7 @@ Future<void> showNewPlaylistSheet(BuildContext context, WidgetRef ref) async {
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
+    menu: true, // desktop: drops down from the New playlist button (a dialog floated over the tabs)
     builder: (ctx) => SafeArea(
       child: SingleChildScrollView(
         child: Column(
@@ -143,7 +144,7 @@ Future<void> showNewPlaylistSheet(BuildContext context, WidgetRef ref) async {
             ListTile(
               leading: const Icon(Icons.auto_awesome_motion_rounded),
               title: const Text('Smart playlist'),
-              subtitle: const Text('Fills itself from rules you set, and stays up to date'),
+              subtitle: const Text('Fills itself by your rules, always up to date'),
               onTap: () => Navigator.pop(ctx, 'smart'),
             ),
             ListTile(

@@ -238,8 +238,11 @@ class ScrollTitle {
 
 /// For pages whose header art runs under the app bar: see-through at the top, solid once the list is
 /// scrolled under it (so the back button never floats over song titles).
+/// Desktop: the page's own colour, so it reads as one bar with the window's top bar above it (a lighter band
+/// there looked like a second bar stacked under the first).
 WidgetStateColor overArtBar(BuildContext context) {
-  final c = Theme.of(context).colorScheme.surfaceContainer;
+  final cs = Theme.of(context).colorScheme;
+  final c = isDesktop ? cs.surface : cs.surfaceContainer;
   return WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? c : Colors.transparent);
 }
 
@@ -259,31 +262,35 @@ class ArtBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
+    // clipped: a blur paints past its box, and the header's would run on as a lighter band under the row below
+    // it (the play buttons), and under the bar once the page is scrolled
     return SizedBox(
       height: height,
       width: double.infinity,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
-            child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  bg.withValues(alpha: strength),
-                  bg.withValues(alpha: 0.85),
-                  bg,
-                ],
-                stops: const [0, 0.7, 1],
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
+              child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    bg.withValues(alpha: strength),
+                    bg.withValues(alpha: 0.85),
+                    bg,
+                  ],
+                  stops: const [0, 0.7, 1],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -403,17 +410,22 @@ class SongTile extends ConsumerWidget {
             }
           };
     void menu() => showSongMenu(context, ref, song, queueIndex: queueIndex);
+    // desktop: the hover highlight is a rounded row set in from the panel's edges (the content stays where it
+    // was: the row's own padding is that much smaller)
+    const inset = 8.0;
+    final edge = isDesktop ? inset : 0.0;
     Widget tile = InkWell(
       onTap: play,
       onSecondaryTap: menu,
       onLongPress: menu,
+      borderRadius: isDesktop ? BorderRadius.circular(8) : null,
       // desktop, a wide list: a table row (title and artist, album, length); else the phone's row
       child: LayoutBuilder(
-        builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth >= 760
+        builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
                 hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex)
             : Padding(
-        padding: EdgeInsets.fromLTRB(16, compact ? 2 : 6, 4, compact ? 2 : 6),
+        padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
           children: [
             if (showTrack)
@@ -521,7 +533,7 @@ class SongTile extends ConsumerWidget {
                       ),
                     IconButton(
                       tooltip: 'More',
-                      icon: Icon(Icons.more_vert_rounded, color: cs.onSurfaceVariant),
+                      icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
                       onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex),
                     ),
                   ],
@@ -531,6 +543,7 @@ class SongTile extends ConsumerWidget {
       ),
       ),
     );
+    if (isDesktop) tile = Padding(padding: const EdgeInsets.symmetric(horizontal: inset), child: tile);
     // a screen reader hears the row as one item ("title, artist, length, playing, downloaded, liked") with the
     // row's buttons as actions, instead of every link and icon on its own
     tile = Semantics(
@@ -551,6 +564,91 @@ class SongTile extends ConsumerWidget {
     // desktop: drag songs onto the queue, Liked songs or a playlist in the sidebar
     if (isDesktop && queueIndex == null && !song.isLookup) tile = songDragSource(songs: [song], child: tile);
     return tile;
+  }
+}
+
+/// Desktop: a control that would stretch across a wide window (a segmented choice, a wide button) keeps a
+/// sensible width, on the left in line with the page; a phone is narrow anyway, so nothing changes there.
+class DesktopWidth extends StatelessWidget {
+  const DesktopWidth({super.key, required this.child, this.max = 520});
+  final Widget child;
+  final double max;
+  @override
+  Widget build(BuildContext context) => isDesktop
+      ? Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child))
+      : child;
+}
+
+/// Desktop: a page that would otherwise run across the whole window (a list with nothing beside it) as a centred,
+/// readable column; [on] false (or a phone) leaves it as it is.
+class DesktopColumn extends StatelessWidget {
+  const DesktopColumn({super.key, required this.child, this.on = true, this.max = 860});
+  final Widget child;
+  final bool on;
+  final double max;
+  @override
+  Widget build(BuildContext context) => isDesktop && on
+      ? Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child))
+      : child;
+}
+
+/// An artist on a shelf (similar artists, search, your top artists): a round picture with the name under it, and
+/// the same rounded hover highlight as an album card.
+class ArtistCircleCard extends StatelessWidget {
+  const ArtistCircleCard({
+    super.key,
+    required this.name,
+    required this.cover,
+    this.onTap,
+    this.subtitle,
+    this.badge,
+    this.size = 96,
+    this.artist = '',
+    this.artistImage = false,
+  });
+  final String name, cover, artist;
+  final String? subtitle;
+  final VoidCallback? onTap;
+  final Widget? badge; // in the picture's corner (⬇)
+  final double size;
+  final bool artistImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return SizedBox(
+      width: size + 14,
+      child: Tappable(
+        onTap: onTap,
+        radius: 14,
+        outset: 6,
+        child: Column(
+          children: [
+            Stack(
+              children: [
+                Cover(cover, size: size, circle: true, icon: Icons.person_outline, artist: artist, artistImage: artistImage),
+                if (badge != null) Positioned(right: 0, top: 0, child: badge!),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              name,
+              maxLines: subtitle == null ? 2 : 1,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            if (subtitle != null)
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1259,7 +1357,7 @@ class SongTableHeader extends StatelessWidget {
           ? const SizedBox.shrink()
           : Container(
               margin: const EdgeInsets.fromLTRB(0, 0, 0, 4),
-              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 6), // the rows' columns (see SongTile's inset)
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5))),
               ),
@@ -1329,7 +1427,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+        padding: const EdgeInsets.fromLTRB(8, 4, 0, 4), // + SongTile's 8 each side (its rounded hover)
         child: Row(
           children: [
             if (widget.showTrack)

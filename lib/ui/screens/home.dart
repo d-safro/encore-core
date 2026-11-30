@@ -177,7 +177,8 @@ class _QuickPills extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final look = AppLook.of(context);
-    Widget tile((IconData, String, String, Future<void> Function()) it) {
+    // fit: as wide as its label (desktop's row of chips), else it fills its grid cell
+    Widget tile((IconData, String, String, Future<void> Function()) it, {bool fit = false}) {
       final (icon, label, full, go) = it;
       return Semantics(
         button: true,
@@ -198,8 +199,9 @@ class _QuickPills extends ConsumerWidget {
                 }
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: EdgeInsets.only(left: 8, right: fit ? 14 : 10),
                 child: Row(
+                  mainAxisSize: fit ? MainAxisSize.min : MainAxisSize.max,
                   children: [
                     Container(
                       width: 32,
@@ -210,15 +212,18 @@ class _QuickPills extends ConsumerWidget {
                       ),
                       child: Icon(icon, size: 18, color: cs.primary),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 2, // a narrow tile wraps "Continue here" rather than cutting it off
-                        overflow: TextOverflow.ellipsis,
-                        style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15),
+                    const SizedBox(width: 8),
+                    if (fit)
+                      Text(label, maxLines: 1, style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15))
+                    else
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 2, // a narrow tile wraps "Continue here" rather than cutting it off
+                          overflow: TextOverflow.ellipsis,
+                          style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -228,12 +233,35 @@ class _QuickPills extends ConsumerWidget {
       );
     }
 
+    // desktop: a row of chips as wide as their labels, wrapping when the window is narrow (a grid of its own
+    // didn't line up with the album tiles' columns under it)
+    if (isDesktop) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [for (final it in items) SizedBox(height: 48, child: tile(it, fit: true))],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: LayoutBuilder(
         builder: (context, box) {
-          // a phone: two across; wider: three; a wide desktop window: all six in one row
-          final columns = box.maxWidth >= 900 ? 6 : (box.maxWidth >= 560 ? 3 : 2);
+          // a phone: two across; wider: three; all in one row when every label fits there on one line (else
+          // "Continue here" wraps onto two lines in a tile half as wide as its neighbours need)
+          final style = t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15);
+          final scaler = MediaQuery.textScalerOf(context);
+          var widest = 0.0;
+          for (final it in items) {
+            final tp = TextPainter(text: TextSpan(text: it.$2, style: style), textDirection: TextDirection.ltr, textScaler: scaler)
+              ..layout();
+            widest = widest > tp.width ? widest : tp.width;
+            tp.dispose();
+          }
+          final need = items.length * (8 + 32 + 8 + widest + 10) + (items.length - 1) * 8;
+          final columns = box.maxWidth >= need ? items.length : (box.maxWidth >= 560 ? 3 : 2);
           return GridView(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,

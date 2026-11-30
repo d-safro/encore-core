@@ -122,10 +122,13 @@ class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
             style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.upload_file_rounded),
-            label: Text(_lists.isEmpty ? 'Choose the file' : 'Choose another file'),
-            onPressed: _matching || _making ? null : _pick,
+          DesktopWidth(
+            max: 280,
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.upload_file_rounded),
+              label: Text(_lists.isEmpty ? 'Choose the file' : 'Choose another file'),
+              onPressed: _matching || _making ? null : _pick,
+            ),
           ),
           if (_problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_problem!)),
           for (final l in _lists) ...[

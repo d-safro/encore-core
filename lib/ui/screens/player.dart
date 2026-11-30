@@ -265,7 +265,7 @@ class _TopBar extends ConsumerWidget {
           ),
           IconButton(
             tooltip: 'More',
-            icon: const Icon(Icons.more_vert_rounded),
+            icon: const Icon(Icons.more_horiz_rounded),
             onPressed: s == null
                 ? null
                 : () async {
@@ -1126,8 +1126,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 onTap: line.start == null ? null : () => audioHandler.seek(line.start!),
                 // hold a line: a picture of it to share (lyric_card.dart)
                 onLongPress: line.text.trim().isEmpty ? null : () => showLyricCard(context, widget.song, l.lines, i),
+                // more room between lines than inside a line that wraps, so a wrapped line reads as one
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1136,6 +1137,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                         style: (l.synced ? (widget.compact ? t.titleMedium! : t.titleLarge!) : t.bodyLarge!).copyWith(
                           color: !l.synced || active ? cs.onSurface : cs.onSurface.withValues(alpha: 0.45),
                           fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          height: 1.2,
                         ),
                         child: Text(line.text.isEmpty ? '♪' : line.text),
                       ),
@@ -1292,6 +1294,27 @@ class QueueScreen extends ConsumerWidget {
     final songs = audioHandler.songs;
     final online = ref.watch(repoProvider).online;
     final remaining = songs.skip(current).fold<int>(0, (n, s) => n + (s.duration ?? 0));
+    // the whole window on a desktop: the buttons go in the column with the songs, not at the window's far edge
+    final inColumn = isDesktop && !embedded;
+    final actions = <Widget>[
+      if (online && songs.isNotEmpty)
+        IconButton(
+          tooltip: 'Save as playlist',
+          icon: const Icon(Icons.playlist_add),
+          // autoplay's songs aren't yours: they're left out
+          onPressed: () => addToPlaylist(context, ref, songs.where((s) => !audioHandler.isAutoplay(s.id)).toList()),
+        ),
+      IconButton(
+        tooltip: 'Clear',
+        icon: const Icon(Icons.clear_all),
+        onPressed: () async {
+          if (await confirm(context, 'Clear the queue?', 'This stops playback.', ok: 'Clear')) {
+            await audioHandler.clearQueue();
+            if (context.mounted && !embedded) context.pop();
+          }
+        },
+      ),
+    ];
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: !embedded,
@@ -1307,27 +1330,12 @@ class QueueScreen extends ConsumerWidget {
         toolbarHeight: embedded ? 60 : null,
         titleTextStyle: embedded ? Theme.of(context).textTheme.titleSmall : null,
         title: Text('Queue · ${nSongs(songs.length)}'),
-        actions: [
-          if (online && songs.isNotEmpty)
-            IconButton(
-              tooltip: 'Save as playlist',
-              icon: const Icon(Icons.playlist_add),
-              // autoplay's songs aren't yours: they're left out
-              onPressed: () => addToPlaylist(context, ref, songs.where((s) => !audioHandler.isAutoplay(s.id)).toList()),
-            ),
-          IconButton(
-            tooltip: 'Clear',
-            icon: const Icon(Icons.clear_all),
-            onPressed: () async {
-              if (await confirm(context, 'Clear the queue?', 'This stops playback.', ok: 'Clear')) {
-                await audioHandler.clearQueue();
-                if (context.mounted && !embedded) context.pop();
-              }
-            },
-          ),
-        ],
+        actions: inColumn ? null : actions,
       ),
-      body: Column(
+      // the whole window (the full-screen player's Queue on a desktop): a readable column, not rows 1,500 px wide
+      body: DesktopColumn(
+        on: !embedded,
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -1347,6 +1355,7 @@ class QueueScreen extends ConsumerWidget {
                     );
                   },
                 ),
+                if (inColumn) ...[const SizedBox(width: 8), ...actions],
               ],
             ),
           ),
@@ -1405,6 +1414,7 @@ class QueueScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

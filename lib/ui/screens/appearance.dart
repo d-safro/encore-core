@@ -41,12 +41,14 @@ class AppearanceScreen extends ConsumerWidget {
           title: Text(title),
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: SegmentedButton<T>(
-              showSelectedIcon: false,
-              style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded), // 48 dp to touch (compact was 40)
-              segments: [for (final e in options.entries) ButtonSegment(value: e.key, label: Text(e.value))],
-              selected: {selected},
-              onSelectionChanged: (v) => onChanged(v.first),
+            child: DesktopWidth(
+              child: SegmentedButton<T>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded), // 48 dp to touch (compact was 40)
+                segments: [for (final e in options.entries) ButtonSegment(value: e.key, label: Text(e.value))],
+                selected: {selected},
+                onSelectionChanged: (v) => onChanged(v.first),
+              ),
             ),
           ),
         );
@@ -99,16 +101,18 @@ class AppearanceScreen extends ConsumerWidget {
             title: const Text('Colours from'),
             subtitle: Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: SegmentedButton<ThemeSource>(
-                showSelectedIcon: false,
-                style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded), // 48 dp to touch (compact was 40)
-                segments: const [
-                  ButtonSegment(value: ThemeSource.wallpaper, label: Text('Wallpaper')),
-                  ButtonSegment(value: ThemeSource.albumArt, label: Text('Album art')),
-                  ButtonSegment(value: ThemeSource.fixed, label: Text('Pick')),
-                ],
-                selected: {s.themeSource},
-                onSelectionChanged: (v) => set('themeSource', v.first.name),
+              child: DesktopWidth(
+                child: SegmentedButton<ThemeSource>(
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded), // 48 dp to touch (compact was 40)
+                  segments: const [
+                    ButtonSegment(value: ThemeSource.wallpaper, label: Text('Wallpaper')),
+                    ButtonSegment(value: ThemeSource.albumArt, label: Text('Album art')),
+                    ButtonSegment(value: ThemeSource.fixed, label: Text('Pick')),
+                  ],
+                  selected: {s.themeSource},
+                  onSelectionChanged: (v) => set('themeSource', v.first.name),
+                ),
               ),
             ),
           ),

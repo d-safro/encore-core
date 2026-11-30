@@ -869,7 +869,18 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   ),
                 ),
                 Expanded(
-                  child: Row(
+                  // faders, as on a mixing desk: one even track (Material's fill from the bottom made 0 dB look
+                  // half turned up), the knob shows the level; not spread across a wide window
+                  child: DesktopColumn(
+                    max: 720,
+                    child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackShape: const RoundedRectSliderTrackShape(),
+                      activeTrackColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16),
+                      inactiveTrackColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16),
+                      trackHeight: 4,
+                    ),
+                    child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       for (final b in p.bands)
@@ -879,7 +890,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                             children: [
                               Text(
                                 '${(snap.data ?? b.gain).toStringAsFixed(1)} dB',
-                                style: Theme.of(ctx).textTheme.labelSmall,
+                                style: Theme.of(ctx).textTheme.labelMedium,
                               ),
                               Expanded(
                                 child: RotatedBox(
@@ -903,6 +914,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                           ),
                         ),
                     ],
+                  ),
+                    ),
                   ),
                 ),
               ],
@@ -991,11 +1004,12 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             footer: const [SizedBox(height: 24)],
             header: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${nSongs(list.length)} on this $deviceWord', style: t.headlineSmall),
+                    // (smaller than the page's title above it, and in line with it)
+                    Text('${nSongs(list.length)} on this $deviceWord', style: t.titleMedium),
                     FutureBuilder(
                       future: _covers,
                       builder: (_, pics) => Text(
@@ -1457,6 +1471,25 @@ class _WithIndex extends StatefulWidget {
 
 class _WithIndexState extends State<_WithIndex> {
   List<(String, GlobalKey)> _shown = const [];
+  String? _current; // the section you're reading: marked in the index
+  final _row = GlobalKey();
+
+  /// The section at the top of the page now (the last whose title has scrolled up to near the top), or, at the
+  /// very bottom, the last one in view (a short last section never reaches the top).
+  void _follow(ScrollMetrics m) {
+    final row = _row.currentContext?.findRenderObject();
+    if (row is! RenderBox || !row.attached) return;
+    final top = row.localToGlobal(Offset.zero).dy;
+    String? cur;
+    for (final (name, key) in _shown) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final y = box.localToGlobal(Offset.zero).dy - top;
+      if (y <= 120 || (m.extentAfter < 1 && y < m.viewportDimension - 80)) cur = name;
+    }
+    cur ??= _shown.isEmpty ? null : _shown.first.$1;
+    if (cur != _current) setState(() => _current = cur);
+  }
 
   /// The sections on the page now, top to bottom (they're known once the page is laid out).
   void _look() {
@@ -1481,10 +1514,11 @@ class _WithIndexState extends State<_WithIndex> {
         if (box.maxWidth < 1000) return widget.child;
         WidgetsBinding.instance.addPostFrameCallback((_) => _look()); // sections come and go (Your mixes loads)
         return Row(
+          key: _row,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 200,
+              width: 232, // "Repertoire · Your mixes" on one line
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 24, 8, 16),
                 children: [
@@ -1492,7 +1526,8 @@ class _WithIndexState extends State<_WithIndex> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 1),
                       child: Material(
-                        type: MaterialType.transparency,
+                        color: name == (_current ?? _shown.first.$1) ? cs.surfaceContainerHighest : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(8),
                           onTap: () {
@@ -1501,7 +1536,12 @@ class _WithIndexState extends State<_WithIndex> {
                           },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: Text(name, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+                            child: Text(
+                              name,
+                              style: name == (_current ?? _shown.first.$1)
+                                  ? t.labelLarge?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w600)
+                                  : t.labelLarge?.copyWith(color: cs.onSurfaceVariant),
+                            ),
                           ),
                         ),
                       ),
@@ -1509,7 +1549,19 @@ class _WithIndexState extends State<_WithIndex> {
                 ],
               ),
             ),
-            Expanded(child: widget.child),
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  // after the frame: the sections' places are only updated when the list lays out again
+                  if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                    final m = n.metrics;
+                    WidgetsBinding.instance.addPostFrameCallback((_) => _follow(m));
+                  }
+                  return false;
+                },
+                child: widget.child,
+              ),
+            ),
           ],
         );
       },

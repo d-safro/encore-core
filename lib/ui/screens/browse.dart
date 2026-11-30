@@ -204,6 +204,8 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(albumProvider(widget.id)),
           child: ListView(
+            // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
+            padding: EdgeInsets.zero,
             children: [
               _Header(
                 cover: a.coverArt,
@@ -275,7 +277,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
                       ),
                     IconButton(
                       tooltip: 'More',
-                      icon: const Icon(Icons.more_vert_rounded),
+                      icon: const Icon(Icons.more_horiz_rounded),
                       onPressed: () => showCollectionMenu(
                         context,
                         ref,
@@ -447,6 +449,8 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
         }
 
         return ListView(
+          // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
+          padding: EdgeInsets.zero,
           children: [
             _Header(
               cover: a.coverArt,
@@ -549,39 +553,20 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               AsyncData(:final value) when value.isNotEmpty => [
                 Shelf(
                   title: 'Sounds like',
-                  height: 150,
+                  height: 160,
                   children: [
                     for (final s in value)
-                      SizedBox(
-                        width: 110,
-                        child: InkWell(
-                          onTap: () async {
-                            final hit = s.id.isNotEmpty
-                                ? s
-                                : (await ref.read(repoProvider).search(s.name)).artists.firstOrNull;
-                            if (hit != null && context.mounted) context.push('/artist/${hit.id}');
-                          },
-                          child: Column(
-                            children: [
-                              Cover(
-                                'ar-${s.id}',
-                                size: 96,
-                                circle: true,
-                                icon: Icons.person_outline,
-                                artist: s.name,
-                                artistImage: true,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                s.name,
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                                style: t.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
+                      ArtistCircleCard(
+                        name: s.name,
+                        cover: 'ar-${s.id}',
+                        artist: s.name,
+                        artistImage: true,
+                        onTap: () async {
+                          final hit = s.id.isNotEmpty
+                              ? s
+                              : (await ref.read(repoProvider).search(s.name)).artists.firstOrNull;
+                          if (hit != null && context.mounted) context.push('/artist/${hit.id}');
+                        },
                       ),
                   ],
                 ),
@@ -590,28 +575,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
             },
             if ((info.value?.similar ?? const []).isNotEmpty)
               Shelf(
-                title: 'Similar artists (Last.fm)',
-                height: 150,
+                title: 'Similar artists',
+                height: 160,
                 children: [
                   for (final s in info.value!.similar)
-                    SizedBox(
-                      width: 110,
-                      child: InkWell(
-                        onTap: s.id.isEmpty ? null : () => context.push('/artist/${s.id}'),
-                        child: Column(
-                          children: [
-                            Cover(s.coverArt, size: 96, circle: true, icon: Icons.person),
-                            const SizedBox(height: 6),
-                            Text(
-                              s.name,
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
+                    ArtistCircleCard(
+                      name: s.name,
+                      cover: s.coverArt,
+                      onTap: s.id.isEmpty ? null : () => context.push('/artist/${s.id}'),
                     ),
                 ],
               ),
@@ -799,6 +770,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(playlistProvider(widget.id)),
           child: LazyListView(
+            padding: EdgeInsets.zero, // the header's art runs under the see-through bar (as on an album)
             header: [
               _Header(
                 cover: shownPlaylistCover(mine, p.coverArt),
@@ -853,6 +825,19 @@ class GenreScreen extends ConsumerWidget {
         header: [
           PlayButtons(
             source: 'genre:$name',
+            // what's in it, beside the buttons (the row was empty on the left)
+            leading: [
+              if (_counts(albums.value?.where((a) => !a.isLookup).length, songs.value?.length) case final c?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    c,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
             onPlay: () async => audioHandler.playSongs(
               await ref.read(repoProvider).randomSongs(size: 200, genre: name),
               source: 'genre:$name',
@@ -882,6 +867,12 @@ class GenreScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+String? _counts(int? albums, int? songs) {
+  String n(int c, String one) => '$c $one${c == 1 ? '' : 's'}';
+  final parts = [if (albums != null && albums > 0) n(albums, 'album'), if (songs != null && songs > 0) n(songs, 'song')];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 // ── Folders (browse the music folders as they are on the server) ──
@@ -956,12 +947,8 @@ class RadioScreen extends ConsumerWidget {
 
   static Widget art(String streamUrl, {double size = 48}) {
     final pic = stationArt(streamUrl);
-    final fallback = Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      child: Icon(Icons.radio_rounded, size: size * 0.5),
-    );
+    // no picture: the same tile as a song or podcast without one (a bare icon didn't line up with them)
+    final fallback = Cover('', size: size, radius: 8, icon: Icons.radio_rounded);
     if (pic == null) return fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
@@ -1069,7 +1056,7 @@ class RadioScreen extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => _menu(context, ref, r)),
+                  trailing: IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => _menu(context, ref, r)),
                   onLongPress: () => _menu(context, ref, r),
                   onTap: () {
                     final pic = stationArt(r.streamUrl);
