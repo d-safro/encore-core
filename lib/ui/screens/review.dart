@@ -50,11 +50,25 @@ class ReviewScreen extends ConsumerWidget {
         error: (e, _) => _Message('$e', onClose: () => context.pop()),
         data: (v) => v.isEmpty
             ? _Message('No plays in ${reviewTitle(period, offset)} yet', onClose: () => context.pop())
-            : _Story(review: v, title: reviewTitle(period, offset)),
+            : _card(_Story(review: v, title: reviewTitle(period, offset))),
       ),
     );
   }
 }
+
+/// Desktop: the story as a portrait card in the middle of the window, as it is on a phone (stretched across a
+/// wide window, its few lines sat in a corner of an empty screen).
+Widget _card(Widget story) => isDesktop
+    ? Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ClipRRect(borderRadius: BorderRadius.circular(20), child: story),
+          ),
+        ),
+      )
+    : story;
 
 class _Message extends StatelessWidget {
   const _Message(this.text, {required this.onClose});
@@ -211,7 +225,8 @@ class _StoryState extends ConsumerState<_Story> with SingleTickerProviderStateMi
     final scheme = ref.watch(artSchemeProvider(art)).value ?? Theme.of(context).colorScheme;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapUp: (d) => _go(d.localPosition.dx < MediaQuery.sizeOf(context).width / 3 ? -1 : 1),
+      // (the story's own width: on a desktop it's a card narrower than the window)
+      onTapUp: (d) => _go(d.localPosition.dx < (context.size?.width ?? MediaQuery.sizeOf(context).width) / 3 ? -1 : 1),
       onLongPressStart: (_) => _timer.stop(),
       onLongPressEnd: (_) {
         if (_page < _cards.length - 1 && !MediaQuery.disableAnimationsOf(context)) _timer.forward();

@@ -238,8 +238,11 @@ class ScrollTitle {
 
 /// For pages whose header art runs under the app bar: see-through at the top, solid once the list is
 /// scrolled under it (so the back button never floats over song titles).
+/// Desktop: the page's own colour, so it reads as one bar with the window's top bar above it (a lighter band
+/// there looked like a second bar stacked under the first).
 WidgetStateColor overArtBar(BuildContext context) {
-  final c = Theme.of(context).colorScheme.surfaceContainer;
+  final cs = Theme.of(context).colorScheme;
+  final c = isDesktop ? cs.surface : cs.surfaceContainer;
   return WidgetStateColor.resolveWith((s) => s.contains(WidgetState.scrolledUnder) ? c : Colors.transparent);
 }
 
@@ -525,7 +528,7 @@ class SongTile extends ConsumerWidget {
                       ),
                     IconButton(
                       tooltip: 'More',
-                      icon: Icon(Icons.more_vert_rounded, color: cs.onSurfaceVariant),
+                      icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
                       onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex),
                     ),
                   ],
@@ -556,6 +559,31 @@ class SongTile extends ConsumerWidget {
     if (isDesktop && queueIndex == null && !song.isLookup) tile = songDragSource(songs: [song], child: tile);
     return tile;
   }
+}
+
+/// Desktop: a control that would stretch across a wide window (a segmented choice, a wide button) keeps a
+/// sensible width, on the left in line with the page; a phone is narrow anyway, so nothing changes there.
+class DesktopWidth extends StatelessWidget {
+  const DesktopWidth({super.key, required this.child, this.max = 520});
+  final Widget child;
+  final double max;
+  @override
+  Widget build(BuildContext context) => isDesktop
+      ? Align(alignment: Alignment.centerLeft, child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child))
+      : child;
+}
+
+/// Desktop: a page that would otherwise run across the whole window (a list with nothing beside it) as a centred,
+/// readable column; [on] false (or a phone) leaves it as it is.
+class DesktopColumn extends StatelessWidget {
+  const DesktopColumn({super.key, required this.child, this.on = true, this.max = 860});
+  final Widget child;
+  final bool on;
+  final double max;
+  @override
+  Widget build(BuildContext context) => isDesktop && on
+      ? Center(child: ConstrainedBox(constraints: BoxConstraints(maxWidth: max), child: child))
+      : child;
 }
 
 /// An artist on a shelf (similar artists, search, your top artists): a round picture with the name under it, and

@@ -79,11 +79,13 @@ class _Tabs extends StatelessWidget {
   const _Tabs();
   @override
   Widget build(BuildContext context) {
-    const bar = TabBar(
+    final bar = TabBar(
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      padding: EdgeInsets.symmetric(horizontal: 8),
-      tabs: [
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      // desktop: the tab is in the address, so the sidebar shows where you are (Songs, Genres…) and back returns
+      onTap: isDesktop ? (i) => GoRouter.of(context).go('/library?tab=$i') : null,
+      tabs: const [
         Tab(text: 'Playlists', height: 36),
         Tab(text: 'Podcasts', height: 36),
         Tab(text: 'Albums', height: 36),
@@ -94,7 +96,7 @@ class _Tabs extends StatelessWidget {
       ],
     );
     // desktop: on the left under the title, like the rest of the page
-    return isDesktop ? const Align(alignment: Alignment.centerLeft, child: bar) : bar;
+    return isDesktop ? Align(alignment: Alignment.centerLeft, child: bar) : bar;
   }
 }
 
@@ -213,13 +215,15 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
           if (header != null) SliverToBoxAdapter(child: header),
           if (grid)
             SliverPadding(
-              padding: const EdgeInsets.all(8),
+              // desktop: the playlist grid's spacing (4 px left the cards' names running into each other) and its
+              // left edge, in line with the page title
+              padding: isDesktop ? const EdgeInsets.fromLTRB(16, 4, 16, 24) : const EdgeInsets.all(8),
               sliver: SliverGrid(
                 gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: AppLook.of(context).gridExtent,
                   childAspectRatio: 0.74,
-                  mainAxisSpacing: 4,
-                  crossAxisSpacing: 4,
+                  mainAxisSpacing: isDesktop ? 12 : 4,
+                  crossAxisSpacing: isDesktop ? 16 : 4,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (_, i) => AlbumCard(_albums[i], width: double.infinity),

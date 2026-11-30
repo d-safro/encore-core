@@ -431,13 +431,13 @@ class RequestTile extends ConsumerWidget {
             if (actions.isNotEmpty)
               IconButton(
                 tooltip: 'What to do with it',
-                icon: const Icon(Icons.more_vert_rounded),
+                icon: const Icon(Icons.more_horiz_rounded),
                 onPressed: () => showRequestActions(context, ref, r),
               )
             else if (here)
               IconButton(
                 tooltip: 'More',
-                icon: const Icon(Icons.more_vert_rounded),
+                icon: const Icon(Icons.more_horiz_rounded),
                 onPressed: () => _menu(context, ref),
               )
             else

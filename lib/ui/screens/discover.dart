@@ -86,7 +86,7 @@ class DiscoverScreen extends ConsumerWidget {
     }
     final title = SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16), // (in line with the cards under it)
         child: Text('Discover', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.8)),
       ),
     );

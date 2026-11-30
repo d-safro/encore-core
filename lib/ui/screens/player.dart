@@ -265,7 +265,7 @@ class _TopBar extends ConsumerWidget {
           ),
           IconButton(
             tooltip: 'More',
-            icon: const Icon(Icons.more_vert_rounded),
+            icon: const Icon(Icons.more_horiz_rounded),
             onPressed: s == null
                 ? null
                 : () async {
@@ -1327,7 +1327,10 @@ class QueueScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: Column(
+      // the whole window (the full-screen player's Queue on a desktop): a readable column, not rows 1,500 px wide
+      body: DesktopColumn(
+        on: !embedded,
+        child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -1405,6 +1408,7 @@ class QueueScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

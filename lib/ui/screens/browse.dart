@@ -277,7 +277,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
                       ),
                     IconButton(
                       tooltip: 'More',
-                      icon: const Icon(Icons.more_vert_rounded),
+                      icon: const Icon(Icons.more_horiz_rounded),
                       onPressed: () => showCollectionMenu(
                         context,
                         ref,
@@ -1041,7 +1041,7 @@ class RadioScreen extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => _menu(context, ref, r)),
+                  trailing: IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => _menu(context, ref, r)),
                   onLongPress: () => _menu(context, ref, r),
                   onTap: () {
                     final pic = stationArt(r.streamUrl);

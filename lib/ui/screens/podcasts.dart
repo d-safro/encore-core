@@ -357,14 +357,17 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
               if (next != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.play_arrow_rounded),
-                    label: Text(
-                      resume != null ? 'Resume: ${resume.title}' : 'Play latest: ${next.title}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: DesktopWidth(
+                    max: 440,
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(
+                        resume != null ? 'Resume: ${resume.title}' : 'Play latest: ${next.title}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () => audioHandler.playEpisode(next),
                     ),
-                    onPressed: () => audioHandler.playEpisode(next),
                   ),
                 ),
               if (ch.description.isNotEmpty)
@@ -528,7 +531,7 @@ class EpisodeTile extends ConsumerWidget {
               icon: Icon(playing ? Icons.graphic_eq_rounded : Icons.play_circle_outline_rounded, color: cs.primary),
               onPressed: () => audioHandler.playEpisode(e),
             ),
-            IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => showEpisodeMenu(context, ref, e)),
+            IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => showEpisodeMenu(context, ref, e)),
           ],
         ),
       ),

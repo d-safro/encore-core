@@ -869,7 +869,18 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   ),
                 ),
                 Expanded(
-                  child: Row(
+                  // faders, as on a mixing desk: one even track (Material's fill from the bottom made 0 dB look
+                  // half turned up), the knob shows the level; not spread across a wide window
+                  child: DesktopColumn(
+                    max: 720,
+                    child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackShape: const RoundedRectSliderTrackShape(),
+                      activeTrackColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16),
+                      inactiveTrackColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16),
+                      trackHeight: 4,
+                    ),
+                    child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       for (final b in p.bands)
@@ -879,7 +890,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                             children: [
                               Text(
                                 '${(snap.data ?? b.gain).toStringAsFixed(1)} dB',
-                                style: Theme.of(ctx).textTheme.labelSmall,
+                                style: Theme.of(ctx).textTheme.labelMedium,
                               ),
                               Expanded(
                                 child: RotatedBox(
@@ -903,6 +914,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                           ),
                         ),
                     ],
+                  ),
+                    ),
                   ),
                 ),
               ],
@@ -991,11 +1004,12 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             footer: const [SizedBox(height: 24)],
             header: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${nSongs(list.length)} on this $deviceWord', style: t.headlineSmall),
+                    // (smaller than the page's title above it, and in line with it)
+                    Text('${nSongs(list.length)} on this $deviceWord', style: t.titleMedium),
                     FutureBuilder(
                       future: _covers,
                       builder: (_, pics) => Text(

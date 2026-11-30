@@ -58,36 +58,42 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'week', label: Text('Week')),
-                  ButtonSegment(value: 'month', label: Text('Month')),
-                  ButtonSegment(value: 'year', label: Text('Year')),
-                  ButtonSegment(value: 'all', label: Text('All time')),
-                ],
-                selected: {_period},
-                showSelectedIcon: false,
-                onSelectionChanged: (v) => setState(() {
-                  _period = v.first;
-                  _offset = 0;
-                }),
+              child: DesktopWidth(
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'week', label: Text('Week')),
+                    ButtonSegment(value: 'month', label: Text('Month')),
+                    ButtonSegment(value: 'year', label: Text('Year')),
+                    ButtonSegment(value: 'all', label: Text('All time')),
+                  ],
+                  selected: {_period},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => setState(() {
+                    _period = v.first;
+                    _offset = 0;
+                  }),
+                ),
               ),
             ),
             if (_period != 'all')
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Earlier',
-                    icon: const Icon(Icons.chevron_left_rounded),
-                    onPressed: () => setState(() => _offset++),
-                  ),
-                  Expanded(child: Text(_label(stats.value), textAlign: TextAlign.center, style: t.titleMedium)),
-                  IconButton(
-                    tooltip: 'Later',
-                    icon: const Icon(Icons.chevron_right_rounded),
-                    onPressed: _offset == 0 ? null : () => setState(() => _offset--),
-                  ),
-                ],
+              // (as wide as the choice above it, with its edges: 520 plus the 16 on each side)
+              DesktopWidth(
+                max: 552,
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Earlier',
+                      icon: const Icon(Icons.chevron_left_rounded),
+                      onPressed: () => setState(() => _offset++),
+                    ),
+                    Expanded(child: Text(_label(stats.value), textAlign: TextAlign.center, style: t.titleMedium)),
+                    IconButton(
+                      tooltip: 'Later',
+                      icon: const Icon(Icons.chevron_right_rounded),
+                      onPressed: _offset == 0 ? null : () => setState(() => _offset--),
+                    ),
+                  ],
+                ),
               )
             else
               const SizedBox(height: 12),
