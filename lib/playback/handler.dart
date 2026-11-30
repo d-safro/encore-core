@@ -188,7 +188,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         player.pause();
         return;
       }
-      if (!playing && _fadeFrom != null) _cancelFade(); // paused mid-blend: the rest plays plainly
+      // paused mid-blend, or with the blend's player still going: the rest plays plainly, never two at once
+      if (!playing && (_fadeFrom != null || (_fadePlayer?.playing ?? false))) _cancelFade();
       // paused any way (a call, headphones out, the sleep timer, not only the pause button): the DJ stops too,
       // its player ignores audio focus
       if (!playing) _stopDj();
@@ -445,6 +446,15 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   void _fadeTick(Duration pos) {
+    // the blend's player is playing outside a blend (an ending that was missed): stop it
+    if (blendPlayerIsStray(
+      playing: _fadePlayer?.playing ?? false,
+      blending: _fadeFrom != null,
+      handingOffSince: _handOffAt,
+      now: DateTime.now(),
+    )) {
+      _cancelFade();
+    }
     if (!player.playing) return;
     final i = player.currentIndex, dur = player.duration;
     if (i == null || dur == null || dur <= Duration.zero) return;
@@ -521,7 +531,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     });
   }
 
+  DateTime? _handOffAt; // while the main player takes over from the blend's (see blendPlayerIsStray)
+
   /// The main player has reached the song the second player is playing: continue it from there.
+  /// Each step has a time limit, and the second player is stopped however it goes: a seek that never returns
+  /// (a stream at an address that no longer answers) mustn't leave two songs playing.
   Future<void> _handOff() async {
     final fp = _fadePlayer;
     _fadeTimer?.cancel();
@@ -532,17 +546,29 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _setMainVolume(_mainVolume);
       return;
     }
+    _handOffAt = DateTime.now();
     try {
       _fadeShare = 0;
-      await player.setVolume(0);
-      await player.seek(fp.position + const Duration(milliseconds: 120));
+      await player.setVolume(0).timeout(const Duration(seconds: 2));
+      await player.seek(fp.position + const Duration(milliseconds: 120)).timeout(const Duration(seconds: 4));
       await player.processingStateStream
           .firstWhere((s) => s == ProcessingState.ready)
           .timeout(const Duration(seconds: 4));
-    } catch (_) {}
-    _fadeShare = 1;
-    _setMainVolume(_mainVolume);
-    await _quiet(() => fp.stop());
+    } catch (_) {
+    } finally {
+      _handOffAt = null;
+      _fadeShare = 1;
+      _setMainVolume(_mainVolume);
+      await _stopBlendPlayer(fp);
+    }
+  }
+
+  /// Silence the blend's player first (quick, and it can't fail half-way), then stop it.
+  Future<void> _stopBlendPlayer(AudioPlayer fp) async {
+    const limit = Duration(seconds: 2); // one step that hangs mustn't keep the next from running
+    await _quiet(() => fp.setVolume(0).timeout(limit));
+    await _quiet(() => fp.pause().timeout(limit));
+    await _quiet(() => fp.stop().timeout(limit));
   }
 
   void _cancelFade() {
@@ -552,7 +578,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _fadeTimer = null;
     _fadeFrom = null;
     _fadeReady = false;
-    _quiet(() async => _fadePlayer?.stop());
+    _handOffAt = null;
+    final fp = _fadePlayer;
+    if (fp != null) unawaited(_stopBlendPlayer(fp));
     if (_fadeShare != 1) {
       _fadeShare = 1;
       _setMainVolume(_mainVolume);
@@ -1260,6 +1288,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// The way to the server changed (a USB cable plugged in or out): songs queued to stream are set up again
   /// with the new address. The playing one carries on from where it is (unplugged, its old address is gone).
   Future<void> refreshStreams() async {
+    // a blend can't carry on across it: its song changes are ignored while the queue is rebuilt (_rearranging)
+    _cancelFade();
     final cur = player.currentIndex;
     final pos = player.position;
     _rearranging = true;

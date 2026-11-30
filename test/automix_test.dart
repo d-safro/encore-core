@@ -70,4 +70,23 @@ void main() {
     expect(const Settings().automix, isFalse);
     expect(Settings.fromJson(const Settings(automix: true).toJson()).automix, isTrue);
   });
+
+  group('the blend\'s second player plays only during a blend', () {
+    final now = DateTime(2026, 11, 30, 13);
+    test('during a blend it plays', () {
+      expect(blendPlayerIsStray(playing: true, blending: true, now: now), isFalse);
+    });
+    test('stopped or paused, nothing to do', () {
+      expect(blendPlayerIsStray(playing: false, blending: false, now: now), isFalse);
+    });
+    test('playing with no blend: a second song over the first, so it is stopped', () {
+      expect(blendPlayerIsStray(playing: true, blending: false, now: now), isTrue);
+    });
+    test('while the main player takes over it may play, for a few seconds only', () {
+      final since = now.subtract(const Duration(seconds: 2));
+      expect(blendPlayerIsStray(playing: true, blending: false, handingOffSince: since, now: now), isFalse);
+      final long = now.subtract(handOffLimit + const Duration(seconds: 1));
+      expect(blendPlayerIsStray(playing: true, blending: false, handingOffSince: long, now: now), isTrue);
+    });
+  });
 }

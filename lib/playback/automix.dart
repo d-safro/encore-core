@@ -102,3 +102,20 @@ Transition? planTransition({
   if (m != null) return Transition(at, blend, nextStart: m.$2, nextSpeed: m.$1);
   return Transition(at, blend, nextStart: nextStart);
 }
+
+/// The longest a hand-over may take (the main player reaching the place the blend's player is at) before the
+/// blend's player is stopped anyway.
+const handOffLimit = Duration(seconds: 6);
+
+/// Is the blend's second player playing when it mustn't? It plays only during a blend: from the moment the
+/// next song fades in until the main player has taken over from it (the hand-over, at most [handOffLimit]).
+/// Playing at any other time, it's a second song over the first, so it's stopped.
+bool blendPlayerIsStray({
+  required bool playing,
+  required bool blending,
+  DateTime? handingOffSince,
+  required DateTime now,
+}) {
+  if (!playing || blending) return false;
+  return handingOffSince == null || now.difference(handingOffSince) > handOffLimit;
+}
