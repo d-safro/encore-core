@@ -410,17 +410,22 @@ class SongTile extends ConsumerWidget {
             }
           };
     void menu() => showSongMenu(context, ref, song, queueIndex: queueIndex);
+    // desktop: the hover highlight is a rounded row set in from the panel's edges (the content stays where it
+    // was: the row's own padding is that much smaller)
+    const inset = 8.0;
+    final edge = isDesktop ? inset : 0.0;
     Widget tile = InkWell(
       onTap: play,
       onSecondaryTap: menu,
       onLongPress: menu,
+      borderRadius: isDesktop ? BorderRadius.circular(8) : null,
       // desktop, a wide list: a table row (title and artist, album, length); else the phone's row
       child: LayoutBuilder(
-        builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth >= 760
+        builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
                 hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex)
             : Padding(
-        padding: EdgeInsets.fromLTRB(16, compact ? 2 : 6, 4, compact ? 2 : 6),
+        padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
           children: [
             if (showTrack)
@@ -538,6 +543,7 @@ class SongTile extends ConsumerWidget {
       ),
       ),
     );
+    if (isDesktop) tile = Padding(padding: const EdgeInsets.symmetric(horizontal: inset), child: tile);
     // a screen reader hears the row as one item ("title, artist, length, playing, downloaded, liked") with the
     // row's buttons as actions, instead of every link and icon on its own
     tile = Semantics(
@@ -1351,7 +1357,7 @@ class SongTableHeader extends StatelessWidget {
           ? const SizedBox.shrink()
           : Container(
               margin: const EdgeInsets.fromLTRB(0, 0, 0, 4),
-              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              padding: const EdgeInsets.fromLTRB(16, 6, 8, 6), // the rows' columns (see SongTile's inset)
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5))),
               ),
@@ -1421,7 +1427,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+        padding: const EdgeInsets.fromLTRB(8, 4, 0, 4), // + SongTile's 8 each side (its rounded hover)
         child: Row(
           children: [
             if (widget.showTrack)

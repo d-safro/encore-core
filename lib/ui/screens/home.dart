@@ -177,7 +177,8 @@ class _QuickPills extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final look = AppLook.of(context);
-    Widget tile((IconData, String, String, Future<void> Function()) it) {
+    // fit: as wide as its label (desktop's row of chips), else it fills its grid cell
+    Widget tile((IconData, String, String, Future<void> Function()) it, {bool fit = false}) {
       final (icon, label, full, go) = it;
       return Semantics(
         button: true,
@@ -198,8 +199,9 @@ class _QuickPills extends ConsumerWidget {
                 }
               },
               child: Padding(
-                padding: const EdgeInsets.only(left: 8, right: 10),
+                padding: EdgeInsets.only(left: 8, right: fit ? 14 : 10),
                 child: Row(
+                  mainAxisSize: fit ? MainAxisSize.min : MainAxisSize.max,
                   children: [
                     Container(
                       width: 32,
@@ -211,14 +213,17 @@ class _QuickPills extends ConsumerWidget {
                       child: Icon(icon, size: 18, color: cs.primary),
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 2, // a narrow tile wraps "Continue here" rather than cutting it off
-                        overflow: TextOverflow.ellipsis,
-                        style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15),
+                    if (fit)
+                      Text(label, maxLines: 1, style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15))
+                    else
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 2, // a narrow tile wraps "Continue here" rather than cutting it off
+                          overflow: TextOverflow.ellipsis,
+                          style: t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -228,6 +233,18 @@ class _QuickPills extends ConsumerWidget {
       );
     }
 
+    // desktop: a row of chips as wide as their labels, wrapping when the window is narrow (a grid of its own
+    // didn't line up with the album tiles' columns under it)
+    if (isDesktop) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [for (final it in items) SizedBox(height: 48, child: tile(it, fit: true))],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: LayoutBuilder(

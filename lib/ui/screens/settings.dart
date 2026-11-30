@@ -1471,6 +1471,25 @@ class _WithIndex extends StatefulWidget {
 
 class _WithIndexState extends State<_WithIndex> {
   List<(String, GlobalKey)> _shown = const [];
+  String? _current; // the section you're reading: marked in the index
+  final _row = GlobalKey();
+
+  /// The section at the top of the page now (the last whose title has scrolled up to near the top), or, at the
+  /// very bottom, the last one in view (a short last section never reaches the top).
+  void _follow(ScrollMetrics m) {
+    final row = _row.currentContext?.findRenderObject();
+    if (row is! RenderBox || !row.attached) return;
+    final top = row.localToGlobal(Offset.zero).dy;
+    String? cur;
+    for (final (name, key) in _shown) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.attached) continue;
+      final y = box.localToGlobal(Offset.zero).dy - top;
+      if (y <= 120 || (m.extentAfter < 1 && y < m.viewportDimension - 80)) cur = name;
+    }
+    cur ??= _shown.isEmpty ? null : _shown.first.$1;
+    if (cur != _current) setState(() => _current = cur);
+  }
 
   /// The sections on the page now, top to bottom (they're known once the page is laid out).
   void _look() {
@@ -1495,10 +1514,11 @@ class _WithIndexState extends State<_WithIndex> {
         if (box.maxWidth < 1000) return widget.child;
         WidgetsBinding.instance.addPostFrameCallback((_) => _look()); // sections come and go (Your mixes loads)
         return Row(
+          key: _row,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 200,
+              width: 232, // "Repertoire · Your mixes" on one line
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 24, 8, 16),
                 children: [
@@ -1506,7 +1526,8 @@ class _WithIndexState extends State<_WithIndex> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 1),
                       child: Material(
-                        type: MaterialType.transparency,
+                        color: name == (_current ?? _shown.first.$1) ? cs.surfaceContainerHighest : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
                         child: InkWell(
                           borderRadius: BorderRadius.circular(8),
                           onTap: () {
@@ -1515,7 +1536,12 @@ class _WithIndexState extends State<_WithIndex> {
                           },
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: Text(name, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+                            child: Text(
+                              name,
+                              style: name == (_current ?? _shown.first.$1)
+                                  ? t.labelLarge?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w600)
+                                  : t.labelLarge?.copyWith(color: cs.onSurfaceVariant),
+                            ),
                           ),
                         ),
                       ),
@@ -1523,7 +1549,19 @@ class _WithIndexState extends State<_WithIndex> {
                 ],
               ),
             ),
-            Expanded(child: widget.child),
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  // after the frame: the sections' places are only updated when the list lays out again
+                  if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                    final m = n.metrics;
+                    WidgetsBinding.instance.addPostFrameCallback((_) => _follow(m));
+                  }
+                  return false;
+                },
+                child: widget.child,
+              ),
+            ),
           ],
         );
       },

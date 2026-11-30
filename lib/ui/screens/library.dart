@@ -510,7 +510,7 @@ class _GenresTab extends ConsumerWidget {
         children: [
           for (final g in genres)
             ListTile(
-              leading: const Icon(Icons.label_outline),
+              leading: const Cover('', size: 46, radius: 8, icon: Icons.label_outline), // a tile, like the other tabs' rows
               title: Text(g.name),
               subtitle: Text(
                 [if (g.albumCount > 0) plural(g.albumCount, 'album'), if (g.songCount > 0) nSongs(g.songCount)].join(' · '),
@@ -837,7 +837,20 @@ class _FavouritesTab extends ConsumerWidget {
                 onShuffle: () => audioHandler.playSongs(songs, shuffle: true, context: const PlayContext.liked()),
                 leading: [DownloadToggle(pinKey: 'starred', songs: () async => songs)],
               ),
-            if (!songsOnly && r.artists.isNotEmpty) ...[
+            // desktop: a shelf of round pictures, like the albums under it
+            if (!songsOnly && r.artists.isNotEmpty && isDesktop)
+              Shelf(
+                title: 'Artists',
+                children: [
+                  for (final a in r.artists)
+                    ArtistCircleCard(
+                      name: a.name,
+                      cover: a.coverArt,
+                      onTap: () => context.push('/artist/${a.id}'),
+                    ),
+                ],
+              )
+            else if (!songsOnly && r.artists.isNotEmpty) ...[
               const SectionTitle('Artists'),
               for (final a in r.artists)
                 ListTile(

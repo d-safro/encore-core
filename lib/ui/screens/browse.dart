@@ -825,6 +825,19 @@ class GenreScreen extends ConsumerWidget {
         header: [
           PlayButtons(
             source: 'genre:$name',
+            // what's in it, beside the buttons (the row was empty on the left)
+            leading: [
+              if (_counts(albums.value?.where((a) => !a.isLookup).length, songs.value?.length) case final c?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    c,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
             onPlay: () async => audioHandler.playSongs(
               await ref.read(repoProvider).randomSongs(size: 200, genre: name),
               source: 'genre:$name',
@@ -854,6 +867,12 @@ class GenreScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+String? _counts(int? albums, int? songs) {
+  String n(int c, String one) => '$c $one${c == 1 ? '' : 's'}';
+  final parts = [if (albums != null && albums > 0) n(albums, 'album'), if (songs != null && songs > 0) n(songs, 'song')];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 // ── Folders (browse the music folders as they are on the server) ──
@@ -928,12 +947,8 @@ class RadioScreen extends ConsumerWidget {
 
   static Widget art(String streamUrl, {double size = 48}) {
     final pic = stationArt(streamUrl);
-    final fallback = Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      child: Icon(Icons.radio_rounded, size: size * 0.5),
-    );
+    // no picture: the same tile as a song or podcast without one (a bare icon didn't line up with them)
+    final fallback = Cover('', size: size, radius: 8, icon: Icons.radio_rounded);
     if (pic == null) return fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
