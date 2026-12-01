@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import '../core/host.dart';
 import '../core/platform.dart';
@@ -9,7 +10,9 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter_cache_manager/flutter_cache_manager.dart' show BaseCacheManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:go_router/go_router.dart';
 
 import '../core/appearance.dart';
@@ -130,7 +133,10 @@ const _placeholderMd5 = noCoverMd5;
 final _coverMemo = <String, File?>{};
 
 /// After the picture cache is emptied.
-void forgetCovers() => _coverMemo.clear();
+void forgetCovers() {
+  _coverMemo.clear();
+  _rechecked.clear(); // and every cover shown is asked about again
+}
 void _remember(String key, File? f) {
   _coverMemo.remove(key);
   _coverMemo[key] = f;
@@ -146,8 +152,37 @@ Future<File?> _checked(File f) async {
   return f;
 }
 
+/// How long a cover on the device is shown before the server is asked whether it has changed.
+const coverRecheck = Duration(days: 1);
+final _rechecked = <String, DateTime>{}; // when each cover was last asked about in this run (or is being asked)
+
+/// Asks the server for a cover shown from the device again, when the device's copy was last checked more than
+/// [every] ago (the cache entry's age; a copy kept with the downloads counts as unchecked until there's one).
+/// The answer is stored as the cache entry either way, so it's asked about once a day at most. Returns the new
+/// picture when it differs from [shown], else null. A server's own ids stay the same when a cover is replaced
+/// (Conductor's do; Navidrome's changed with the file), so without this the old picture showed for good.
+@visibleForTesting
+Future<File?> recheckCover(
+  BaseCacheManager cache,
+  String key,
+  Uri url,
+  File shown, {
+  Duration every = coverRecheck,
+}) async {
+  final hit = await cache.getFileFromCache(key);
+  if (hit != null && DateTime.now().difference(await hit.file.lastModified()) < every) return null;
+  final r = await http.get(url).timeout(const Duration(seconds: 20));
+  final bytes = r.bodyBytes;
+  // only a real picture replaces the one shown: not an error, nor "no cover" while the server has trouble
+  if (r.statusCode != 200 || bytes.length < 64 || bytes.first == 0x7B || isNoCover(bytes)) return null;
+  final same = md5.convert(bytes) == md5.convert(await shown.readAsBytes());
+  final f = await cache.putFile(key, bytes, key: key, fileExtension: 'jpg');
+  return same ? null : f;
+}
+
 /// The server's cover as a cached file, or null when the server has no real picture. A picture on the
-/// phone is used as it is (covers don't change); only a missing one is fetched, and never while offline.
+/// device is shown as it is, and a missing one fetched (never while offline); once a day the server is asked
+/// in the background whether a shown picture has changed (see [recheckCover]), and a new one shows right away.
 final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, int)>((ref, k) async {
   final c = ref.watch(clientProvider);
   if (c == null) return null;
@@ -163,17 +198,44 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
     return f;
   }
 
+  // in the background: has the server's picture changed since this one? Then it's shown instead (and kept
+  // with the downloads, so it's the new one offline too)
+  void recheck(File shown) {
+    final now = DateTime.now(), last = _rechecked[key];
+    if (offline || (last != null && now.difference(last) < coverRecheck)) return;
+    _rechecked[key] = now;
+    unawaited(() async {
+      try {
+        final f = await recheckCover(cache, key, c.coverUrl(k.$1, size: k.$2), shown);
+        if (f == null) return;
+        final saved = savedCovers;
+        if (kept != null && saved != null) {
+          for (final size in SavedCovers.sizes) {
+            final r = await http.get(c.coverUrl(k.$1, size: size)).timeout(const Duration(seconds: 20));
+            if (r.statusCode == 200) await saved.save(c.creds.base, k.$1, size, r.bodyBytes);
+          }
+        }
+        await FileImage(shown).evict();
+        _remember(key, f);
+        if (ref.mounted) ref.invalidateSelf();
+      } catch (_) {
+        _rechecked.remove(key); // network trouble: asked again next time it's shown
+      }
+    }());
+  }
+
   try {
     final hit = await cache.getFileFromCache(key);
     if (hit != null) {
       final f = await _checked(hit.file);
-      // a real picture is kept as it is. Navidrome's "no picture" is asked about again after 6 hours, and
-      // anything else (an error the server sent while it had trouble) right away: one bad moment mustn't
-      // hide a cover for good.
+      // a real picture is shown as it is (and checked once a day). Navidrome's "no picture" is asked about again
+      // after 6 hours, and anything else (an error the server sent while it had trouble) right away: one bad
+      // moment mustn't hide a cover for good.
       final noCover = f == null && await hit.file.length() == _placeholderLength;
       final fresh = DateTime.now().difference(await hit.file.lastModified()) < const Duration(hours: 6);
       if (f != null) {
         _remember(key, f);
+        recheck(f);
         return f;
       }
       if (offline) return fallback();
@@ -183,7 +245,10 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
       }
       await cache.removeFile(key);
     }
-    if (kept != null && kept.$2 >= k.$2) return fallback();
+    if (kept != null && kept.$2 >= k.$2) {
+      recheck(kept.$1);
+      return fallback();
+    }
     if (offline) return fallback(); // not remembered when missing: it may be there next time we're online
     final got = await cache.downloadFile(c.coverUrl(k.$1, size: k.$2).toString(), key: key);
     final f = await _checked(got.file);
@@ -616,37 +681,55 @@ class ArtistCircleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    const outset = 6.0;
+    // The hover box hugs the picture and the name: a shelf gives each card its whole height, so the box ran on
+    // far below the name; and the room above keeps the row from cutting off its top edge. Every card's box is
+    // as wide as the card, whatever the length of the name.
     return SizedBox(
       width: size + 14,
-      child: Tappable(
-        onTap: onTap,
-        radius: 14,
-        outset: 6,
-        child: Column(
-          children: [
-            Stack(
-              children: [
-                Cover(cover, size: size, circle: true, icon: Icons.person_outline, artist: artist, artistImage: artistImage),
-                if (badge != null) Positioned(right: 0, top: 0, child: badge!),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              name,
-              maxLines: subtitle == null ? 2 : 1,
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-              style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            if (subtitle != null)
-              Text(
-                subtitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: outset),
+            child: Tappable(
+              onTap: onTap,
+              radius: 14,
+              outset: outset,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Center(
+                    child: SizedBox.square(
+                      dimension: size,
+                      child: Stack(
+                        children: [
+                          Cover(cover, size: size, circle: true, icon: Icons.person_outline, artist: artist, artistImage: artistImage),
+                          if (badge != null) Positioned(right: 0, top: 0, child: badge!),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    name,
+                    maxLines: subtitle == null ? 2 : 1,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    ),
+                ],
               ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }

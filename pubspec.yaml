@@ -68,6 +68,7 @@ dependencies:
 dev_dependencies:
   sqflite_common_ffi: ^2.4.7
   fake_async: any   # the version flutter_test pins
+  file: any   # the version flutter_cache_manager pins (its File type, in a fake picture cache)
   flutter_test:
     sdk: flutter
 

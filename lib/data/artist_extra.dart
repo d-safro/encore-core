@@ -32,6 +32,19 @@ String normName(String s) => s
     .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
     .trim();
 
+/// Who a Deezer song is by: every main artist, the way Spotify shows them. An artist's top songs include ones
+/// they're only credited on next to someone else (Mac Miller's "The Spins" samples Empire of the Sun), and with
+/// just the first name those looked like another artist's songs had landed on this artist's page.
+String deezerCredits(Map e, String fallback) {
+  final main = '${(e['artist'] as Map?)?['name'] ?? ''}';
+  final names = <String>[if (main.isNotEmpty) main];
+  for (final c in (e['contributors'] as List? ?? const []).whereType<Map>()) {
+    final n = '${c['name'] ?? ''}';
+    if ('${c['role'] ?? 'Main'}' == 'Main' && n.isNotEmpty && !names.contains(n)) names.add(n);
+  }
+  return names.isEmpty ? fallback : names.join(', ');
+}
+
 Future<ArtistExtra> fetchArtistExtra(String name) async {
   int? fans;
   var top = <Song>[];
@@ -55,7 +68,7 @@ Future<ArtistExtra> fetchArtistExtra(String name) async {
             Song.fromJson({
               'id': 'dz-t-${e['id']}',
               'title': '⬇ ${e['title'] ?? ''}',
-              'artist': '${(e['artist'] as Map?)?['name'] ?? name}',
+              'artist': deezerCredits(e, name),
               'album': '${(e['album'] as Map?)?['title'] ?? ''}',
               'albumId': 'dz-a-${(e['album'] as Map?)?['id'] ?? ''}',
               'coverArt': 'dz-a-${(e['album'] as Map?)?['id'] ?? ''}',
