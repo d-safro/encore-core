@@ -931,9 +931,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   // ── Sources ──
   /// Downloaded, or the server can be reached (offline, only downloaded songs play).
   bool canPlay(Song s) =>
-      isLocalFileId(s.id) || // a file on this device (local_files.dart): always, also offline
-      container.read(downloadsProvider).files.containsKey(s.id) ||
+      _onDevice(s) || // always, also offline
       (container.read(clientProvider) != null && !container.read(offlineProvider));
+
+  /// Plays with no server: a file on this device (local_files.dart), or a download.
+  bool _onDevice(Song s) => isLocalFileId(s.id) || container.read(downloadsProvider).files.containsKey(s.id);
 
   final Set<String> _onPhone = {}; // queue songs whose source is the downloaded file
 
@@ -1115,9 +1117,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   Future<bool> _loadNow(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
     final offline = container.read(offlineProvider);
-    final files = container.read(downloadsProvider).files;
     for (var i = index, tries = 0; i < list.length && tries < 6; i++) {
-      if (offline && !files.containsKey(list[i].id)) continue; // can't stream it: don't even try
+      if (offline && !_onDevice(list[i])) continue; // can't stream it: don't even try
       tries++;
       try {
         await player.setAudioSources(
@@ -1132,7 +1133,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         _loaded = true;
         return true;
       } on PlayerException catch (_) {
-        container.read(serverReachableProvider.notifier).suspect();
+        // a file on this device that won't open says nothing about the server
+        if (!isLocalFileId(list[i].id)) container.read(serverReachableProvider.notifier).suspect();
       } on PlayerInterruptedException catch (_) {
         return false; // replaced by a newer request
       }
@@ -1377,7 +1379,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final from = (cur ?? -1) + 1;
     final offline = container.read(offlineProvider);
     for (var i = from; i < _songs.length; i++) {
-      if (!offline || files.containsKey(_songs[i].id)) {
+      if (!offline || _onDevice(_songs[i])) {
         await player.seek(Duration.zero, index: i);
         return;
       }
@@ -1388,7 +1390,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// The server answers but a song won't play: ask it why, and say so plainly (a banner over the player).
   Future<void> _diagnose(Song s) async {
-    if (isPodcastId(s.id) || s.isLookup) return;
+    if (isPodcastId(s.id) || s.isLookup || isLocalFileId(s.id)) return; // not the server's to explain
     final why = await container.read(clientProvider)?.streamProblem(s.id);
     if (why == null) return;
     final w = why.toLowerCase();
