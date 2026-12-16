@@ -42,6 +42,14 @@ void main() {
       expect(coverIsStale(sent, ''), isFalse);
     });
 
+    test("the playlist's page offline: the phone's copy when there is one, else the last sync's cover", () {
+      // the copy is surely on the phone; the server's newer picture may not be
+      expect(shownPlaylistCover(sent, 'pl-1_new', online: false), 'file:/p/a.jpg');
+      expect(shownPlaylistCover(phone, 'pl-1_new', online: false), 'file:/p/b.jpg');
+      // no picture of your own: the cover the sidebar and the lists show, not an empty square
+      expect(shownPlaylistCover(null, 'pl-1_old', online: false), 'pl-1_old');
+    });
+
     test('kept on the phone only: always the phone\'s copy', () {
       expect(shownPlaylistCover(phone, 'pl-1_new'), 'file:/p/b.jpg');
       expect(coverIsStale(phone, 'pl-1_new'), isFalse);

@@ -824,8 +824,9 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
         final songs = p.songs.where((s) => !s.isLookup).toList();
         final pending = p.songs.length - songs.length;
         final mine = ref.watch(playlistCoversProvider)[p.id];
-        if (coverIsStale(mine, p.coverArt)) {
-          // the server has the new picture now: the phone's copy can go
+        if (online && coverIsStale(mine, p.coverArt)) {
+          // the server has the new picture now: the phone's copy can go (not while offline: the server's
+          // picture may not be on the device, and the copy is)
           WidgetsBinding.instance.addPostFrameCallback(
             (_) => ref.read(playlistCoversProvider.notifier).tidy(p.id, p.coverArt),
           );
@@ -837,7 +838,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
             padding: EdgeInsets.zero, // the header's art runs under the see-through bar (as on an album)
             header: [
               CollectionHeader(
-                cover: shownPlaylistCover(mine, p.coverArt),
+                cover: shownPlaylistCover(mine, p.coverArt, online: online),
                 title: p.name,
                 icon: Icons.queue_music_rounded,
                 onCoverTap: online ? () => showPlaylistPicture(context, ref, p) : null,

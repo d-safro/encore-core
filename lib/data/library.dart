@@ -254,7 +254,14 @@ class Repo {
       (p) => p.id == id,
       orElse: () => throw Exception("This playlist isn't saved on the $deviceWord"),
     );
-    return Playlist(id: pl.id, name: pl.name, comment: pl.comment, songs: await db.playlistSongs(id));
+    // with its cover as the server last gave it: the picture is kept with the downloads, or in the picture cache
+    return Playlist(
+      id: pl.id,
+      name: pl.name,
+      comment: pl.comment,
+      coverArt: pl.coverArt,
+      songs: await db.playlistSongs(id),
+    );
   });
 
   /// Search. Conductor's own search (encore.search) forgives a misspelt word itself. With any other server,
