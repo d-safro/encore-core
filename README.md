@@ -54,6 +54,16 @@ flutter analyze
 flutter test
 ```
 
+The tests run on a computer, so they lay the app out as the desktop's. The phone's screens have their own run:
+every page and menu drawn as the phone's, on a large, a common and a small phone, upright and sideways, failing
+when anything overflows or throws. It reads the app's typeface from the phone app next to this folder
+(`../encore`); `ENCORE_SHOTS` keeps a picture of each screen to look at.
+
+```bash
+flutter test --dart-define=ENCORE_FORM=phone test/phone
+ENCORE_SHOTS=/tmp/phone flutter test --dart-define=ENCORE_FORM=phone test/phone
+```
+
 To try a change in an app, clone the app next to this folder and add a `pubspec_overrides.yaml` there:
 
 ```yaml

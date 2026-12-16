@@ -83,7 +83,9 @@ class _Tabs extends StatelessWidget {
     final bar = TabBar(
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      // the phone: the first tab's name starts under the page's title (it sat 10 px to its right)
+      padding: isDesktop ? const EdgeInsets.symmetric(horizontal: 8) : const EdgeInsets.only(right: 8),
+      labelPadding: isDesktop ? null : const EdgeInsets.symmetric(horizontal: 16),
       // desktop: the tab is in the address, so the sidebar shows where you are (Songs, Genres…) and back returns
       onTap: isDesktop ? (i) => GoRouter.of(context).go('/library?tab=$i') : null,
       tabs: const [
@@ -175,7 +177,8 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     final header = widget.fixedType != null
         ? null
         : Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+            // the phone: the sort button's icon starts at the page's margin, under the tabs' first name
+            padding: EdgeInsets.fromLTRB(isDesktop ? 12 : 4, 8, 4, 0),
             child: Row(
               children: [
                 MenuAnchor(
@@ -216,16 +219,10 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
           if (header != null) SliverToBoxAdapter(child: header),
           if (grid)
             SliverPadding(
-              // desktop: the playlist grid's spacing (4 px left the cards' names running into each other) and its
-              // left edge, in line with the page title
-              padding: isDesktop ? const EdgeInsets.fromLTRB(16, 4, 16, 24) : const EdgeInsets.all(8),
+              // the grid's left edge is in line with the page title
+              padding: isDesktop ? const EdgeInsets.fromLTRB(16, 4, 16, 24) : const EdgeInsets.fromLTRB(16, 4, 16, 8),
               sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: AppLook.of(context).gridExtent,
-                  childAspectRatio: 0.74,
-                  mainAxisSpacing: isDesktop ? 12 : 4,
-                  crossAxisSpacing: isDesktop ? 16 : 4,
-                ),
+                gridDelegate: coverGrid(context),
                 delegate: SliverChildBuilderDelegate(
                   (_, i) => AlbumCard(_albums[i], width: double.infinity),
                   childCount: _albums.length,
@@ -237,12 +234,9 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
               itemCount: _albums.length,
               itemBuilder: (_, i) {
                 final a = _albums[i];
-                return GestureDetector(onSecondaryTap: () => showCollectionMenu(
-                    context,
-                    ref,
-                    a.name,
-                    () async => (await ref.read(repoProvider).album(a.id)).songs,
-                  ), child: ListTile(
+                // the album's menu: a long press on the phone, a right click on the desktop
+                void menu() => showAlbumMenu(context, ref, a);
+                return GestureDetector(onSecondaryTap: menu, child: ListTile(
                   leading: Cover(a.coverArt, size: AppLook.of(context).compact ? 44 : 52),
                   title: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: isDesktop && a.artistId.isNotEmpty
@@ -254,12 +248,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
                         )
                       : Text([a.artist, if (a.year != null) '${a.year}'].join(' · '), maxLines: 1),
                   onTap: () => context.push('/album/${a.id}'),
-                  onLongPress: () => showCollectionMenu(
-                    context,
-                    ref,
-                    a.name,
-                    () async => (await ref.read(repoProvider).album(a.id)).songs,
-                  ),
+                  onLongPress: menu,
                 ));
               },
             ),
@@ -326,15 +315,6 @@ class _ArtistsTab extends ConsumerWidget {
   }
 }
 
-/// Desktop: the grid the Library's tabs share (Albums, Playlists, Artists, Podcasts): cards as wide as
-/// Appearance › Card size allows, the same gaps everywhere.
-SliverGridDelegate _libraryGrid(BuildContext context) => SliverGridDelegateWithMaxCrossAxisExtent(
-  maxCrossAxisExtent: AppLook.of(context).gridExtent,
-  childAspectRatio: 0.74,
-  mainAxisSpacing: 12,
-  crossAxisSpacing: 16,
-);
-
 /// Desktop: artists as round pictures in a grid, like the albums beside them (a list of rows left most of a wide
 /// window empty). Built as they scroll into view: a library can have thousands.
 class _ArtistGrid extends StatelessWidget {
@@ -351,7 +331,7 @@ class _ArtistGrid extends StatelessWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           sliver: SliverGrid(
-            gridDelegate: _libraryGrid(context),
+            gridDelegate: coverGrid(context),
             delegate: SliverChildBuilderDelegate(childCount: artists.length, (context, i) {
               final a = artists[i];
               return Tappable(
@@ -884,7 +864,7 @@ class _PlaylistGrid extends ConsumerWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           sliver: SliverGrid(
-            gridDelegate: _libraryGrid(context),
+            gridDelegate: coverGrid(context),
             delegate: SliverChildListDelegate(cards),
           ),
         ),

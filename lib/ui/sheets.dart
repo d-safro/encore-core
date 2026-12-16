@@ -31,6 +31,8 @@ Future<T?> showAppSheet<T>({
   return showModalBottomSheet<T>(
     context: context,
     builder: builder,
+    // a long menu stops under the status bar (it ran up behind the clock, its handle among the icons there)
+    useSafeArea: true,
     useRootNavigator: useRootNavigator,
     isScrollControlled: isScrollControlled,
     showDragHandle: showDragHandle,

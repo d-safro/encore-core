@@ -74,7 +74,9 @@ class SettingsScreen extends ConsumerWidget {
           _Section('Server'),
           ListTile(
             leading: const Icon(Icons.dns_outlined),
-            title: Text(creds?.base ?? ''),
+            // an address has no spaces to break at: beside Sign out it's cut with "…" rather than broken mid-word
+            // down the tile
+            title: Text(creds?.base ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Text('Signed in as ${creds?.username ?? ''}'),
             trailing: TextButton(
               onPressed: () async {

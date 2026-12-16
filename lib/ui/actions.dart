@@ -21,7 +21,7 @@ import '../playback/handler.dart';
 import '../playback/not_for_me.dart';
 import 'screens/radio.dart';
 import 'state.dart';
-import 'widgets.dart' show nSongs;
+import 'widgets.dart' show Cover, nSongs;
 import 'sheets.dart';
 
 void toast(BuildContext context, String text) {
@@ -378,8 +378,23 @@ Future<void> showSongMenu(
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
+                // the phone: the song's cover beside its name, so it's plain which song the menu is for
+                leading: isDesktop
+                    ? null
+                    : Cover(
+                        song.coverArt,
+                        size: 48,
+                        radius: 8,
+                        icon: Icons.music_note_outlined,
+                        artist: song.artist,
+                        album: song.album,
+                      ),
                 title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text('${song.artist} · ${song.album}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(
+                  [song.artist, song.album].where((x) => x.isNotEmpty).join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               const Divider(height: 1),
               if (song.isLookup && audioHandler.autoGet) ...[
@@ -479,7 +494,7 @@ Future<void> showSongMenu(
                 ),
                 if (online)
                   ListTile(
-                    leading: const Icon(Icons.radio),
+                    leading: const Icon(Icons.graphic_eq_rounded), // (Song radio above has the radio)
                     title: const Text('Instant mix'),
                     subtitle: const Text('Songs that sound like this one'),
                     onTap: () {
@@ -844,6 +859,18 @@ void showSongInfo(BuildContext context, Song s) {
 }
 
 /// Menu for a whole collection (album, playlist, artist, genre).
+/// An album's menu, the same wherever the album is shown (a card, a row of the Library's list, a tile on Home):
+/// the list's and Home's had no "Pin to Library", which the card's did.
+Future<void> showAlbumMenu(BuildContext context, WidgetRef ref, Album album) => showCollectionMenu(
+  context,
+  ref,
+  album.name,
+  () async => (await ref.read(repoProvider).album(album.id)).songs,
+  pin: album.isLookup
+      ? null
+      : LibraryPin('album', album.id, album.name, cover: album.coverArt, subtitle: 'Album · ${album.artist}'),
+);
+
 Future<void> showCollectionMenu(
   BuildContext context,
   WidgetRef ref,
@@ -871,7 +898,14 @@ Future<void> showCollectionMenu(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ListTile(
+                // the phone: the album's or playlist's cover beside its name, where the menu knows it
+                leading: isDesktop || pin == null || pin.cover.isEmpty ? null : Cover(pin.cover, size: 48, radius: 8),
+                title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: isDesktop || pin == null || pin.subtitle.isEmpty
+                    ? null
+                    : Text(pin.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
               const Divider(height: 1),
               if (pin != null)
                 ListTile(

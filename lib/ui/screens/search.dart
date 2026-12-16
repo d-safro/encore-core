@@ -274,6 +274,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           hint:
               'Songs, albums, artists and playlists, or a line you remember from a song. The spelling doesn\'t '
               'have to be right. To narrow it down: artist:queen, genre:jazz, year:1975 or year:80s.',
+          scrolls: true,
         );
       }
       return ListView(
@@ -366,6 +367,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         Icons.search_off_rounded,
         'Nothing found for "$_query"',
         hint: 'Try fewer words, or a line you remember from the song.',
+        scrolls: true,
       );
     }
     void remember() => _remember(_query);
