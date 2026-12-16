@@ -10,3 +10,8 @@ String deviceKind() => isDesktop ? 'computer' : 'phone';
 
 /// "phone" or "computer", for text about where things are kept ("Downloads stay on the phone").
 final String deviceWord = isDesktop ? 'computer' : 'phone';
+
+/// "Click" with a mouse, "Tap" on a touch screen, for hints about what to press ("Click Follow on an artist's
+/// page"); [tapWordLower] inside a sentence ("click to switch").
+final String tapWord = isDesktop ? 'Click' : 'Tap';
+final String tapWordLower = tapWord.toLowerCase();

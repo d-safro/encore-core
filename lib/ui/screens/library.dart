@@ -14,6 +14,7 @@ import '../../playback/handler.dart';
 import '../actions.dart';
 import '../state.dart';
 import '../widgets.dart';
+import 'browse.dart' show CollectionHeader;
 import 'getting.dart' show GettingTile;
 import 'local_music.dart' show LocalMusicTile;
 import 'smart_playlist.dart';
@@ -303,6 +304,7 @@ class _ArtistsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return AsyncView(ref.watch(artistsProvider), (List<Artist> artists) {
       final list = artists.where((a) => !a.isLookup).toList();
+      if (isDesktop) return _ArtistGrid(list);
       return RefreshIndicator(
         onRefresh: () async => ref.invalidate(artistsProvider),
         child: ListView.builder(
@@ -321,6 +323,75 @@ class _ArtistsTab extends ConsumerWidget {
         ),
       );
     }, onRetry: () => ref.invalidate(artistsProvider));
+  }
+}
+
+/// Desktop: the grid the Library's tabs share (Albums, Playlists, Artists, Podcasts): cards as wide as
+/// Appearance › Card size allows, the same gaps everywhere.
+SliverGridDelegate _libraryGrid(BuildContext context) => SliverGridDelegateWithMaxCrossAxisExtent(
+  maxCrossAxisExtent: AppLook.of(context).gridExtent,
+  childAspectRatio: 0.74,
+  mainAxisSpacing: 12,
+  crossAxisSpacing: 16,
+);
+
+/// Desktop: artists as round pictures in a grid, like the albums beside them (a list of rows left most of a wide
+/// window empty). Built as they scroll into view: a library can have thousands.
+class _ArtistGrid extends StatelessWidget {
+  const _ArtistGrid(this.artists);
+  final List<Artist> artists;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return CustomScrollView(
+      slivers: [
+        const SliverToBoxAdapter(child: _FollowingTile()),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          sliver: SliverGrid(
+            gridDelegate: _libraryGrid(context),
+            delegate: SliverChildBuilderDelegate(childCount: artists.length, (context, i) {
+              final a = artists[i];
+              return Tappable(
+                onTap: () => context.push('/artist/${a.id}'),
+                radius: 14,
+                child: Column(
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 1,
+                      child: Cover(a.coverArt, size: double.infinity, circle: true, icon: Icons.person_outline),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Flexible(
+                          child: Text(a.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+                        ),
+                        if (a.starred)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Icon(Icons.favorite_rounded, size: 14, color: cs.primary, semanticLabel: 'Liked'),
+                          ),
+                      ],
+                    ),
+                    if (a.albumCount != null)
+                      Text(
+                        plural(a.albumCount!, 'album'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                  ],
+                ),
+              );
+            }),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -506,6 +577,7 @@ class _GenresTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return AsyncView(ref.watch(genresProvider), (List<Genre> genres) {
+      if (isDesktop) return _GenreGrid(genres);
       return ListView(
         children: [
           for (final g in genres)
@@ -523,14 +595,132 @@ class _GenresTab extends ConsumerWidget {
   }
 }
 
+/// A genre's own colour, the same every time (from its name): what tells the tiles apart at a glance.
+/// Deep on the dark theme and pale on the light one, so the name reads on it in the theme's text colour.
+Color genreColor(String name, Brightness brightness) {
+  var h = 7;
+  for (final c in name.toLowerCase().codeUnits) {
+    h = (h * 31 + c) & 0x7fffffff;
+  }
+  return HSLColor.fromAHSL(1, (h % 360).toDouble(), 0.42, brightness == Brightness.dark ? 0.27 : 0.82).toColor();
+}
+
+/// Desktop: genres as coloured tiles in a grid (rows with the same gray label icon on each, across a wide window,
+/// read as a settings list).
+class _GenreGrid extends StatelessWidget {
+  const _GenreGrid(this.genres);
+  final List<Genre> genres;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(AppLook.of(context).r(14));
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 250,
+        mainAxisExtent: 104,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+      ),
+      itemCount: genres.length,
+      itemBuilder: (context, i) {
+        final g = genres[i];
+        final color = genreColor(g.name, cs.brightness);
+        return Material(
+          color: color,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => context.push('/genre/${Uri.encodeComponent(g.name)}'),
+            child: Stack(
+              children: [
+                // a faint record in the corner, half off the tile
+                Positioned(
+                  right: -18,
+                  bottom: -22,
+                  child: Icon(Icons.album_rounded, size: 92, color: cs.onSurface.withValues(alpha: 0.10)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        g.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700, height: 1.15),
+                      ),
+                      const Spacer(),
+                      Text(
+                        [
+                          if (g.albumCount > 0) plural(g.albumCount, 'album'),
+                          if (g.songCount > 0) nSongs(g.songCount),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodySmall?.copyWith(color: cs.onSurface.withValues(alpha: 0.75)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Liked songs' picture: a heart on the app's two colours (it has no cover of its own).
+class LikedArt extends StatelessWidget {
+  const LikedArt({super.key, this.heart = 48});
+  final double heart; // the heart's size
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [cs.primary, cs.tertiary]),
+      ),
+      child: heart <= 0 ? null : Center(child: Icon(Icons.favorite_rounded, color: cs.onPrimary, size: heart)),
+    );
+  }
+}
+
 /// Liked songs as a playlist of its own (pinned at the top of the Library, like Spotify's).
-class LikedSongsScreen extends StatelessWidget {
+class LikedSongsScreen extends StatefulWidget {
   const LikedSongsScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Liked songs')),
-    body: const _FavouritesTab(songsOnly: true),
-  );
+  State<LikedSongsScreen> createState() => _LikedSongsScreenState();
+}
+
+class _LikedSongsScreenState extends State<LikedSongsScreen> {
+  final _title = ScrollTitle();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isDesktop) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Liked songs')),
+        body: const _FavouritesTab(songsOnly: true),
+      );
+    }
+    // desktop: the same big header as a playlist's page (it's listed among them), its name in the bar once the
+    // header has scrolled away
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: overArtBar(context),
+        surfaceTintColor: Colors.transparent,
+        title: _title.title('Liked songs'),
+      ),
+      body: _title.wrap(const _FavouritesTab(songsOnly: true, header: true)),
+    );
+  }
 }
 
 class _LikedTile extends ConsumerWidget {
@@ -622,16 +812,9 @@ class _PlaylistGrid extends ConsumerWidget {
     LibraryPin pinOf(Playlist p) => LibraryPin('playlist', p.id, p.name, cover: p.coverArt, subtitle: 'Playlist');
     final cards = <Widget>[
       card(
-        cover: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppLook.of(context).r(14)),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [cs.primary, cs.tertiary],
-            ),
-          ),
-          child: Center(child: Icon(Icons.favorite_rounded, color: cs.onPrimary, size: 48)),
+        cover: ClipRRect(
+          borderRadius: BorderRadius.circular(AppLook.of(context).r(14)),
+          child: const LikedArt(),
         ),
         title: 'Liked songs',
         subtitle: liked == null ? 'Playlist' : 'Playlist · ${nSongs(liked)}',
@@ -701,12 +884,7 @@ class _PlaylistGrid extends ConsumerWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: AppLook.of(context).gridExtent,
-              childAspectRatio: 0.74,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 16,
-            ),
+            gridDelegate: _libraryGrid(context),
             delegate: SliverChildListDelegate(cards),
           ),
         ),
@@ -808,8 +986,9 @@ class _PinnedTile extends ConsumerWidget {
 }
 
 class _FavouritesTab extends ConsumerWidget {
-  const _FavouritesTab({this.songsOnly = false});
+  const _FavouritesTab({this.songsOnly = false, this.header = false});
   final bool songsOnly;
+  final bool header; // the Liked songs page on the desktop: a playlist's header above the songs
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return AsyncView(ref.watch(starredProvider), (SearchResult r) {
@@ -817,6 +996,7 @@ class _FavouritesTab extends ConsumerWidget {
       return RefreshIndicator(
         onRefresh: () async => ref.invalidate(starredProvider),
         child: LazyListView(
+          padding: header ? EdgeInsets.zero : null, // the header's colours run under the see-through bar
           count: songs.length,
           itemBuilder: (_, i) => SongTile(songs[i], list: songs, index: i, playContext: const PlayContext.liked()),
           footer: [
@@ -830,6 +1010,24 @@ class _FavouritesTab extends ConsumerWidget {
               ),
           ],
           header: [
+            if (header)
+              CollectionHeader(
+                cover: '',
+                title: 'Liked songs',
+                art: const LikedArt(heart: 84),
+                backdrop: const LikedArt(heart: 0),
+                lines: [
+                  Text(
+                    [
+                      'Playlist',
+                      nSongs(songs.length),
+                      if (songs.isNotEmpty) formatDuration(songs.fold<int>(0, (n, s) => n + (s.duration ?? 0))),
+                    ].join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
             if (songs.isNotEmpty)
               PlayButtons(
                 source: const PlayContext.liked().key,
@@ -863,7 +1061,7 @@ class _FavouritesTab extends ConsumerWidget {
               Shelf(title: 'Albums', children: [for (final a in r.albums) AlbumCard(a)]),
             if (songs.isNotEmpty) ...[
               if (!songsOnly) SectionTitle('Liked songs', subtitle: nSongs(songs.length)),
-              if (songsOnly)
+              if (songsOnly && !header)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                   child: Text(nSongs(songs.length), style: Theme.of(context).textTheme.bodySmall),

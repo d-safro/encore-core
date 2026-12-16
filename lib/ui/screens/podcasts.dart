@@ -189,6 +189,7 @@ class PodcastsTab extends ConsumerWidget {
             ],
           );
         }
+        if (isDesktop) return _PodcastGrid(list, online: online);
         return RefreshIndicator(
           onRefresh: () async {
             try {
@@ -227,6 +228,88 @@ class PodcastsTab extends ConsumerWidget {
           ),
         );
       }, onRetry: () => ref.invalidate(podcastsProvider)),
+    );
+  }
+}
+
+/// Desktop: your shows as covers in a grid, like Playlists and Albums; new episodes counted on the cover's
+/// corner.
+class _PodcastGrid extends StatelessWidget {
+  const _PodcastGrid(this.shows, {required this.online});
+  final List<PodcastChannel> shows;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final look = AppLook.of(context);
+    return CustomScrollView(
+      slivers: [
+        if (online) SliverToBoxAdapter(child: AddButton('Add podcast', onPressed: () => context.push('/podcasts/add'))),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+          sliver: SliverGrid(
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: look.gridExtent,
+              childAspectRatio: 0.74,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 16,
+            ),
+            delegate: SliverChildBuilderDelegate(childCount: shows.length, (context, i) {
+              final p = shows[i];
+              final line = [if (p.author.isNotEmpty) p.author, if (p.latest != null) 'Latest: ${_ago(p.latest)}'].join(' · ');
+              return Tappable(
+                onTap: () => context.push('/podcast/${p.id}'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 1,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Cover(p.coverArt, size: double.infinity, radius: 14, icon: Icons.podcasts_rounded),
+                          if (p.unplayed > 0)
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: Semantics(
+                                label: plural(p.unplayed, 'new episode'),
+                                excludeSemantics: true,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: cs.primary,
+                                    borderRadius: BorderRadius.circular(look.r(6)),
+                                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
+                                  ),
+                                  child: Text(
+                                    p.unplayed > 99 ? '99+' : '${p.unplayed}',
+                                    style: t.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+                    if (line.isNotEmpty)
+                      Text(
+                        line,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                      ),
+                  ],
+                ),
+              );
+            }),
+          ),
+        ),
+      ],
     );
   }
 }
