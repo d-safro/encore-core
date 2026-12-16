@@ -159,7 +159,7 @@ class Settings {
     this.playerBlur = PlayerBlur.soft,
     this.miniPlayer = MiniPlayerStyle.floating,
     this.navTabs = defaultNavTabs,
-    this.navLabels = NavLabels.selected,
+    this.navLabels = NavLabels.always,
   });
 
   static const defaultHomeSections = ['yourMixes', 'recent', 'newest', 'frequent', 'starred', 'random', 'playlists'];
@@ -224,6 +224,7 @@ class Settings {
     'miniPlayer': miniPlayer.name,
     'navTabs': navTabs,
     'navLabels': navLabels.name,
+    'navNamesAlways': true, // see _tabNames
   };
 
   factory Settings.fromJson(Map<String, dynamic> j) {
@@ -288,9 +289,15 @@ class Settings {
       playerBlur: pick(PlayerBlur.values, j['playerBlur'], d.playerBlur),
       miniPlayer: pick(MiniPlayerStyle.values, j['miniPlayer'], d.miniPlayer),
       navTabs: _cleanTabs(j['navTabs']),
-      navLabels: pick(NavLabels.values, j['navLabels'], d.navLabels),
+      navLabels: _tabNames(j, pick(NavLabels.values, j['navLabels'], d.navLabels)),
     );
   }
+
+  /// The tabs' names used to show under the open tab only unless you chose otherwise; now every tab has its name
+  /// (a row of unnamed icons has to be learnt, and one name among them looks lopsided). Settings saved before
+  /// that still say "open tab", chosen or not, so they move over once; choosing it again afterwards sticks.
+  static NavLabels _tabNames(Map<String, dynamic> j, NavLabels saved) =>
+      j['navNamesAlways'] != true && saved == NavLabels.selected ? NavLabels.always : saved;
 
   Settings copyWith(Map<String, dynamic> changes) => Settings.fromJson({...toJson(), ...changes});
 
