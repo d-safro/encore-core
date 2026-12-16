@@ -17,6 +17,7 @@ import '../../data/local_files.dart' show localLibraryProvider;
 import '../../data/search_text.dart';
 import '../../data/playlist_covers.dart' show playlistCoversProvider, shownPlaylistCover;
 import '../state.dart' show genresProvider, mediaItemProvider, playlistsProvider;
+import '../sheets.dart';
 import '../widgets.dart';
 
 /// One entry in "Recent searches": a song, album or artist you opened from search, or a search you typed.
@@ -291,7 +292,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
           for (final h in recents)
-            ListTile(
+            // (the desktop: a right click on a song you looked up, its menu)
+            MenuArea(onMenu: h.song == null ? null : () => showSongMenu(context, ref, h.song!), child: ListTile(
               leading: switch (h.kind) {
                 'query' => const SizedBox(width: 48, height: 48, child: Icon(Icons.history)),
                 'artist' => Cover(h.cover, size: 48, circle: true, icon: Icons.person),
@@ -332,7 +334,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 }
                 _safeSetState(() {});
               },
-            ),
+            )),
         ],
       );
     }

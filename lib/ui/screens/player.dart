@@ -323,22 +323,38 @@ class _TopBar extends ConsumerWidget {
           IconButton(
             tooltip: 'More',
             icon: const Icon(Icons.more_horiz_rounded),
-            onPressed: s == null
-                ? null
-                : () async {
-                    if (isAudiobookId(s.id)) {
-                      context.push('/audiobook/${s.id.substring(3, s.id.lastIndexOf('-'))}'); // its chapters
-                      return;
-                    }
-                    if (!isPodcastId(s.id)) return showSongMenu(context, ref, s);
-                    final e = await ref.read(clientProvider)?.podcastEpisode(s.id).catchError((_) => null);
-                    if (e != null && context.mounted) await showEpisodeMenu(context, ref, e);
-                  },
+            onPressed: s == null ? null : () => showPlayingMenu(context, ref, s),
           ),
         ],
       ),
     );
   }
+}
+
+/// The menu for what is playing: a song's menu, an episode's, or for an audiobook its chapters.
+Future<void> showPlayingMenu(BuildContext context, WidgetRef ref, Song s) async {
+  if (isAudiobookId(s.id)) {
+    context.push('/audiobook/${s.id.substring(3, s.id.lastIndexOf('-'))}'); // its chapters
+    return;
+  }
+  if (!isPodcastId(s.id)) return showSongMenu(context, ref, s);
+  final e = await ref.read(clientProvider)?.podcastEpisode(s.id).catchError((_) => null);
+  if (e != null && context.mounted) await showEpisodeMenu(context, ref, e);
+}
+
+/// Desktop: a right click on [child] (the playing song's cover or its name, wherever they are shown) opens the
+/// menu for what is playing. A radio station has none.
+class PlayingMenuArea extends ConsumerWidget {
+  const PlayingMenuArea({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => MenuArea(
+    onMenu: () {
+      final s = audioHandler.currentSong;
+      if (s != null) showPlayingMenu(context, ref, s);
+    },
+    child: child,
+  );
 }
 
 class _Art extends StatelessWidget {
@@ -365,7 +381,7 @@ class _Art extends StatelessWidget {
             CustomSemanticsAction(label: starred ? 'Unlike' : 'Like'): () =>
                 audioHandler.setRating(Rating.newHeartRating(!starred)),
           },
-          child: GestureDetector(
+          child: PlayingMenuArea(child: GestureDetector(
           onHorizontalDragEnd: (d) {
             final v = d.primaryVelocity ?? 0;
             if (v < -300) audioHandler.skipToNext();
@@ -392,7 +408,7 @@ class _Art extends StatelessWidget {
               ),
             ),
           )),
-        ),
+        )),
         );
         if (small) {
           return Align(
@@ -522,8 +538,9 @@ class _Titles extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // the song's name opens its album (with the songs you don't have, ⬇, to play or fetch)
-                NameLink(
+                // the song's name opens its album (with the songs you don't have, ⬇, to play or fetch); the
+                // desktop: a right click on it, the song's menu
+                PlayingMenuArea(child: NameLink(
                   item.title,
                   to: s == null ? null : NameLink.albumOf(s),
                   phoneToo: true,
@@ -531,7 +548,7 @@ class _Titles extends ConsumerWidget {
                   style: large
                       ? t.headlineLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -1, height: 1.1)
                       : t.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.5),
-                ),
+                )),
                 const SizedBox(height: 2),
                 NameLink(
                   item.artist ?? '',

@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../playback/handler.dart';
 import '../actions.dart';
 import '../state.dart';
+import '../sheets.dart';
 import '../widgets.dart';
 import 'browse.dart' show CollectionHeader;
 
@@ -130,8 +131,9 @@ class _SongRadioScreenState extends ConsumerState<SongRadioScreen> {
       padding: isDesktop ? EdgeInsets.zero : null,
       children: [
         if (isDesktop) ...[
-          // the same big header as an album's or a playlist's page, and its round play button
-          CollectionHeader(
+          // the same big header as an album's or a playlist's page, and its round play button (a right click on
+          // it: the song's menu)
+          MenuArea(onMenu: () => showSongMenu(context, ref, s), child: CollectionHeader(
             cover: s.coverArt,
             title: s.title,
             artist: s.artist,
@@ -144,7 +146,7 @@ class _SongRadioScreenState extends ConsumerState<SongRadioScreen> {
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],
-          ),
+          )),
           _RadioPlay(on: _on, onStart: _play),
         ] else
           Stack(
@@ -300,6 +302,7 @@ class DiscoveryCard extends ConsumerWidget {
       width: 140,
       child: Tappable(
         onTap: () => showSongMenu(context, ref, song),
+        onSecondaryTap: () => showSongMenu(context, ref, song),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

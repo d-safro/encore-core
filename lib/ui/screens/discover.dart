@@ -6,6 +6,7 @@ import '../../data/ai.dart';
 import '../../data/models.dart';
 import '../../playback/handler.dart';
 import '../actions.dart';
+import '../sheets.dart';
 import '../widgets.dart';
 import 'radio.dart';
 
@@ -622,15 +623,18 @@ class _AlchemyScreenState extends ConsumerState<AlchemyScreen> {
         children: [
           ListTile(leading: Icon(icon), title: Text(title), subtitle: Text(help)),
           for (final s in songs)
-            ListTile(
-              dense: true,
-              leading: Cover(s.coverArt, size: 40, radius: 6, icon: Icons.music_note),
-              title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-              subtitle: Text(s.artist, maxLines: 1),
-              trailing: IconButton(
-                tooltip: 'Remove',
-                icon: const Icon(Icons.close),
-                onPressed: () => _safeSetState(() => songs.remove(s)),
+            MenuArea(
+              onMenu: () => showSongMenu(context, ref, s),
+              child: ListTile(
+                dense: true,
+                leading: Cover(s.coverArt, size: 40, radius: 6, icon: Icons.music_note),
+                title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(s.artist, maxLines: 1),
+                trailing: IconButton(
+                  tooltip: 'Remove',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => _safeSetState(() => songs.remove(s)),
+                ),
               ),
             ),
           Padding(

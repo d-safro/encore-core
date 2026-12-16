@@ -74,7 +74,7 @@ Future<void> showLocalSongMenu(BuildContext context, WidgetRef ref, Song song, {
                     .join(' · ')),
               ),
               const Divider(height: 1),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.playlist_play),
                 title: const Text('Play next'),
                 onTap: () {
@@ -82,7 +82,7 @@ Future<void> showLocalSongMenu(BuildContext context, WidgetRef ref, Song song, {
                   audioHandler.playNext([song]);
                 },
               ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.queue_music),
                 title: const Text('Add to queue'),
                 onTap: () {
@@ -91,7 +91,7 @@ Future<void> showLocalSongMenu(BuildContext context, WidgetRef ref, Song song, {
                 },
               ),
               if (queueIndex != null)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.remove_circle_outline),
                   title: const Text('Remove from queue'),
                   onTap: () {
@@ -99,7 +99,7 @@ Future<void> showLocalSongMenu(BuildContext context, WidgetRef ref, Song song, {
                     audioHandler.removeQueueItemAt(queueIndex);
                   },
                 ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.playlist_add),
                 title: Text('Add to a playlist on this ${isDesktop ? 'computer' : 'device'}'),
                 onTap: () {
@@ -108,7 +108,7 @@ Future<void> showLocalSongMenu(BuildContext context, WidgetRef ref, Song song, {
                 },
               ),
               if (isDesktop && !song.path.contains('://'))
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.folder_open_rounded),
                   title: const Text('Show in folder'),
                   subtitle: Text(song.path, maxLines: 1, overflow: TextOverflow.ellipsis),

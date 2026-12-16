@@ -154,7 +154,15 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
   if (c == null || songs.isEmpty) return;
   final lists = await ref.read(repoProvider).playlists();
   if (!context.mounted) return;
-  final choice = await showAppSheet<Object>(
+  final choice = isDesktop
+      // the desktop: a second menu where the first was, as "Add to playlist ›" leads you to expect
+      ? await showAppSheet<Object>(
+          useRootNavigator: true,
+          context: context,
+          menu: true,
+          builder: (ctx) => PlaylistPickMenu(lists),
+        )
+      : await showAppSheet<Object>(
     useRootNavigator: true,
     context: context,
     showDragHandle: true,
@@ -165,13 +173,6 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
       builder: (ctx, scroll) => ListView(
         controller: scroll,
         children: [
-          // the desktop shows this as a dialog: it says what it's for, like the other dialogs (Your devices,
-          // Sound…); the phone's sheet comes from the button that says so
-          if (isDesktop)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text('Add to playlist', style: Theme.of(ctx).textTheme.titleLarge),
-            ),
           ListTile(
             leading: const Icon(Icons.add),
             title: const Text('New playlist'),
@@ -347,6 +348,86 @@ Future<bool> confirm(BuildContext context, String title, String text, {String ok
     ) ??
     false;
 
+/// Desktop: the playlists to add to, as a menu: New playlist, then yours, with a box to find one when there are
+/// many. Pops 'new' or the [Playlist] picked.
+class PlaylistPickMenu extends StatefulWidget {
+  const PlaylistPickMenu(this.lists, {super.key});
+  final List<Playlist> lists;
+  static const findFrom = 9; // this many playlists or more: a box to find one by name
+  @override
+  State<PlaylistPickMenu> createState() => _PlaylistPickMenuState();
+}
+
+class _PlaylistPickMenuState extends State<PlaylistPickMenu> {
+  String _find = '';
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final q = _find.trim().toLowerCase();
+    final shown = q.isEmpty ? widget.lists : widget.lists.where((p) => p.name.toLowerCase().contains(q)).toList();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          child: Text('Add to playlist', style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+        ),
+        if (widget.lists.length >= PlaylistPickMenu.findFrom)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+            child: TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => _find = v),
+              // Enter adds to the one playlist left
+              onSubmitted: (_) => shown.length == 1 ? Navigator.pop(context, shown.first) : null,
+              style: t.bodyMedium,
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: 'Find a playlist',
+                prefixIcon: Icon(Icons.search_rounded, size: 18),
+                prefixIconConstraints: BoxConstraints(minWidth: 36),
+              ),
+            ),
+          ),
+        ListTile(
+          leading: const Icon(Icons.add_rounded),
+          title: const Text('New playlist'),
+          onTap: () => Navigator.pop(context, 'new'),
+        ),
+        const Divider(height: 9),
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 6),
+            children: [
+              if (shown.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                  child: Text(
+                    widget.lists.isEmpty ? 'No playlists yet' : 'No playlist with that name',
+                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              for (final p in shown)
+                ListTile(
+                  leading: Cover(p.coverArt, size: 28, radius: 5, icon: Icons.queue_music_rounded),
+                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: Text(
+                    '${p.songCount ?? 0}',
+                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                  onTap: () => Navigator.pop(context, p),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Long-press / ⋮ menu for a song.
 Future<void> showSongMenu(
   BuildContext context,
@@ -398,7 +479,7 @@ Future<void> showSongMenu(
               ),
               const Divider(height: 1),
               if (song.isLookup && audioHandler.autoGet) ...[
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.play_arrow_rounded),
                   title: const Text('Play'),
                   subtitle: const Text('Audition: your server gets it to try; heart it to keep it'),
@@ -407,7 +488,7 @@ Future<void> showSongMenu(
                     audioHandler.playSongs([song]);
                   },
                 ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.playlist_play),
                   title: const Text('Play next'),
                   onTap: () {
@@ -416,7 +497,7 @@ Future<void> showSongMenu(
                     toast(context, 'Playing next: ${song.title}');
                   },
                 ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.queue_music),
                   title: const Text('Add to queue'),
                   onTap: () {
@@ -426,7 +507,7 @@ Future<void> showSongMenu(
                   },
                 ),
                 if (online)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.playlist_add),
                     title: const Text('Add to playlist'),
                     subtitle: const Text('Downloads it for good, then adds it to the playlist'),
@@ -436,7 +517,7 @@ Future<void> showSongMenu(
                     },
                   ),
               ] else if (song.isLookup) ...[
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.download_rounded),
                   title: const Text('Download to my library'),
                   subtitle: const Text('The server finds it on Soulseek and adds it'),
@@ -446,7 +527,7 @@ Future<void> showSongMenu(
                   },
                 ),
                 if (online)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.playlist_add),
                     title: const Text('Add to playlist'),
                     subtitle: const Text('Downloads it, then adds it to the playlist'),
@@ -455,7 +536,7 @@ Future<void> showSongMenu(
                       addToPlaylist(context, ref, [song]);
                     },
                   ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.play_circle_outline),
                   title: const Text('Play preview'),
                   onTap: () {
@@ -465,7 +546,7 @@ Future<void> showSongMenu(
                 ),
               ] else ...[
                 if (online)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.radio_rounded),
                     title: const Text('Song radio'),
                     subtitle: const Text('This song, then songs like it, without end'),
@@ -474,7 +555,7 @@ Future<void> showSongMenu(
                       openSongRadio(context, song);
                     },
                   ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.playlist_play),
                   title: const Text('Play next'),
                   onTap: () {
@@ -483,7 +564,7 @@ Future<void> showSongMenu(
                     toast(context, 'Playing next: ${song.title}');
                   },
                 ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.queue_music),
                   title: const Text('Add to queue'),
                   onTap: () {
@@ -493,7 +574,7 @@ Future<void> showSongMenu(
                   },
                 ),
                 if (online)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.graphic_eq_rounded), // (Song radio above has the radio)
                     title: const Text('Instant mix'),
                     subtitle: const Text('Songs that sound like this one'),
@@ -503,7 +584,7 @@ Future<void> showSongMenu(
                     },
                   ),
                 if (online)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.timeline),
                     title: const Text('Mix to another song…'),
                     subtitle: const Text('A path of songs from this sound to another'),
@@ -513,8 +594,9 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
+              if (online || !song.isLookup || queueIndex != null) const MenuDivider(),
               if (online)
-                ListTile(
+                MenuTile(
                   leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
                   title: Text(liked ? 'Remove from favourites' : 'Add to favourites'),
                   onTap: () {
@@ -523,7 +605,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (online && !song.isLookup && !isPodcastId(song.id) && !mine)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.library_add_outlined),
                   title: const Text('Add to my library'),
                   subtitle: const Text('It\'s on the server; this lists it with your music'),
@@ -533,7 +615,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (online && !song.isLookup && !isPodcastId(song.id) && mine && ownLibrary)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.library_add_check_outlined),
                   title: const Text('Remove from my library'),
                   subtitle: const Text('It stays on the server and in your playlists'),
@@ -543,7 +625,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (online && !song.isLookup) ...[
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.star_outline_rounded),
                   title: Text(
                     song.userRating != null && song.userRating! > 0 ? 'Rating: ${song.userRating}/5' : 'Rate',
@@ -553,9 +635,10 @@ Future<void> showSongMenu(
                     rateSong(context, ref, song);
                   },
                 ),
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.playlist_add),
                   title: const Text('Add to playlist'),
+                  trailing: isDesktop ? const Icon(Icons.chevron_right_rounded, size: 18) : null,
                   onTap: () {
                     close();
                     addToPlaylist(context, ref, [song]);
@@ -563,7 +646,7 @@ Future<void> showSongMenu(
                 ),
                 // playlists kept on this device: server songs and local files together
                 if (ref.read(devicePlaylistsProvider).isNotEmpty)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.phonelink_rounded),
                     title: Text('Add to a playlist on this ${isDesktop ? 'computer' : 'device'}'),
                     onTap: () {
@@ -573,7 +656,7 @@ Future<void> showSongMenu(
                   ),
               ],
               if (!song.isLookup)
-                ListTile(
+                MenuTile(
                   leading: Icon(have ? Icons.delete_outline : Icons.offline_pin_outlined),
                   title: Text(have ? 'Remove download' : 'Download for offline'),
                   onTap: () {
@@ -584,7 +667,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (queueIndex != null)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.remove_circle_outline),
                   title: const Text('Remove from queue'),
                   onTap: () {
@@ -592,8 +675,9 @@ Future<void> showSongMenu(
                     audioHandler.removeQueueItemAt(queueIndex);
                   },
                 ),
+              if (song.albumId.isNotEmpty || song.artistId.isNotEmpty || online) const MenuDivider(),
               if (song.albumId.isNotEmpty)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.album_outlined),
                   title: const Text('Go to album'),
                   onTap: () {
@@ -602,7 +686,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (song.artistId.isNotEmpty)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.person_outline),
                   title: const Text('Go to artist'),
                   onTap: () {
@@ -611,7 +695,7 @@ Future<void> showSongMenu(
                   },
                 ),
               if (online)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.share_outlined),
                   title: const Text('Share'),
                   subtitle: const Text('A link that opens in any music app'),
@@ -620,8 +704,9 @@ Future<void> showSongMenu(
                     shareLink(context, '${song.title} · ${song.artist}', () => songLink(song));
                   },
                 ),
+              if (!song.isLookup && !isPodcastId(song.id)) const MenuDivider(),
               if (!song.isLookup && !isPodcastId(song.id)) ...[
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.do_not_disturb_on_outlined),
                   title: const Text('Don\'t suggest this song'),
                   subtitle: const Text('Not in autoplay, radio or mixes; it still plays when you pick it'),
@@ -634,7 +719,7 @@ Future<void> showSongMenu(
                   },
                 ),
                 if (song.artist.isNotEmpty)
-                  ListTile(
+                  MenuTile(
                     leading: const Icon(Icons.person_off_outlined),
                     title: Text('Don\'t suggest ${song.artist}'),
                     onTap: () async {
@@ -646,7 +731,8 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
-              ListTile(
+              const MenuDivider(),
+              MenuTile(
                 leading: const Icon(Icons.info_outline),
                 title: const Text('Details'),
                 onTap: () {
@@ -655,7 +741,7 @@ Future<void> showSongMenu(
                 },
               ),
               if (online && removable && !song.isLookup && !isPodcastId(song.id))
-                ListTile(
+                MenuTile(
                   leading: Icon(Icons.delete_forever_outlined, color: Theme.of(ctx).colorScheme.error),
                   title: Text('Remove from library…', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
                   subtitle: const Text('Deletes it from your server, every library and device'),
@@ -908,7 +994,7 @@ Future<void> showCollectionMenu(
               ),
               const Divider(height: 1),
               if (pin != null)
-                ListTile(
+                MenuTile(
                   leading: Icon(pinned ? Icons.push_pin : Icons.push_pin_outlined),
                   title: Text(pinned ? 'Unpin from Library' : 'Pin to Library'),
                   onTap: () {
@@ -917,33 +1003,36 @@ Future<void> showCollectionMenu(
                     toast(context, pinned ? 'Unpinned' : 'Pinned to the top of your Library');
                   },
                 ),
-              ListTile(
+              if (pin != null) const MenuDivider(),
+              MenuTile(
                 leading: const Icon(Icons.play_arrow),
                 title: const Text('Play'),
                 onTap: () => run(audioHandler.playSongs),
               ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.shuffle),
                 title: const Text('Shuffle'),
                 onTap: () => run((s) => audioHandler.playSongs(s, shuffle: true)),
               ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.playlist_play),
                 title: const Text('Play next'),
                 onTap: () => run(audioHandler.playNext),
               ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.queue_music),
                 title: const Text('Add to queue'),
                 onTap: () => run(audioHandler.addLast),
               ),
+              const MenuDivider(),
               if (online)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.playlist_add),
                   title: const Text('Add to playlist'),
+                  trailing: isDesktop ? const Icon(Icons.chevron_right_rounded, size: 18) : null,
                   onTap: () => run((s) => addToPlaylist(context, ref, s)),
                 ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.offline_pin_outlined),
                 title: const Text('Download for offline'),
                 onTap: () => run((s) async {

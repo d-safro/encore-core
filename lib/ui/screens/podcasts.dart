@@ -662,11 +662,11 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
             children: [
               ListTile(
                 title: Text(e.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                subtitle: Text(e.show),
+                subtitle: e.show.isEmpty ? null : Text(e.show),
               ),
               const Divider(height: 1),
               if (e.channelId.isNotEmpty && atPath != '/podcast/${e.channelId}')
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.podcasts_rounded),
                   title: const Text('Go to show'),
                   onTap: () {
@@ -675,7 +675,7 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
                   },
                 ),
               if (e.author.isNotEmpty || e.channelId.isNotEmpty)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.person_outline),
                   title: Text(e.author.isNotEmpty ? 'About ${e.author}' : 'About the show'),
                   onTap: () {
@@ -683,30 +683,32 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
                     context.push(podcasterPath(name: e.author, show: e.channelId));
                   },
                 ),
-              ListTile(
+              if (e.author.isNotEmpty || e.channelId.isNotEmpty) const MenuDivider(),
+              MenuTile(
                 leading: const Icon(Icons.play_arrow_rounded),
                 title: Text(e.inProgress ? 'Resume' : 'Play'),
                 onTap: () => act(() => audioHandler.playEpisode(e)),
               ),
               if (e.inProgress)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.replay_rounded),
                   title: const Text('Play from the start'),
                   onTap: () => act(() => audioHandler.playSongs([e.toSong()])),
                 ),
-              ListTile(
+              MenuTile(
                 leading: const Icon(Icons.playlist_add_rounded),
                 title: const Text('Play next'),
                 onTap: () => act(() => audioHandler.playNext([e.toSong()]), 'Plays next'),
               ),
+              const MenuDivider(),
               if (c != null)
-                ListTile(
+                MenuTile(
                   leading: Icon(e.played ? Icons.radio_button_unchecked : Icons.check_circle_outline_rounded),
                   title: Text(e.played ? 'Mark as not played' : 'Mark as played'),
                   onTap: () => act(() => c.podcastProgress(e.id, played: !e.played)),
                 ),
               if (c != null)
-                ListTile(
+                MenuTile(
                   leading: Icon(e.downloaded ? Icons.cloud_off_outlined : Icons.cloud_download_outlined),
                   title: Text(e.downloaded ? 'Remove from your server' : 'Save on your server'),
                   subtitle: Text(
@@ -717,7 +719,7 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
                     e.downloaded ? 'Removed from your server' : 'Saving on your server',
                   ),
                 ),
-              ListTile(
+              MenuTile(
                 leading: Icon(onPhone ? Icons.delete_outline : Icons.download_rounded),
                 title: Text(onPhone ? 'Remove from $deviceWord' : 'Download to $deviceWord'),
                 onTap: () => act(
@@ -727,8 +729,9 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
                   onPhone ? 'Removed from the $deviceWord' : 'Downloading',
                 ),
               ),
+              if (e.description.isNotEmpty) const MenuDivider(),
               if (e.description.isNotEmpty)
-                ListTile(
+                MenuTile(
                   leading: const Icon(Icons.notes_rounded),
                   title: const Text('Show notes'),
                   onTap: () {
