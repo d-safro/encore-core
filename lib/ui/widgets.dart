@@ -320,10 +320,12 @@ class ArtBackdrop extends StatelessWidget {
     this.album = '',
     this.height,
     this.strength = 0.55,
+    this.art,
   });
   final String cover, artist, album;
   final double? height;
   final double strength;
+  final Widget? art; // behind the header instead of the cover (Liked songs has no picture: its own colours)
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
@@ -336,10 +338,11 @@ class ArtBackdrop extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            ImageFiltered(
-              imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
-              child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
-            ),
+            art ??
+                ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
+                  child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
+                ),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -1250,7 +1253,7 @@ class DownloadToggle extends ConsumerWidget {
     final on = dl.pins.contains(pinKey);
     final cs = Theme.of(context).colorScheme;
     return IconButton(
-      tooltip: on ? 'Downloaded (tap to remove)' : 'Download',
+      tooltip: on ? 'Downloaded ($tapWordLower to remove)' : 'Download',
       iconSize: 28,
       icon: Icon(
         on ? Icons.arrow_circle_down_rounded : Icons.arrow_circle_down_outlined,

@@ -14,6 +14,7 @@ import '../../data/models.dart';
 import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
 import '../../data/radio_browser.dart';
+import '../../core/appearance.dart';
 import '../../core/settings.dart';
 import '../../playback/handler.dart';
 import '../actions.dart';
@@ -49,8 +50,10 @@ mixin _PollWhileDownloading<T extends ConsumerStatefulWidget> on ConsumerState<T
 }
 
 /// Page header: blurred artwork behind, the cover, then title and details, left-aligned.
-class _Header extends StatelessWidget {
-  const _Header({
+/// [art] is drawn in the cover's place and behind the header when the page has no picture (Liked songs).
+class CollectionHeader extends StatelessWidget {
+  const CollectionHeader({
+    super.key,
     required this.cover,
     required this.title,
     required this.lines,
@@ -59,7 +62,10 @@ class _Header extends StatelessWidget {
     this.artist = '',
     this.album = '',
     this.onCoverTap,
+    this.art,
+    this.backdrop,
   });
+  final Widget? art, backdrop; // [backdrop]: behind the header, when it isn't [art] itself
   final String cover, title, artist, album;
   final List<Widget> lines;
   final bool circle;
@@ -76,16 +82,23 @@ class _Header extends StatelessWidget {
       child: Semantics(
         button: onCoverTap != null,
         label: onCoverTap != null ? 'Change picture' : null,
-        child: Cover(
-          cover,
-          size: size,
-          radius: 18,
-          circle: circle,
-          icon: icon,
-          artist: artist,
-          album: album,
-          artistImage: circle,
-        ),
+        child: art != null
+            ? Builder(
+                builder: (context) => ClipRRect(
+                  borderRadius: BorderRadius.circular(AppLook.of(context).r(18)),
+                  child: SizedBox.square(dimension: size, child: art),
+                ),
+              )
+            : Cover(
+                cover,
+                size: size,
+                radius: 18,
+                circle: circle,
+                icon: icon,
+                artist: artist,
+                album: album,
+                artistImage: circle,
+              ),
       ),
     ),
   );
@@ -103,7 +116,7 @@ class _Header extends StatelessWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: ArtBackdrop(cover: cover, artist: artist, album: album, strength: 0.35),
+          child: ArtBackdrop(cover: cover, artist: artist, album: album, strength: 0.35, art: backdrop ?? art),
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(24, top - 8, 24, 12),
@@ -143,7 +156,7 @@ class _Header extends StatelessWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: ArtBackdrop(cover: cover, artist: artist, album: album, strength: 0.35),
+          child: ArtBackdrop(cover: cover, artist: artist, album: album, strength: 0.35, art: backdrop ?? art),
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(20, top + 4, 20, 4),
@@ -207,7 +220,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
             // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
             padding: EdgeInsets.zero,
             children: [
-              _Header(
+              CollectionHeader(
                 cover: a.coverArt,
                 title: a.name,
                 artist: a.artist,
@@ -452,7 +465,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
           // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
           padding: EdgeInsets.zero,
           children: [
-            _Header(
+            CollectionHeader(
               cover: a.coverArt,
               title: a.name,
               circle: true,
@@ -772,7 +785,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
           child: LazyListView(
             padding: EdgeInsets.zero, // the header's art runs under the see-through bar (as on an album)
             header: [
-              _Header(
+              CollectionHeader(
                 cover: shownPlaylistCover(mine, p.coverArt),
                 title: p.name,
                 icon: Icons.queue_music_rounded,
@@ -1242,7 +1255,7 @@ class _AddStationScreenState extends ConsumerState<AddStationScreen> {
                     Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(
-                        'Tap a station to listen first. Stations come from radio-browser.info.',
+                        '$tapWord a station to listen first. Stations come from radio-browser.info.',
                         style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),

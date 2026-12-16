@@ -706,7 +706,7 @@ class _OtherServers extends ConsumerWidget {
               ListTile(
                 leading: const Icon(Icons.swap_horiz_rounded),
                 title: Text(a.server),
-                subtitle: Text('${a.user} · tap to switch'),
+                subtitle: Text('${a.user} · $tapWordLower to switch'),
                 onTap: () async {
                   toast(context, 'Switching to ${a.server}…');
                   try {
@@ -1653,7 +1653,7 @@ class _ScrobblingSettingsState extends ConsumerState<ScrobblingSettings> {
 
   String _status(ScrobbleAccount a, String service) {
     if (a.broken && a.fromSettings) return '$service stopped accepting the server\'s link: its admin links it again';
-    if (a.broken) return '$service stopped accepting the link: tap to link it again';
+    if (a.broken) return '$service stopped accepting the link: $tapWordLower to link it again';
     if (a.fromSettings) return 'Linked${a.name.isEmpty ? '' : ' as ${a.name}'} in the server\'s settings';
     if (a.linked) return 'Linked as ${a.name}: your plays are sent there';
     return 'Not linked';

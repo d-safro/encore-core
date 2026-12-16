@@ -1,3 +1,4 @@
+import '../../core/platform.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -97,7 +98,7 @@ class DiscoverScreen extends ConsumerWidget {
           SliverToBoxAdapter(
             child: Shelf(
               title: name,
-              subtitle: 'Not in your library · tap ▶ to preview, tap the song to get it',
+              subtitle: 'Not in your library · $tapWordLower ▶ to preview, $tapWordLower the song to get it',
               height: 200,
               children: [for (final x in songs) DiscoveryCard(x)],
             ),
