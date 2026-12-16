@@ -41,6 +41,7 @@ import 'ui/tab_bar.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
 import 'ui/screens/review.dart';
+import 'ui/startup_animation.dart';
 import 'ui/screens/concerts.dart';
 import 'ui/screens/getting.dart';
 import 'ui/screens/audiobooks.dart';
@@ -697,13 +698,15 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
           // the app's fades and scrolls follow (see motion() in widgets.dart)
           builder: (ctx, child) {
             final mq = MediaQuery.of(ctx);
-            if (s.textScale == 1.0 && !s.reduceMotion) return child!;
+            // the startup animation plays over the app as it opens (inside Reduce animations: it follows it)
+            final app = StartupAnimation(child: child!);
+            if (s.textScale == 1.0 && !s.reduceMotion) return app;
             return MediaQuery(
               data: mq.copyWith(
                 textScaler: s.textScale == 1.0 ? mq.textScaler : _TimesScaler(mq.textScaler, s.textScale),
                 disableAnimations: mq.disableAnimations || s.reduceMotion,
               ),
-              child: child!,
+              child: app,
             );
           },
         );

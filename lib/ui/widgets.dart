@@ -1469,18 +1469,40 @@ class EncoreLogo extends StatelessWidget {
   );
 }
 
+/// The logo's colours: the record's gradient runs from [encoreLogoLight] (top left) to [encoreLogoDeep], and the
+/// label and grooves are [encoreLogoInk].
+const encoreLogoLight = Color(0xFFDCE3FF);
+const encoreLogoDeep = Color(0xFF7C90FF);
+const encoreLogoInk = Color(0xFF0D0E15);
+
+/// The record's gradient for a logo centred on [c], at [s] pixels per unit of the logo's drawing.
+Shader encoreLogoGradient(Offset c, double s) => const LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [encoreLogoLight, encoreLogoDeep],
+).createShader(Rect.fromCircle(center: c, radius: 29.5 * s));
+
+/// The logo's handwritten e (docs/logo.svg) around [c], in the order a pen would write it: the startup
+/// animation (startup_animation.dart) draws it stroke by stroke.
+Path encoreLogoE(Offset c, double s) {
+  double p(double x) => c.dx + x * s;
+  double q(double y) => c.dy + y * s;
+  return Path()
+    ..moveTo(p(-9.49), q(4.55))
+    ..cubicTo(p(-4.54), q(4.01), p(2.48), q(1.3), p(5.0), q(-2.65))
+    ..cubicTo(p(6.8), q(-5.53), p(5.0), q(-8.33), p(1.76), q(-8.14))
+    ..cubicTo(p(-2.2), q(-7.88), p(-5.09), q(-3.2), p(-4.9), q(1.3))
+    ..cubicTo(p(-4.73), q(5.8), p(-1.48), q(8.33), p(2.3), q(8.15))
+    ..cubicTo(p(5.17), q(7.97), p(7.7), q(6.35), p(9.49), q(4.01));
+}
+
 class _LogoPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.shortestSide / 59; // the record (diameter 59) fills the box
     final c = Offset(size.width / 2, size.height / 2);
-    final rect = Rect.fromCircle(center: c, radius: 29.5 * s);
-    final gradient = const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFFDCE3FF), Color(0xFF7C90FF)],
-    ).createShader(rect);
-    const ink = Color(0xFF0D0E15);
+    final gradient = encoreLogoGradient(c, s);
+    const ink = encoreLogoInk;
     canvas.drawCircle(c, 29.5 * s, Paint()..shader = gradient);
     final groove = Paint()
       ..style = PaintingStyle.stroke
@@ -1490,18 +1512,9 @@ class _LogoPainter extends CustomPainter {
       canvas.drawCircle(c, r * s, groove);
     }
     canvas.drawCircle(c, 17.5 * s, Paint()..color = ink);
-    // the handwritten e (docs/logo.svg), measured from the centre
-    double p(double x) => c.dx + x * s;
-    double q(double y) => c.dy + y * s;
-    final e = Path()
-      ..moveTo(p(-9.49), q(4.55))
-      ..cubicTo(p(-4.54), q(4.01), p(2.48), q(1.3), p(5.0), q(-2.65))
-      ..cubicTo(p(6.8), q(-5.53), p(5.0), q(-8.33), p(1.76), q(-8.14))
-      ..cubicTo(p(-2.2), q(-7.88), p(-5.09), q(-3.2), p(-4.9), q(1.3))
-      ..cubicTo(p(-4.73), q(5.8), p(-1.48), q(8.33), p(2.3), q(8.15))
-      ..cubicTo(p(5.17), q(7.97), p(7.7), q(6.35), p(9.49), q(4.01));
+    // the handwritten e, measured from the centre
     canvas.drawPath(
-      e,
+      encoreLogoE(c, s),
       Paint()
         ..shader = gradient
         ..style = PaintingStyle.stroke

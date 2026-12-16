@@ -35,6 +35,10 @@ class EncoreHost {
   /// Once the settings are loaded (the desktop: its window).
   Future<void> afterPrefs() async {}
 
+  /// Started with nothing on screen (the desktop's --hidden, at login: only the tray icon). The startup
+  /// animation is for someone opening the app, so it doesn't play, now or when the window comes up later.
+  bool get startsHidden => false;
+
   /// Once the player runs, before the app's first frame (the desktop's tray; the phone's home-screen widget).
   Future<void> afterPlayer(AudioHandler handler, ProviderContainer container) async {}
 
