@@ -82,7 +82,7 @@ class Cover extends ConsumerWidget {
         : placeholder;
     final shown = (side * MediaQuery.devicePixelRatioOf(context)).round();
     final px = smudge ? smudgeDots : shown;
-    final bucket = smudge || shown <= 200 ? 200 : (shown <= 500 ? 500 : 1000);
+    final bucket = coverBucket(px);
     final quality = smudge ? FilterQuality.high : FilterQuality.medium; // (medium is what pictures get anyway)
     final Widget img;
     if (coverArt.startsWith('http')) {
@@ -142,6 +142,12 @@ class Cover extends ConsumerWidget {
 /// How many dots wide a smudged cover is read (see [Cover.smudge]).
 const smudgeDots = 24;
 
+/// The sizes covers are asked for and cached at, smallest first.
+const coverBuckets = [200, 500, 1000];
+
+/// The size a cover shown [px] pixels wide is asked for.
+int coverBucket(int px) => coverBuckets.firstWhere((b) => px <= b, orElse: () => coverBuckets.last);
+
 const _placeholderLength = noCoverLength; // Navidrome's "no cover" image (cover_cache.dart)
 const _placeholderMd5 = noCoverMd5;
 
@@ -196,6 +202,22 @@ Future<File?> recheckCover(
   return same ? null : f;
 }
 
+/// The picture of cover [id] that the picture cache has at another size than [size] (the largest there is),
+/// for when there's no server and nothing at [size]: a list showed it small, and now its page wants it large.
+/// It isn't remembered as the picture for [size]: once there's a server again, the right one is fetched.
+@visibleForTesting
+Future<File?> coverAtOtherSize(BaseCacheManager cache, String server, String id, int size) async {
+  try {
+    for (final other in coverBuckets.reversed) {
+      if (other == size) continue;
+      final hit = await cache.getFileFromCache('$server|$id|$other');
+      final f = hit == null ? null : await _checked(hit.file);
+      if (f != null) return f;
+    }
+  } catch (_) {}
+  return null;
+}
+
 /// The server's cover as a cached file, or null when the server has no real picture. A picture on the
 /// device is shown as it is, and a missing one fetched (never while offline); once a day the server is asked
 /// in the background whether a shown picture has changed (see [recheckCover]), and a new one shows right away.
@@ -213,6 +235,9 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
     if (f != null) _remember(key, f);
     return f;
   }
+
+  // with no server and nothing at this size: the picture at another size, when the picture cache has one
+  Future<File?> otherSize() => coverAtOtherSize(cache, c.creds.base, k.$1, k.$2);
 
   // in the background: has the server's picture changed since this one? Then it's shown instead (and kept
   // with the downloads, so it's the new one offline too)
@@ -254,7 +279,7 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
         recheck(f);
         return f;
       }
-      if (offline) return fallback();
+      if (offline) return fallback() ?? await otherSize();
       if (noCover && fresh) {
         _remember(key, null);
         return null;
@@ -265,7 +290,8 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
       recheck(kept.$1);
       return fallback();
     }
-    if (offline) return fallback(); // not remembered when missing: it may be there next time we're online
+    // not remembered when missing: it may be there next time we're online
+    if (offline) return fallback() ?? await otherSize();
     final got = await cache.downloadFile(c.coverUrl(k.$1, size: k.$2).toString(), key: key);
     final f = await _checked(got.file);
     if (f == null && (await got.file.length()) != _placeholderLength) {
@@ -275,7 +301,8 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
     _remember(key, f);
     return f;
   } catch (_) {
-    return fallback(); // network trouble: a missing one isn't remembered, so it's tried again
+    // network trouble: a missing one isn't remembered, so it's tried again
+    return fallback() ?? await otherSize();
   }
 });
 
