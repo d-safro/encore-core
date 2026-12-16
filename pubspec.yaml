@@ -51,6 +51,7 @@ dependencies:
   connectivity_plus: ^7.3.2
   uuid: ^4.6.0
   collection: ^1.19.1
+  clock: ^1.1.2   # the time the crossfade reads, so its tests run on pretend time
   intl: ^0.20.3
   rxdart: ^0.28.0
   material_ui: ^1.11.0
@@ -69,6 +70,7 @@ dev_dependencies:
   sqflite_common_ffi: ^2.4.7
   fake_async: any   # the version flutter_test pins
   file: any   # the version flutter_cache_manager pins (its File type, in a fake picture cache)
+  just_audio_platform_interface: any   # the version just_audio pins (a pretend player, test/fake_audio.dart)
   flutter_test:
     sdk: flutter
 

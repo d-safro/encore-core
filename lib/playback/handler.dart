@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -377,6 +378,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   // ── Crossfade ──
   // Near the end of a song the next one starts on a second player and the two cross over. When the main
   // player reaches that song itself, it picks up where the second player is and the second one stops.
+  // (Its times are the clock package's, the device's time as ever: its tests run on pretend time.)
   AudioPlayer? _fadePlayer;
   int? _fadeFrom; // the index fading out
   bool _fadeReady = false; // the next song is loaded on the second player
@@ -451,7 +453,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       playing: _fadePlayer?.playing ?? false,
       blending: _fadeFrom != null,
       handingOffSince: _handOffAt,
-      now: DateTime.now(),
+      now: clock.now(),
     )) {
       _cancelFade();
     }
@@ -511,12 +513,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   void _runFade(int i, Duration left, {bool moveOn = false, double speedFrom = 1}) {
     final fp = _fadePlayer!;
-    final start = DateTime.now();
+    final start = clock.now();
     final target = _rgVolume(i + 1);
     final base = player.speed;
     fp.play();
     _fadeTimer = Timer.periodic(const Duration(milliseconds: 50), (t) {
-      final x = (DateTime.now().difference(start).inMilliseconds / left.inMilliseconds).clamp(0.0, 1.0);
+      final x = (clock.now().difference(start).inMilliseconds / left.inMilliseconds).clamp(0.0, 1.0);
       // beat-matched: the next song eases from the playing one's tempo back to its own as it takes over
       if (speedFrom != 1 && (t.tick % 4 == 0 || x >= 1)) _quiet(() => fp.setSpeed(base * (speedFrom + (1 - speedFrom) * x)));
       // equal-power curves: the overall loudness stays even through the blend
@@ -546,7 +548,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _setMainVolume(_mainVolume);
       return;
     }
-    _handOffAt = DateTime.now();
+    _handOffAt = clock.now();
     try {
       _fadeShare = 0;
       await player.setVolume(0).timeout(const Duration(seconds: 2));
