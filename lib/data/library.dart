@@ -37,9 +37,23 @@ final connectivityProvider = StreamProvider<List<ConnectivityResult>>((ref) asyn
 });
 
 final onWifiProvider = Provider<bool>((ref) {
-  final r = ref.watch(connectivityProvider).value ?? const [];
-  return r.contains(ConnectivityResult.wifi) || r.contains(ConnectivityResult.ethernet);
+  final c = ref.watch(connectivityProvider);
+  if (!c.hasValue && !c.hasError) return false; // still being asked: not known yet
+  return countsAsWifi(c.value, computer: isDesktop);
 });
+
+/// Whether connection [r] is one to use freely (downloads with "Wi-Fi only" on, Wi-Fi streaming quality).
+/// A phone has to say it's on Wi-Fi or Ethernet. A computer only has to not be on mobile data: there the
+/// connection is often not named as either (no NetworkManager on Linux, so asking fails and [r] is null; a
+/// VPN, a bridge or a tether as the main connection), and downloads then waited for Wi-Fi without end.
+@visibleForTesting
+bool countsAsWifi(List<ConnectivityResult>? r, {required bool computer}) {
+  r ??= const [];
+  if (r.contains(ConnectivityResult.wifi) || r.contains(ConnectivityResult.ethernet)) return true;
+  if (!computer) return false;
+  final none = r.isNotEmpty && r.every((e) => e == ConnectivityResult.none);
+  return !none && !r.contains(ConnectivityResult.mobile);
+}
 
 /// No network at all.
 final noNetworkProvider = Provider<bool>((ref) {
@@ -211,6 +225,7 @@ class Repo {
       songCount: a.songCount,
       duration: a.duration,
       starred: a.starred,
+      inLibrary: a.inLibrary,
       created: a.created,
       userRating: a.userRating,
       songs: a.songs.where((s) => !s.isLookup).toList(),
@@ -227,6 +242,7 @@ class Repo {
       name: a.name,
       coverArt: a.coverArt,
       starred: a.starred,
+      inLibrary: a.inLibrary,
       albums: a.albums.where((x) => !x.isLookup).toList(),
     );
   }, () async => (await db.artist(id)) ?? (throw Exception('This artist isn\'t saved on the $deviceWord')));
@@ -398,16 +414,30 @@ class SyncNotifier extends Notifier<SyncState> {
       set(const SyncState(running: true, message: 'Playlists…'));
       final playlists = await c.playlists();
       final plSongs = <String, List<String>>{};
+      // songs of the playlists that aren't in the library (an account with its own library; a mix's or a friend's
+      // songs): kept beside it, so the playlists are whole offline
+      final extra = <String, Song>{};
       for (final p in playlists) {
         try {
-          plSongs[p.id] = (await c.playlist(p.id)).songs.map((s) => s.id).toList();
+          final list = (await c.playlist(p.id)).songs;
+          plSongs[p.id] = list.map((s) => s.id).toList();
+          for (final s in list) {
+            if (!s.inLibrary && !s.isLookup) extra[s.id] = s;
+          }
         } catch (_) {} // one playlist that won't load shouldn't stop the whole sync
       }
       // switched to another server meanwhile: its library copy isn't this one (its own sync fills it)
       if (!ref.mounted || gen != _gen) return;
       await ref
           .read(dbProvider)
-          .replaceLibrary(artists: artists, albums: albums, songs: songs, playlists: playlists, playlistSongs: plSongs);
+          .replaceLibrary(
+            artists: artists,
+            albums: albums,
+            songs: songs,
+            playlists: playlists,
+            playlistSongs: plSongs,
+            extraSongs: extra.values.toList(),
+          );
       set(SyncState(message: '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}, ${albums.length} ${albums.length == 1 ? 'album' : 'albums'} saved', last: DateTime.now()));
       ref.read(downloadsProvider.notifier).refreshPins();
     } catch (e) {

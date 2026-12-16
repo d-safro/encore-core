@@ -38,6 +38,13 @@ abstract class DesktopSound {
 
   /// Opens the system's sound or Bluetooth settings ('sound' or 'bluetooth').
   Future<void> openSettings(String which);
+
+  /// Whether [level] has anything to say (the desktop's players measure their sound).
+  bool get measuresLevel => false;
+
+  /// How loud the sound is right now: (peak, average) in dB below full scale (0 is as loud as it gets, -120
+  /// is silence), measured over the last few hundredths of a second. Null when nothing plays.
+  Future<(double, double)?> level() async => null;
 }
 
 class NoDesktopSound extends DesktopSound {

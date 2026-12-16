@@ -43,6 +43,10 @@ class Song {
   final String isrc; // recording code, for finding the song on other services (share links)
   final int? track, disc, year, duration, bitRate, size, userRating, playCount;
   final bool starred;
+
+  /// False for a song that's on the server but not in this account's library (Conductor's encore.library: an
+  /// account with its own library). Such a song plays like any other; "Add to my library" makes it yours.
+  final bool inLibrary;
   final ReplayGain replayGain;
   final LookupState lookup;
   final DateTime? played;
@@ -69,6 +73,7 @@ class Song {
     this.userRating,
     this.playCount,
     this.starred = false,
+    this.inLibrary = true,
     this.replayGain = const ReplayGain(),
     this.lookup = LookupState.none,
     this.played,
@@ -101,6 +106,7 @@ class Song {
       userRating: _int(j['userRating']),
       playCount: _int(j['playCount']),
       starred: j['starred'] != null,
+      inLibrary: j['inLibrary'] != false,
       replayGain: ReplayGain.fromJson((j['replayGain'] as Map?)?.cast<String, dynamic>()),
       lookup: _lookupFromTitle(id, raw),
       played: j['played'] != null ? DateTime.tryParse(_str(j['played'])) : null,
@@ -129,10 +135,11 @@ class Song {
     'userRating': userRating,
     'playCount': playCount,
     if (starred) 'starred': '1',
+    if (!inLibrary) 'inLibrary': false,
     'replayGain': replayGain.toJson(),
   };
 
-  Song copyWith({bool? starred, int? userRating, LookupState? lookup}) => Song(
+  Song copyWith({bool? starred, int? userRating, LookupState? lookup, bool? inLibrary}) => Song(
     id: id,
     title: title,
     album: album,
@@ -154,6 +161,7 @@ class Song {
     userRating: userRating ?? this.userRating,
     playCount: playCount,
     starred: starred ?? this.starred,
+    inLibrary: inLibrary ?? this.inLibrary,
     replayGain: replayGain,
     lookup: lookup ?? this.lookup,
     played: played,
@@ -164,6 +172,9 @@ class Album {
   final String id, name, artist, artistId, coverArt, genre;
   final int? year, songCount, duration, playCount, userRating;
   final bool starred;
+
+  /// False for an album on the server none of whose songs are in this account's library.
+  final bool inLibrary;
   final LookupState lookup;
   final List<Song> songs;
   final DateTime? created;
@@ -181,6 +192,7 @@ class Album {
     this.playCount,
     this.userRating,
     this.starred = false,
+    this.inLibrary = true,
     this.lookup = LookupState.none,
     this.songs = const [],
     this.created,
@@ -204,6 +216,7 @@ class Album {
       playCount: _int(j['playCount']),
       userRating: _int(j['userRating']),
       starred: j['starred'] != null,
+      inLibrary: j['inLibrary'] != false,
       lookup: j['lookupState'] is int ? LookupState.values[j['lookupState'] as int] : _lookupFromTitle(id, raw),
       songs: _list(j['song']).map(Song.fromJson).toList(),
       created: j['created'] != null ? DateTime.tryParse(_str(j['created'])) : null,
@@ -223,6 +236,7 @@ class Album {
     'playCount': playCount,
     'userRating': userRating,
     if (starred) 'starred': '1',
+    if (!inLibrary) 'inLibrary': false,
     if (created != null) 'created': created!.toIso8601String(),
     if (isLookup) 'lookupState': lookup.index,
   };
@@ -232,6 +246,9 @@ class Artist {
   final String id, name, coverArt;
   final int? albumCount;
   final bool starred;
+
+  /// False for an artist on the server none of whose songs are in this account's library.
+  final bool inLibrary;
   final LookupState lookup;
   final List<Album> albums;
 
@@ -243,6 +260,7 @@ class Artist {
     this.coverArt = '',
     this.albumCount,
     this.starred = false,
+    this.inLibrary = true,
     this.lookup = LookupState.none,
     this.albums = const [],
   });
@@ -256,6 +274,7 @@ class Artist {
       coverArt: _str(j['coverArt']),
       albumCount: _int(j['albumCount']),
       starred: j['starred'] != null,
+      inLibrary: j['inLibrary'] != false,
       lookup: _lookupFromTitle(id, raw),
       albums: _list(j['album']).map(Album.fromJson).toList(),
     );
@@ -267,6 +286,7 @@ class Artist {
     'coverArt': coverArt,
     'albumCount': albumCount,
     if (starred) 'starred': '1',
+    if (!inLibrary) 'inLibrary': false,
   };
 }
 

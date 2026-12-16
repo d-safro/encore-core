@@ -87,6 +87,31 @@ void main() {
     await c.read(accountProvider.notifier).signIn(server, user, pass);
   }
 
+  // The running app has the downloads list built before anyone signs in (it listens for the server's
+  // client, which comes from the account). Riverpod's debug check for circular dependencies then refused
+  // the account's own invalidate of it: in a debug build, signing in, signing out and switching servers all
+  // threw CircularDependencyError.
+  test('signing in, switching and signing out work with the downloads list already built', () async {
+    final c = container();
+    await c.read(accountProvider.future);
+    c.read(downloadsProvider); // as run.dart does at start-up
+    c.read(clientProvider);
+    await c.read(accountProvider.notifier).signIn(server, 'ann', 'pw');
+    expect(c.read(accountProvider).value?.username, 'ann');
+    c.read(downloadsProvider);
+    c.read(clientProvider);
+    await c.read(accountProvider.notifier).signIn(server, 'bob', 'pw');
+    expect(c.read(accountProvider).value?.username, 'bob');
+    c.read(downloadsProvider);
+    c.read(clientProvider);
+    await c.read(accountProvider.notifier).signOut();
+    expect(c.read(accountProvider).value?.username, 'ann');
+    c.read(downloadsProvider);
+    c.read(clientProvider);
+    await c.read(accountProvider.notifier).signOut();
+    expect(c.read(accountProvider).value, isNull);
+  });
+
   test("signing out of one server brings back the other's settings, not the ones of the server left", () async {
     final c = container();
     await signIn(c, 'a');

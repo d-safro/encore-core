@@ -39,6 +39,7 @@ import '../../data/usb_link.dart';
 import 'audiobooks.dart' show showAbsSignIn;
 import '../widgets.dart';
 import 'login.dart';
+import 'people.dart';
 import '../../data/devices.dart';
 import '../../data/pairing.dart';
 import '../../data/server_address.dart';
@@ -85,6 +86,7 @@ class SettingsScreen extends ConsumerWidget {
               child: const Text('Sign out'),
             ),
           ),
+          const LibraryTiles(),
           const _ServerAddress(),
           const _HomeAddress(),
           const _OtherServers(),
@@ -719,7 +721,7 @@ class _OtherServers extends ConsumerWidget {
               ),
             ListTile(
               leading: const Icon(Icons.add_rounded),
-              title: const Text('Add another server'),
+              title: const Text('Add another server or account'),
               subtitle: const Text('Each keeps its own downloads, queue and pins'),
               onTap: () => Navigator.of(context, rootNavigator: true).push(
                 MaterialPageRoute(builder: (_) => const LoginScreen(adding: true)),
@@ -1034,28 +1036,36 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
               const ShrinkCard(),
               FutureBuilder<(int, int)>(
                 future: _library,
-                builder: (ctx, lib) => SwitchListTile(
-                  secondary: const Icon(Icons.library_music_rounded),
-                  title: const Text('Your whole library'),
-                  subtitle: Text(
-                    lib.hasData
-                        ? '${lib.data!.$1} songs, about ${_gb(lib.data!.$2)}. New songs download too.'
-                        : 'Every song, kept up to date',
+                // desktop: the switch near its name, not a window's width away
+                builder: (ctx, lib) => DesktopWidth(
+                  max: optionsWidth,
+                  child: SwitchListTile(
+                    secondary: const Icon(Icons.library_music_rounded),
+                    title: const Text('Your whole library'),
+                    subtitle: Text(
+                      lib.hasData
+                          ? '${lib.data!.$1} songs, about ${_gb(lib.data!.$2)}. New songs download too.'
+                          : 'Every song, kept up to date',
+                    ),
+                    value: dl.pins.contains('library'),
+                    onChanged: (v) =>
+                        _toggle('library', v, () => ref.read(dbProvider).allSongs(), 'your whole library'),
                   ),
-                  value: dl.pins.contains('library'),
-                  onChanged: (v) => _toggle('library', v, () => ref.read(dbProvider).allSongs(), 'your whole library'),
                 ),
               ),
-              SwitchListTile(
-                secondary: const Icon(Icons.favorite_rounded),
-                title: const Text('Liked songs'),
-                subtitle: const Text('Songs you heart are downloaded automatically'),
-                value: dl.pins.contains('starred'),
-                onChanged: (v) => _toggle(
-                  'starred',
-                  v,
-                  () async => (await ref.read(repoProvider).starred()).songs,
-                  'your liked songs',
+              DesktopWidth(
+                max: optionsWidth,
+                child: SwitchListTile(
+                  secondary: const Icon(Icons.favorite_rounded),
+                  title: const Text('Liked songs'),
+                  subtitle: const Text('Songs you heart are downloaded automatically'),
+                  value: dl.pins.contains('starred'),
+                  onChanged: (v) => _toggle(
+                    'starred',
+                    v,
+                    () async => (await ref.read(repoProvider).starred()).songs,
+                    'your liked songs',
+                  ),
                 ),
               ),
               if (collections.isNotEmpty) ...[

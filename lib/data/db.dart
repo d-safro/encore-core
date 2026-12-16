@@ -44,7 +44,11 @@ class LibraryDb {
     final path = p.join(await getDatabasesPath(), file);
     final db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
+      // 2: extra_songs (songs of your playlists that aren't in your library)
+      onUpgrade: (db, from, _) async {
+        if (from < 2) await db.execute('CREATE TABLE IF NOT EXISTS extra_songs(id TEXT PRIMARY KEY, json TEXT)');
+      },
       onCreate: (db, _) async {
         final b = db.batch();
         b.execute(
@@ -64,6 +68,7 @@ class LibraryDb {
           'CREATE TABLE downloads(song_id TEXT PRIMARY KEY, path TEXT, size INTEGER, added INTEGER, json TEXT)',
         );
         b.execute('CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)');
+        b.execute('CREATE TABLE extra_songs(id TEXT PRIMARY KEY, json TEXT)');
         await b.commit(noResult: true);
       },
     );
@@ -77,13 +82,20 @@ class LibraryDb {
     required List<Song> songs,
     required List<Playlist> playlists,
     required Map<String, List<String>> playlistSongs,
+    List<Song> extraSongs = const [],
   }) async {
     _namesChanged();
     await db.transaction((tx) async {
-      for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs']) {
+      for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs', 'extra_songs']) {
         await tx.delete(t);
       }
       final b = tx.batch();
+      // songs of your playlists that aren't in your library (an account with its own library): kept beside it,
+      // so the playlists are whole offline and the library lists only what's yours
+      final mine = {for (final s in songs) s.id};
+      for (final s in extraSongs) {
+        if (mine.add(s.id)) b.insert('extra_songs', {'id': s.id, 'json': jsonEncode(s.toJson())});
+      }
       for (final a in artists) {
         b.insert('artists', {
           'id': a.id,
@@ -144,7 +156,7 @@ class LibraryDb {
   Future<void> clearLibrary() async {
     _namesChanged();
     await db.transaction((tx) async {
-      for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs', 'meta']) {
+      for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs', 'extra_songs', 'meta']) {
         await tx.delete(t);
       }
     });
@@ -256,7 +268,9 @@ class LibraryDb {
 
   Future<List<Song>> playlistSongs(String id) async => _songs(
     await db.rawQuery(
-      'SELECT s.json FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id WHERE ps.playlist_id = ? ORDER BY ps.pos',
+      'SELECT COALESCE(s.json, x.json) AS json FROM playlist_songs ps LEFT JOIN songs s ON s.id = ps.song_id '
+      'LEFT JOIN extra_songs x ON x.id = ps.song_id '
+      'WHERE ps.playlist_id = ? AND COALESCE(s.json, x.json) IS NOT NULL ORDER BY ps.pos',
       [id],
     ),
   );

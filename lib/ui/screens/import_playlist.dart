@@ -10,10 +10,12 @@ import '../../data/library.dart';
 import '../../data/models.dart';
 import '../../data/playlist_import.dart';
 import '../actions.dart' show toast;
+import '../link_import_ui.dart';
 import '../state.dart' show playlistsProvider;
 import '../widgets.dart';
 
-/// Import a playlist from another app (playlist_import.dart): pick the export file, choose the playlists in
+/// Import a playlist from another app: by its link (link_import_ui.dart), or from a file
+/// (playlist_import.dart): pick the export file, choose the playlists in
 /// it, see what matched, then make them on your server. Songs you don't have can be got (⬇).
 class ImportPlaylistScreen extends ConsumerStatefulWidget {
   const ImportPlaylistScreen({super.key});
@@ -116,8 +118,11 @@ class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
+          const LinkImportSection(), // a playlist's link, read by the server (nothing on a server that can't)
+          Text('From a file', style: t.titleMedium),
+          const SizedBox(height: 4),
           Text(
-            'From another app\'s export: a CSV (Exportify, TuneMyMusic, Soundiiz…), Spotify\'s own "Download your data" '
+            'Another app\'s export: a CSV (Exportify, TuneMyMusic, Soundiiz…), Spotify\'s own "Download your data" '
             '(Playlist1.json, YourLibrary.json), an M3U playlist, or a text file with one "Artist - Title" a line.',
             style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),

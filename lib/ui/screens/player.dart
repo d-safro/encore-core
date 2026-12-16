@@ -25,6 +25,7 @@ import '../../playback/skip.dart' show skipShownFor;
 import '../actions.dart';
 import '../state.dart';
 import '../lyric_card.dart';
+import '../sound_wave.dart';
 import '../widgets.dart';
 import 'podcasts.dart';
 import 'radio.dart';
@@ -55,6 +56,10 @@ final artSchemeProvider = FutureProvider.autoDispose.family<ColorScheme?, String
     return null;
   }
 });
+
+/// The desktop's full-screen player: the cover and the controls stay within this width, in the middle of
+/// the window, and the controls' column is no wider than [playerControlsWidth].
+const playerDesktopWidth = 1180.0, playerControlsWidth = 520.0, playerControlsMin = 420.0;
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({super.key});
@@ -107,6 +112,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       artist: song?.artist ?? '',
                       album: song?.album ?? '',
                       strength: look.playerBlur == PlayerBlur.strong ? 0.15 : 0.45,
+                      // the desktop's window is far bigger than a phone: no blur over all of it (see ArtBackdrop)
+                      soft: isDesktop,
                     ),
                   ),
                 SafeArea(
@@ -142,6 +149,56 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                         ];
                         // landscape / tablets: cover (or lyrics) on the left, everything else on the right
                         final size = MediaQuery.sizeOf(context);
+                        if (isDesktop && size.width >= 700) {
+                          // the desktop's window: the cover and the controls side by side in the middle of
+                          // it, however wide it is, with the sound wave over the seek bar and the skip buttons
+                          // in the row with the others (a window has the room a phone doesn't)
+                          return Column(
+                            children: [
+                              _TopBar(song: song),
+                              Expanded(
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: playerDesktopWidth),
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                                      child: Row(
+                                        children: [
+                                          Expanded(child: main),
+                                          const SizedBox(width: 16),
+                                          // the controls: a little under half the width, never narrower than
+                                          // their seven buttons; the cover has the rest
+                                          SizedBox(
+                                            width: (size.width * 0.44).clamp(playerControlsMin, playerControlsWidth),
+                                            child: Center(
+                                              child: SizedBox(
+                                                child: SingleChildScrollView(
+                                                  child: Column(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      controls[0],
+                                                      const Padding(
+                                                        padding: EdgeInsets.fromLTRB(24, 20, 24, 0),
+                                                        child: SoundWave(),
+                                                      ),
+                                                      const _SeekBar(skips: false),
+                                                      const _Controls(skips: true),
+                                                      controls[3],
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        }
                         if (size.width > size.height && size.width >= 600) {
                           return Column(
                             children: [
@@ -514,7 +571,8 @@ class _Titles extends ConsumerWidget {
 }
 
 class _SeekBar extends ConsumerStatefulWidget {
-  const _SeekBar();
+  const _SeekBar({this.skips = true});
+  final bool skips; // the skip buttons between the times (the desktop's window has them in the row below)
   @override
   ConsumerState<_SeekBar> createState() => _SeekBarState();
 }
@@ -530,7 +588,8 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
     final value = (_drag ?? p.position.inMilliseconds.toDouble()).clamp(0.0, max > 0 ? max : 1.0);
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final skip = skipShownFor(ref.watch(settingsProvider), ref.watch(mediaItemProvider).value?.id);
+    final skip =
+        widget.skips && skipShownFor(ref.watch(settingsProvider), ref.watch(mediaItemProvider).value?.id);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
       child: Column(
@@ -588,7 +647,8 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
 }
 
 class _Controls extends ConsumerWidget {
-  const _Controls();
+  const _Controls({this.skips = false});
+  final bool skips; // skip back / forward by seconds on either side of play (the desktop's window)
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final st = ref.watch(playbackStateProvider).value;
@@ -602,6 +662,7 @@ class _Controls extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final loading =
         st?.processingState == AudioProcessingState.loading || st?.processingState == AudioProcessingState.buffering;
+    final skip = skips && skipShownFor(ref.watch(settingsProvider), ref.watch(mediaItemProvider).value?.id);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
@@ -614,6 +675,7 @@ class _Controls extends ConsumerWidget {
             icon: const Icon(Icons.skip_previous_rounded),
             onPressed: audioHandler.skipToPrevious,
           ),
+          if (skip) const SkipButton(key: ValueKey('skip-back'), forward: false, size: 30),
           SizedBox(
             width: 74,
             height: 74,
@@ -630,6 +692,7 @@ class _Controls extends ConsumerWidget {
                   : Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 42),
             ),
           ),
+          if (skip) const SkipButton(key: ValueKey('skip-forward'), forward: true, size: 30),
           IconButton(tooltip: 'Next', iconSize: 42, icon: const Icon(Icons.skip_next_rounded), onPressed: audioHandler.skipToNext),
           IconButton(
             tooltip: 'Repeat',

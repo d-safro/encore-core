@@ -345,13 +345,17 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 
   /// After the server in use changed: what was built from its library file or settings starts again.
   void _rebuild() {
-    ref.invalidate(dbProvider);
-    ref.invalidate(downloadsProvider);
-    ref.invalidate(libraryPinsProvider);
-    ref.invalidate(heartsProvider);
-    ref.invalidate(syncProvider);
-    ref.invalidate(serverReachableProvider);
-    ref.invalidate(jamProvider);
+    // through the container, not ref.invalidate: several of these are built from the account (the downloads
+    // list listens for its client...), and for those ref.invalidate throws CircularDependencyError in a debug
+    // build, where signing in then failed. Nothing here is read by the account, so there's no real loop.
+    final c = ref.container;
+    c.invalidate(dbProvider);
+    c.invalidate(downloadsProvider);
+    c.invalidate(libraryPinsProvider);
+    c.invalidate(heartsProvider);
+    c.invalidate(syncProvider);
+    c.invalidate(serverReachableProvider);
+    c.invalidate(jamProvider);
   }
 }
 

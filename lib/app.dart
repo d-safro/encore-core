@@ -17,6 +17,7 @@ import 'data/events.dart' show liveEventsProvider;
 import 'core/host.dart';
 import 'data/sync.dart';
 import 'data/song_removal.dart';
+import 'data/my_library.dart';
 import 'data/library.dart';
 import 'data/local_link.dart';
 import 'data/usb_link.dart';
@@ -30,10 +31,12 @@ import 'ui/screens/home.dart';
 import 'ui/screens/library.dart';
 import 'ui/screens/podcaster.dart';
 import 'ui/screens/podcasts.dart';
+import 'ui/screens/radio.dart' show SongRadioPage;
 import 'ui/screens/login.dart';
 import 'ui/screens/player.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
+import 'ui/screens/people.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
 import 'ui/screens/review.dart';
@@ -113,7 +116,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/audiobooks',
-            pageBuilder: (_, _) => const NoTransitionPage(child: AudiobooksScreen()),
+            // a tab on the phone; on the desktop a page like any other (it's opened from Settings, and as a tab's
+            // page it drew a back arrow beside its title, under the window's own Back)
+            pageBuilder: (_, s) =>
+                isDesktop ? _page(s, const AudiobooksScreen()) : const NoTransitionPage(child: AudiobooksScreen()),
           ),
           GoRoute(
             path: '/audiobook/:id',
@@ -162,6 +168,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/folders', pageBuilder: (_, s) => _page(s, const FoldersScreen())),
           GoRoute(path: '/radio', pageBuilder: (_, s) => _page(s, const RadioScreen())),
+          // a song's radio (the desktop: on the phone it's pushed over the player, see openSongRadio)
+          GoRoute(
+            path: '/song-radio/:id',
+            pageBuilder: (_, s) => _page(s, SongRadioPage(id: s.pathParameters['id']!)),
+          ),
           GoRoute(path: '/liked', pageBuilder: (_, s) => _page(s, const LikedSongsScreen())),
           GoRoute(
             path: '/following',
@@ -190,6 +201,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(path: '/settings', pageBuilder: (_, s) => _page(s, const SettingsScreen())),
+          GoRoute(path: '/people', pageBuilder: (_, s) => _page(s, const PeopleScreen())),
           GoRoute(path: '/appearance', pageBuilder: (_, s) => _page(s, const AppearanceScreen())),
           GoRoute(path: '/equalizer', pageBuilder: (_, s) => _page(s, const EqualizerScreen())),
           GoRoute(path: '/downloads', pageBuilder: (_, s) => _page(s, const DownloadsScreen())),
@@ -596,6 +608,8 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     final song = ref.watch(currentSongProvider);
     ref.watch(songsRemovedProvider); // songs removed for good (here or elsewhere): their downloads go
     ref.listen(songRemovalOfferedProvider, (_, _) {}); // known before the first song menu opens
+    ref.watch(libraryChangesProvider); // your library changed (here or elsewhere): this device's copy follows
+    ref.listen(myLibraryProvider, (_, _) {}); // whether your library is your own, before the first song menu
     final art = s.themeSource == ThemeSource.albumArt ? ref.watch(artSchemeProvider(song?.coverArt ?? '')).value : null;
     return DynamicColorBuilder(
       builder: (light, dark) {
