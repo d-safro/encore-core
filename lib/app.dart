@@ -113,7 +113,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/audiobooks',
-            pageBuilder: (_, _) => const NoTransitionPage(child: AudiobooksScreen()),
+            // a tab on the phone; on the desktop a page like any other (it's opened from Settings, and as a tab's
+            // page it drew a back arrow beside its title, under the window's own Back)
+            pageBuilder: (_, s) =>
+                isDesktop ? _page(s, const AudiobooksScreen()) : const NoTransitionPage(child: AudiobooksScreen()),
           ),
           GoRoute(
             path: '/audiobook/:id',

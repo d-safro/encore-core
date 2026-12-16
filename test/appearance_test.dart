@@ -166,12 +166,13 @@ void main() {
     testWidgets('changing an option shows Custom', (tester) async {
       final c = await open(tester);
       final page = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down);
-      await tester.scrollUntilVisible(find.text('Slim'), 300, scrollable: page);
-      await tester.ensureVisible(find.text('Slim'));
+      // (an option every device has: the desktop leaves out the phone's player bar and tabs)
+      await tester.scrollUntilVisible(find.text('Square'), 300, scrollable: page);
+      await tester.ensureVisible(find.text('Square'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Slim'));
+      await tester.tap(find.text('Square'));
       await tester.pump();
-      expect(c.read(settingsProvider).miniPlayer, MiniPlayerStyle.slim);
+      expect(c.read(settingsProvider).corners, Corners.square);
       await tester.scrollUntilVisible(find.textContaining('Custom'), -300, scrollable: page);
       expect(find.textContaining('Custom'), findsOneWidget);
     });

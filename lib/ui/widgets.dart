@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import '../core/host.dart';
 import '../core/platform.dart';
 import 'dart:ui';
@@ -658,6 +659,25 @@ class SongTile extends ConsumerWidget {
     if (isDesktop && queueIndex == null && !song.isLookup) tile = songDragSource(songs: [song], child: tile);
     return tile;
   }
+}
+
+/// Desktop: how wide a page of options (names with a switch or a button at the right) runs on a wide window.
+const optionsWidth = 860.0;
+
+/// A page's list of options, or of names with a button at the end. On a wide desktop window it keeps to
+/// [optionsWidth] at the left (a switch sat a window's width from its name); the spare room is padding, so the
+/// page still scrolls from anywhere over it. A phone, or a narrow window: a plain list.
+class OptionsList extends StatelessWidget {
+  const OptionsList({super.key, required this.children, this.bottom = 0});
+  final List<Widget> children;
+  final double bottom; // room under the last one
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => ListView(
+      padding: EdgeInsets.only(bottom: bottom, right: isDesktop ? math.max(0, box.maxWidth - optionsWidth) : 0),
+      children: children,
+    ),
+  );
 }
 
 /// Desktop: a control that would stretch across a wide window (a segmented choice, a wide button) keeps a
