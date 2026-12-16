@@ -381,8 +381,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   // (Its times are the clock package's, the device's time as ever: its tests run on pretend time.)
   AudioPlayer? _fadePlayer;
   int? _fadeFrom; // the index fading out
+  String? _fadeNext; // the song the second player was given (the one after it when the blend was set up)
   bool _fadeReady = false; // the next song is loaded on the second player
   Timer? _fadeTimer;
+  // goes up whenever a blend is set up, handed over or ended: what an older one still has under way (a load
+  // that answers late, a hand-over waiting for the main player) then leaves the newer one alone
+  int _fadeRun = 0;
 
   /// The playlist playing, for its hand-picked transitions (transitions.dart).
   String? get _transitionList => playContext?.kind == 'playlist' ? playContext!.id : null;
@@ -463,11 +467,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final left = dur - pos;
     _djTick(i, left);
     if (_fadeFrom != null && _fadeFrom != i) _cancelFade(); // moved somewhere else
+    // what comes next is no longer the song the second player was given (taken out of the queue, another one
+    // put before it): the blend is off
+    if (_fadeFrom == i && _fadeNext != null && (i + 1 >= _songs.length || _songs[i + 1].id != _fadeNext)) {
+      _cancelFade();
+    }
     // not measured yet (just asked, the server measures it first): ask again before it's time
     if ((_settings.automix || _chosen(i) == TransitionKind.smart) && left < const Duration(seconds: 60) && i + 1 < _songs.length &&
         (!_mixInfo.containsKey(_songs[i].id) || !_mixInfo.containsKey(_songs[i + 1].id))) {
       _fetchMixInfo(i);
     }
+    // no blend is set up or started while the queue is being rebuilt (its places shift meanwhile, and song
+    // changes go unnoticed), or while the main player is still taking over from the last one
+    if (_rearranging || _handOffAt != null) return;
     final plan = _plan(i, dur);
     if (plan == null) return;
     final from = dur - plan.fadeAt; // how long before the end the blend starts
@@ -497,17 +509,26 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Timer? _fadeStart; // starts the blend exactly on time
 
   Future<void> _prepareFade(int i, [Duration nextStart = Duration.zero, double speed = 1]) async {
+    final run = ++_fadeRun;
+    final next = _songs[i + 1];
     _fadeFrom = i;
+    _fadeNext = next.id;
     _fadeReady = false;
     // shares the main player's audio focus: it must not pause the main player when it starts
     final fp = _fadePlayer ??= AudioPlayer(handleInterruptions: false, handleAudioSessionActivation: false);
+    // (only while this is still the blend being set up: an earlier load of the same song that answers late,
+    // ended meanwhile or cut off by this one, mustn't mark this one ready or call it off)
     try {
+      // the second player may still be being stopped after the last blend (seconds, when it doesn't answer):
+      // this one waits, so that stop's last steps don't land on it
+      await _fadeStopping;
+      if (run != _fadeRun) return;
       await fp.setVolume(0);
-      await fp.setAudioSource(_source(_songs[i + 1]), preload: true, initialPosition: nextStart);
+      await fp.setAudioSource(_source(next), preload: true, initialPosition: nextStart);
       await fp.setSpeed(player.speed * speed); // beat-matched: at the playing song's tempo (pitch kept)
-      if (_fadeFrom == i) _fadeReady = true;
+      if (run == _fadeRun) _fadeReady = true;
     } catch (_) {
-      if (_fadeFrom == i) _fadeFrom = null; // can't load it: no fade this time, plain gapless change
+      if (run == _fadeRun) _fadeFrom = null; // can't load it: no fade this time, plain gapless change
     }
   }
 
@@ -538,8 +559,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// The main player has reached the song the second player is playing: continue it from there.
   /// Each step has a time limit, and the second player is stopped however it goes: a seek that never returns
   /// (a stream at an address that no longer answers) mustn't leave two songs playing.
+  /// Ended meanwhile ([_cancelFade]: a pause, the song changing again, a new queue), it does nothing more:
+  /// that has stopped the second player and put the volume back, and the main player is on something else.
   Future<void> _handOff() async {
     final fp = _fadePlayer;
+    final run = ++_fadeRun;
     _fadeTimer?.cancel();
     _fadeTimer = null;
     _fadeFrom = null;
@@ -549,36 +573,50 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return;
     }
     _handOffAt = clock.now();
+    final to = player.currentIndex;
+    bool on() => run == _fadeRun && player.currentIndex == to; // still this hand-over, into this song
     try {
       _fadeShare = 0;
       await player.setVolume(0).timeout(const Duration(seconds: 2));
+      if (!on()) return;
       await player.seek(fp.position + const Duration(milliseconds: 120)).timeout(const Duration(seconds: 4));
+      if (!on()) return;
       await player.processingStateStream
           .firstWhere((s) => s == ProcessingState.ready)
           .timeout(const Duration(seconds: 4));
     } catch (_) {
     } finally {
-      _handOffAt = null;
-      _fadeShare = 1;
-      _setMainVolume(_mainVolume);
-      await _stopBlendPlayer(fp);
+      if (run == _fadeRun) {
+        _handOffAt = null;
+        _fadeShare = 1;
+        _setMainVolume(_mainVolume);
+        await _stopBlendPlayer(fp);
+      }
     }
   }
 
+  Future<void>? _fadeStopping; // the second player being stopped: the next blend is set up after it
+
   /// Silence the blend's player first (quick, and it can't fail half-way), then stop it.
-  Future<void> _stopBlendPlayer(AudioPlayer fp) async {
+  Future<void> _stopBlendPlayer(AudioPlayer fp) {
     const limit = Duration(seconds: 2); // one step that hangs mustn't keep the next from running
-    await _quiet(() => fp.setVolume(0).timeout(limit));
-    await _quiet(() => fp.pause().timeout(limit));
-    await _quiet(() => fp.stop().timeout(limit));
+    final earlier = _fadeStopping;
+    return _fadeStopping = () async {
+      await _quiet(() => fp.setVolume(0).timeout(limit));
+      await _quiet(() => fp.pause().timeout(limit));
+      await _quiet(() => fp.stop().timeout(limit));
+      await earlier; // (one started before this one: done only when that is too)
+    }();
   }
 
   void _cancelFade() {
+    _fadeRun++;
     _fadeStart?.cancel();
     _fadeStart = null;
     _fadeTimer?.cancel();
     _fadeTimer = null;
     _fadeFrom = null;
+    _fadeNext = null;
     _fadeReady = false;
     _handOffAt = null;
     final fp = _fadePlayer;
@@ -1065,6 +1103,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   bool _loading = false; // a queue is being loaded (its errors are handled there)
 
   Future<bool> _load(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
+    _cancelFade(); // a blend into the old queue's next song can't carry on into this one
     _loading = true;
     try {
       return await _loadNow(list, index, position: position, quiet: quiet);
@@ -1277,7 +1316,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         final wasPlaying = i == cur && player.playing;
         await player.removeAudioSourceAt(i);
         await player.insertAudioSource(i, _source(s));
-        if (i == cur) await player.seek(Duration.zero, index: i);
+        if (i == cur) {
+          if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
+          await player.seek(Duration.zero, index: i);
+        }
         if (wasPlaying) player.play();
       }
     } catch (_) {
@@ -1294,21 +1336,25 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _cancelFade();
     final cur = player.currentIndex;
     final pos = player.position;
+    // a step that never returns (the playing stream is at the old address) mustn't leave the player deaf to
+    // song changes for good: they're ignored for as long as this runs. Without an answer it stops there
+    const limit = Duration(seconds: 15);
     _rearranging = true;
     try {
       for (var i = 0; i < _songs.length; i++) {
         final s = _songs[i];
         if (_onPhone.contains(s.id)) continue; // plays from the phone either way
         final wasPlaying = i == cur && player.playing;
-        await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(s));
-        if (i == cur) await player.seek(pos, index: i);
+        await player.removeAudioSourceAt(i).timeout(limit);
+        await player.insertAudioSource(i, _source(s)).timeout(limit);
+        if (i == cur) await player.seek(pos, index: i).timeout(limit);
         if (wasPlaying) player.play();
       }
     } catch (_) {
-      // the queue changed underneath; a song that then fails is skipped as usual
+      // the queue changed underneath, or a step got no answer; a song that then fails is skipped as usual
     } finally {
       _rearranging = false;
+      _onIndex(player.currentIndex); // a song that started meanwhile is noticed now
     }
   }
 
@@ -2004,7 +2050,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _setExtras(PlayerExtras(speed: _extras.speed));
     }
     if (_fadeFrom != null) {
-      _fadeFrom == i - 1 && _fadeTimer != null ? _handOff() : _cancelFade();
+      // on to the song the second player is playing: the main player takes over from it. Anywhere else
+      // (another song picked, a new queue that happens to start one place on): the blend is off
+      _fadeFrom == i - 1 && _fadeTimer != null && _fadeNext == s.id ? _handOff() : _cancelFade();
+    } else if (_handOffAt != null) {
+      _cancelFade(); // moved on again while the main player was taking over: that hand-over is off
     }
     mediaItem.add(_mediaItem(s));
     _fetchArt(s);
@@ -2366,7 +2416,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
   @override
   Future<void> skipToPrevious() async {
-    if (player.position > const Duration(seconds: 4)) return player.seek(Duration.zero);
+    if (player.position > const Duration(seconds: 4)) {
+      if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
+      return player.seek(Duration.zero);
+    }
     _userMoved(false);
     return player.seekToPrevious();
   }
@@ -2381,6 +2434,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return play();
     }
     _userMoved(index > (player.currentIndex ?? 0));
+    // the playing song picked again in the middle of its blend: it starts again and plays on by itself
+    // (any other song is a song change, which ends the blend or takes over from it: _onIndex)
+    if (index == player.currentIndex && _fadeFrom != null) _cancelFade();
     await player.seek(Duration.zero, index: index);
     player.play();
   }

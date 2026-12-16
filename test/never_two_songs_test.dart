@@ -267,4 +267,195 @@ void main() {
       await a.close();
     });
   });
+
+  group('in the middle of a blend', () {
+    test('Next: the next song carries on from where the second player was, alone', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.now(() => a.blend!.at(sec(3)));
+      await a.now(() => a.player.skipToNext());
+      await a.wait(1);
+      expect(audio.heard, 'main:s2');
+      expect(a.showing, 's2');
+      expect(a.main.position, around(3));
+      expect(a.blend, isNull);
+      await a.close();
+    });
+
+    test('Next twice, the main player slow to answer: the song after next plays alone, from its start', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      audio.stall('volume'); // the hand-over waits for the main player
+      await a.now(() => a.player.skipToNext());
+      await a.wait(0.2);
+      await a.now(() => a.player.skipToNext());
+      await a.wait(0.1);
+      expect(a.showing, 's3');
+      expect(a.blend?.heard ?? false, isFalse, reason: 's2 is no longer heard under s3');
+      audio.answer();
+      await a.wait(1);
+      expect(audio.heard, 'main:s3');
+      expect(a.main.volume, 1);
+      expect(a.main.position, lessThan(sec(1)), reason: "not put where the second player was in s2");
+      await a.close();
+    });
+
+    test('while the main player is still taking over, the next blend is not set up on the second player', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.restOfBlend();
+      audio.stall('seek'); // the hand-over waits
+      await a.songEnds();
+      await a.wait(0.5);
+      await a.songAt(170); // (a very short song: already near its end)
+      await a.wait(0.5);
+      expect(a.blend!.song, 's2', reason: 'still playing the song being handed over');
+      expect(audio.made.expand((p) => p.asked), isNot(contains('load s3')));
+      await a.wait(8); // the hand-over gave up waiting; now the next blend is set up
+      await a.songAt(170.5);
+      await a.wait(0.5);
+      expect(audio.made.expand((p) => p.asked), contains('load s3'));
+      expect(audio.heard, 'main:s2');
+      await a.close();
+    });
+
+    test('Previous starts the song again: it plays on by itself', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.now(() => a.player.skipToPrevious());
+      await a.wait(0.5);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.position, lessThan(sec(1)));
+      expect(a.main.volume, 1);
+      await a.wait(8); // and no blend goes on fading it out
+      expect(audio.heard, 'main:s1');
+      expect(a.main.volume, 1);
+      await a.close();
+    });
+
+    test('the playing song is picked again in the queue: the same', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.now(() => a.player.skipToQueueItem(0));
+      await a.wait(0.5);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.position, lessThan(sec(1)));
+      expect(a.main.volume, 1);
+      await a.wait(8);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.volume, 1);
+      await a.close();
+    });
+
+    test('another queue is played: its song plays alone, from its start', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      // its second song: one place on from the song that was fading out, like the song the blend was into
+      await a.now(() => a.player.playSongs(_App.songs(3, prefix: 'n'), index: 1));
+      await a.wait(1);
+      expect(audio.heard, 'main:n2');
+      expect(a.showing, 'n2');
+      expect(a.main.volume, 1);
+      expect(a.main.position, lessThan(sec(1)));
+      expect(a.blend, isNull);
+      await a.close();
+    });
+
+    test('the playing song is played again from its list (a new queue, the same song): it plays on by itself', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.now(() => a.player.playSongs(_App.songs(4)));
+      await a.wait(1);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.position, lessThan(sec(1)));
+      expect(a.main.volume, 1);
+      await a.wait(8);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.volume, 1);
+      await a.close();
+    });
+
+    test('the next song is taken out of the queue: the blend into it ends, the one after it starts plainly', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.blendHalfWay();
+      await a.now(() => a.player.removeQueueItemAt(1));
+      await a.wait(0.5);
+      expect(audio.heard, 'main:s1');
+      expect(a.main.volume, 1);
+      await a.songEnds();
+      await a.wait(1);
+      expect(audio.heard, 'main:s3');
+      expect(a.main.position, lessThan(sec(1)));
+      await a.close();
+    });
+
+    test('an earlier load of the second player that fails late leaves the blend alone', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      audio.stall('load', blend: true); // the next song's stream doesn't answer
+      await a.songAt(170);
+      await a.wait(0.5);
+      await a.now(() => a.player.seek(sec(169))); // ends that blend; the next one is set up afresh
+      audio.unstall();
+      await a.wait(3);
+      await a.songAt(170);
+      await a.wait(0.5);
+      await a.songAt(174);
+      await a.wait(3);
+      await a.songAt(177);
+      expect(audio.heard, 'main:s1 blend:s2');
+      audio.answer(); // the first load gives up only now
+      await a.wait(0.5);
+      await a.songAt(177.5);
+      expect(audio.heard, 'main:s1 blend:s2', reason: 'the blend carries on');
+      await a.wait(2.5);
+      await a.songEnds();
+      await a.wait(1);
+      expect(audio.heard, 'main:s2');
+      await a.close();
+    });
+  });
+
+  group('the server\'s address changes', () {
+    test('and the queue set up again never answers: the player still follows what plays', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.songAt(100);
+      audio.stall('seek');
+      await a.now(() => a.container.read(_address.notifier).changeTo('http://127.0.0.1:4533'));
+      await a.wait(16);
+      expect(a.showing, a.main.song, reason: 'what is shown is what plays');
+      audio.answer();
+      await a.songEnds();
+      await a.wait(1);
+      expect(a.showing, a.main.song);
+      expect(audio.heard, 'main:${a.main.song}');
+      await a.close();
+    });
+
+    test('no blend is started while the queue is being set up again', () async {
+      final a = await _App.start(audio);
+      await a.play();
+      await a.songAt(100);
+      audio.stall('insert');
+      await a.now(() => a.container.read(_address.notifier).changeTo('http://127.0.0.1:4533'));
+      await a.wait(1);
+      await a.songAt(170);
+      await a.wait(1);
+      await a.songAt(174);
+      await a.wait(3);
+      expect(a.blend, isNull);
+      expect(audio.heard, startsWith('main:'));
+      expect(audio.heard, isNot(contains('blend')));
+      await a.close();
+    });
+  });
 }
