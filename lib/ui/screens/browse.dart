@@ -27,6 +27,8 @@ import '../../data/playlist_covers.dart';
 import 'playlist_edit.dart';
 import 'transitions_screen.dart';
 import '../collab_sheet.dart';
+import '../../data/link_import.dart';
+import '../link_import_ui.dart';
 import 'smart_playlist.dart';
 import 'radio.dart';
 import 'following.dart' show ShowTile;
@@ -670,6 +672,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
     final pl = ref.watch(playlistProvider(widget.id));
     final online = ref.watch(repoProvider).online;
     ref.watch(playlistRulesProvider(widget.id)); // is it a smart playlist? (for the menu)
+    ref.watch(linkedPlaylistProvider(widget.id)); // did it come from a link? (for the menu)
     return Scaffold(
       extendBodyBehindAppBar: !_editing,
       appBar: AppBar(
@@ -704,6 +707,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                           .push(MaterialPageRoute(builder: (_) => TransitionsScreen(playlist: p)));
                     case 'invite':
                       await showInviteToEdit(context, p);
+                    case 'linked':
+                      await showLinkedPlaylist(context, p.id);
                     case 'picture':
                       await showPlaylistPicture(context, ref, p);
                     case 'menu':
@@ -737,6 +742,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                 else
                   const PopupMenuItem(value: 'edit', child: Text('Reorder / remove songs')),
                 const PopupMenuItem(value: 'transitions', child: Text('Edit transitions')),
+                if (ref.read(linkedPlaylistProvider(widget.id)) != null)
+                  const PopupMenuItem(value: 'linked', child: Text('Linked playlist…')),
                 const PopupMenuItem(value: 'delete', child: Text('Delete')),
               ],
             ),
