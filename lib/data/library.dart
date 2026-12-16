@@ -37,9 +37,23 @@ final connectivityProvider = StreamProvider<List<ConnectivityResult>>((ref) asyn
 });
 
 final onWifiProvider = Provider<bool>((ref) {
-  final r = ref.watch(connectivityProvider).value ?? const [];
-  return r.contains(ConnectivityResult.wifi) || r.contains(ConnectivityResult.ethernet);
+  final c = ref.watch(connectivityProvider);
+  if (!c.hasValue && !c.hasError) return false; // still being asked: not known yet
+  return countsAsWifi(c.value, computer: isDesktop);
 });
+
+/// Whether connection [r] is one to use freely (downloads with "Wi-Fi only" on, Wi-Fi streaming quality).
+/// A phone has to say it's on Wi-Fi or Ethernet. A computer only has to not be on mobile data: there the
+/// connection is often not named as either (no NetworkManager on Linux, so asking fails and [r] is null; a
+/// VPN, a bridge or a tether as the main connection), and downloads then waited for Wi-Fi without end.
+@visibleForTesting
+bool countsAsWifi(List<ConnectivityResult>? r, {required bool computer}) {
+  r ??= const [];
+  if (r.contains(ConnectivityResult.wifi) || r.contains(ConnectivityResult.ethernet)) return true;
+  if (!computer) return false;
+  final none = r.isNotEmpty && r.every((e) => e == ConnectivityResult.none);
+  return !none && !r.contains(ConnectivityResult.mobile);
+}
 
 /// No network at all.
 final noNetworkProvider = Provider<bool>((ref) {
