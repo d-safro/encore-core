@@ -43,11 +43,16 @@ class Cover extends ConsumerWidget {
     this.artist = '',
     this.album = '',
     this.artistImage = false,
+    this.smudge = false,
   });
   final String coverArt, artist, album;
   final double size, radius;
   final IconData icon;
   final bool circle, artistImage;
+
+  /// The picture as a smudge of its colours: read a few dots wide and stretched over its space, which
+  /// smooths it out with no blur to compute (ArtBackdrop's soft kind).
+  final bool smudge;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -70,10 +75,13 @@ class Cover extends ConsumerWidget {
       child: Icon(icon, color: cs.onSurfaceVariant.withValues(alpha: 0.6), size: (side * 0.4).clamp(16, 64)),
     );
     final canLookUp = artist.isNotEmpty && (artistImage || album.isNotEmpty);
-    Widget online() =>
-        canLookUp ? _OnlineCover(artistImage ? 'artist' : 'album', artist, album, placeholder) : placeholder;
-    final px = (side * MediaQuery.devicePixelRatioOf(context)).round();
-    final bucket = px <= 200 ? 200 : (px <= 500 ? 500 : 1000);
+    Widget online() => canLookUp
+        ? _OnlineCover(artistImage ? 'artist' : 'album', artist, album, placeholder, smudge: smudge)
+        : placeholder;
+    final shown = (side * MediaQuery.devicePixelRatioOf(context)).round();
+    final px = smudge ? smudgeDots : shown;
+    final bucket = smudge || shown <= 200 ? 200 : (shown <= 500 ? 500 : 1000);
+    final quality = smudge ? FilterQuality.high : FilterQuality.medium; // (medium is what pictures get anyway)
     final Widget img;
     if (coverArt.startsWith('http')) {
       // a picture from elsewhere (an audiobook's, from Audiobookshelf)
@@ -83,6 +91,7 @@ class Cover extends ConsumerWidget {
         width: fill ? null : side,
         height: fill ? null : side,
         memCacheWidth: px,
+        filterQuality: smudge ? FilterQuality.high : FilterQuality.low,
         errorWidget: (_, _, _) => placeholder,
         placeholder: (_, _) => placeholder,
       );
@@ -94,6 +103,7 @@ class Cover extends ConsumerWidget {
         width: fill ? null : side,
         height: fill ? null : side,
         cacheWidth: px,
+        filterQuality: quality,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => placeholder,
       );
@@ -113,6 +123,7 @@ class Cover extends ConsumerWidget {
           width: fill ? null : side,
           height: fill ? null : side,
           cacheWidth: px,
+          filterQuality: quality,
           gaplessPlayback: true,
           errorBuilder: (_, _, _) => online(),
         ),
@@ -125,6 +136,9 @@ class Cover extends ConsumerWidget {
     return ClipRRect(borderRadius: BorderRadius.circular(AppLook.of(context).r(radius)), child: box);
   }
 }
+
+/// How many dots wide a smudged cover is read (see [Cover.smudge]).
+const smudgeDots = 24;
 
 const _placeholderLength = noCoverLength; // Navidrome's "no cover" image (cover_cache.dart)
 const _placeholderMd5 = noCoverMd5;
@@ -264,9 +278,10 @@ final _serverCoverProvider = FutureProvider.autoDispose.family<File?, (String, i
 });
 
 class _OnlineCover extends ConsumerWidget {
-  const _OnlineCover(this.kind, this.artist, this.album, this.placeholder);
+  const _OnlineCover(this.kind, this.artist, this.album, this.placeholder, {this.smudge = false});
   final String kind, artist, album;
   final Widget placeholder;
+  final bool smudge;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final url = ref.watch(onlineArtProvider((kind, artist, album))).value;
@@ -275,6 +290,8 @@ class _OnlineCover extends ConsumerWidget {
       imageUrl: url,
       cacheManager: coverCache,
       fit: BoxFit.cover,
+      memCacheWidth: smudge ? smudgeDots : null,
+      filterQuality: smudge ? FilterQuality.high : FilterQuality.low,
       placeholder: (_, _) => placeholder,
       errorWidget: (_, _, _) => placeholder,
     );
@@ -321,11 +338,17 @@ class ArtBackdrop extends StatelessWidget {
     this.height,
     this.strength = 0.55,
     this.art,
+    this.soft = false,
   });
   final String cover, artist, album;
   final double? height;
   final double strength;
   final Widget? art; // behind the header instead of the cover (Liked songs has no picture: its own colours)
+
+  /// For a backdrop as big as a desktop window (the full-screen player): the cover as a smudge of its
+  /// colours instead of a blur. A blur over the whole of a large window is heavy to draw again for every
+  /// frame of what moves on top of it, and some graphics drivers draw only a band of it.
+  final bool soft;
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
@@ -339,10 +362,12 @@ class ArtBackdrop extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             art ??
-                ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
-                  child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
-                ),
+                (soft
+                    ? Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album, smudge: true)
+                    : ImageFiltered(
+                        imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
+                        child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
+                      )),
             DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
