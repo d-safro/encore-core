@@ -32,6 +32,7 @@ import '../data/library.dart';
 import '../data/local_files.dart';
 import '../data/models.dart';
 import '../data/saved_covers.dart';
+import '../data/search_text.dart' show fold;
 import '../data/subsonic.dart';
 
 /// Extra state the UI shows next to the standard playback state.
@@ -2687,17 +2688,29 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final repo = container.read(repoProvider);
     if (query.trim().isEmpty) return playSongs(await repo.randomSongs(size: 200), shuffle: true); // "play music"
     final r = await repo.search(query);
-    if (r.songs.isNotEmpty) return playSongs(r.songs.where((s) => !s.isLookup).toList());
-    final album = r.albums.where((a) => !a.isLookup).firstOrNull;
-    if (album != null) return playSongs((await repo.album(album.id)).songs);
-    if (r.artists.isNotEmpty) {
-      final a = await repo.artist(r.artists.first.id);
+    final asked = fold(query);
+    Future<void> playArtist(Artist found) async {
+      final a = await repo.artist(found.id);
       final songs = <Song>[];
       for (final al in a.albums.take(10)) {
         songs.addAll((await repo.album(al.id)).songs.where((s) => !s.isLookup));
       }
       return playSongs(songs, shuffle: true);
     }
+
+    final songs = r.songs.where((s) => !s.isLookup).toList();
+    final albums = r.albums.where((a) => !a.isLookup).toList();
+    final artists = r.artists.where((a) => !a.isLookup).toList();
+    // what was said is the name of an artist or an album (and of no song): that artist, that album in order
+    if (!songs.any((s) => fold(s.title) == asked)) {
+      final artist = artists.where((a) => fold(a.name) == asked).firstOrNull;
+      if (artist != null) return playArtist(artist);
+      final named = albums.where((a) => fold(a.name) == asked).firstOrNull;
+      if (named != null) return playSongs((await repo.album(named.id)).songs);
+    }
+    if (songs.isNotEmpty) return playSongs(songs);
+    if (albums.isNotEmpty) return playSongs((await repo.album(albums.first.id)).songs);
+    if (artists.isNotEmpty) return playArtist(artists.first);
   }
 }
 

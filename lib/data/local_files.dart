@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
+import 'search_text.dart';
 
 /// Music that's simply on this device, in no server library: the phone's audio (MediaStore, Android) or the
 /// folders you pick on the desktop (lib/desktop/local_folders.dart), and files you open with Encore.
@@ -207,14 +208,23 @@ class LocalLibrary {
 
   List<Song> get songs => [for (final t in tracks) t.toSong()];
 
-  /// Songs whose title, artist or album has every word of [q].
+  static final _indexes = Expando<SearchIndex>();
+
+  /// The songs that match [q], best first: searched like the library (search_text.dart), so a misspelt word,
+  /// a missing accent or `artist:` work here too.
   List<Song> search(String q) {
-    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
-    if (words.isEmpty) return const [];
-    return [
-      for (final t in tracks)
-        if (words.every((w) => '${t.title} ${t.artist} ${t.album}'.toLowerCase().contains(w))) t.toSong(),
-    ];
+    final query = SearchQuery.parse(q);
+    if (!query.hasNames || tracks.isEmpty) return const [];
+    final index = _indexes[tracks] ??= () {
+      final f = Folder();
+      return SearchIndex(
+        songs: [
+          for (final (i, t) in tracks.indexed)
+            SearchEntry('$i', fold(t.title), artist: f(t.artist), album: f(t.album), year: t.year ?? 0),
+        ],
+      );
+    }();
+    return [for (final i in index.songsNow(query)) tracks[int.parse(i)].toSong()];
   }
 }
 

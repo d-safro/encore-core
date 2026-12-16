@@ -17,6 +17,7 @@ import 'db.dart';
 import 'models.dart';
 import 'saved_covers.dart';
 import 'saved_lyrics.dart';
+import 'search_text.dart';
 import 'song_lyrics.dart';
 import 'song_download.dart';
 import 'local_link.dart';
@@ -240,7 +241,34 @@ class Repo {
     return Playlist(id: pl.id, name: pl.name, comment: pl.comment, songs: await db.playlistSongs(id));
   });
 
-  Future<SearchResult> search(String q) => _either((c) => c.search(q), () => db.search(q));
+  /// Search. Conductor's own search (encore.search) forgives a misspelt word itself. With any other server,
+  /// what the copy of the library on this device finds (search_text.dart) is added to what the server found,
+  /// so a misspelt word, a missing accent or `artist:` work there too. [lyrics] false: without the songs a
+  /// server adds for the words in their lyrics (they're asked for on their own, [searchLyrics]).
+  Future<SearchResult> search(String q, {bool lyrics = true}) => _either((c) async {
+    if (await c.offers('encore.search')) return c.search(q, lyrics: lyrics);
+    final query = SearchQuery.parse(q);
+    var local = const SearchResult();
+    try {
+      local = await db.search(q);
+    } catch (_) {} // (the copy can't be read: the server's answer alone)
+    // filters mean nothing to such a server: it would look for the word "artist:queen"
+    if (query.hasFilters) return local;
+    return mergeSearch(await c.search(q), local);
+  }, () => db.search(q));
+
+  /// The songs whose lyrics have the words of [text], each with the line where. Asked of a server that can
+  /// (Conductor's encore.search); otherwise, and offline, looked for in the lyrics kept with the downloads.
+  Future<List<LyricFind<Song>>> searchLyrics(String text, {int count = 20}) => _either(
+    (c) async => await c.offers('encore.search') ? c.searchLyrics(text, count: count) : _savedLyricFinds(text, count),
+    () => _savedLyricFinds(text, count),
+  );
+
+  Future<List<LyricFind<Song>>> _savedLyricFinds(String text, int count) async {
+    final store = savedLyrics, server = client?.creds.base;
+    if (store == null || server == null) return const [];
+    return store.find(server, [for (final (s, _, _) in await db.downloads()) s], text, limit: count);
+  }
 
   Future<SearchResult> starred() => _either(
     (c) => c.starred(),
@@ -291,6 +319,20 @@ class Repo {
         .search('', songCount: size, offset: offset, artistCount: 0, albumCount: 0, client: 'Encore-sync')
         .then((r) => r.songs.where((s) => !s.isLookup).toList()),
     () => db.allSongs(limit: size, offset: offset),
+  );
+}
+
+/// [first], then what only [more] has (the same song, album or artist isn't listed twice).
+SearchResult mergeSearch(SearchResult first, SearchResult more) {
+  List<T> both<T>(List<T> a, List<T> b, String Function(T) id) {
+    final seen = {for (final x in a) id(x)};
+    return [...a, for (final x in b) if (seen.add(id(x))) x];
+  }
+
+  return SearchResult(
+    artists: both(first.artists, more.artists, (a) => a.id),
+    albums: both(first.albums, more.albums, (a) => a.id),
+    songs: both(first.songs, more.songs, (s) => s.id),
   );
 }
 

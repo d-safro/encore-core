@@ -14,6 +14,7 @@ import '../playback/automix.dart' show MixInfo;
 import 'concerts.dart' show Concerts;
 import '../playback/dj.dart' show DjLine;
 import 'models.dart';
+import 'search_text.dart';
 import 'review.dart';
 
 class SubsonicException implements Exception {
@@ -231,6 +232,23 @@ class SubsonicClient {
     }
   }
 
+  Set<String>? _offered;
+  DateTime _offeredAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Whether the server offers the extension [name]. Asked once, and again every few minutes (a server is
+  /// updated while the app runs); sooner when it named none, which is also what no answer looks like.
+  Future<bool> offers(String name) async {
+    final had = _offered;
+    final keep = had == null || had.isEmpty ? const Duration(minutes: 1) : const Duration(minutes: 10);
+    if (had != null && DateTime.now().difference(_offeredAt) < keep) return had.contains(name);
+    final now = await openSubsonicExtensions();
+    _offeredAt = DateTime.now();
+    // (no answer, e.g. the network dropped: what it said before stands)
+    if (now.isEmpty && had != null) return had.contains(name);
+    _offered = now;
+    return now.contains(name);
+  }
+
   // ── Browsing ──
   Future<List<Album>> albumList(
     String type, {
@@ -313,6 +331,7 @@ class SubsonicClient {
     int songCount = 50,
     int offset = 0,
     String? client,
+    bool lyrics = true,
   }) async {
     final r = await call('search3', {
       'query': query,
@@ -322,8 +341,20 @@ class SubsonicClient {
       'songOffset': offset,
       'albumOffset': offset,
       'artistOffset': offset,
+      // Conductor (encore.search) adds the songs that have the words in their lyrics when no name matches:
+      // not wanted where those are asked for on their own ([searchLyrics])
+      if (!lyrics) 'lyrics': 'false',
     }, client);
     return SearchResult.fromJson(_m(r['searchResult3']));
+  }
+
+  /// The songs whose lyrics have the words of [query], each with the line where (Conductor's encore.search).
+  Future<List<LyricFind<Song>>> searchLyrics(String query, {int count = 20}) async {
+    final r = await call('searchLyrics', {'query': query, 'count': count});
+    return [
+      for (final m in _l(_m(r['lyricsSearch'])['match']))
+        if (m['song'] is Map) LyricFind(Song.fromJson(_m(m['song'])), '${m['line'] ?? ''}'),
+    ];
   }
 
   Future<List<MusicFolder>> musicFolders() async =>

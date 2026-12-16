@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'lyrics_translation.dart' show LyricsTranslation;
 import 'models.dart';
+import 'search_text.dart';
 
 /// Lyrics kept on this device for the downloaded songs and the files on this device, next to their covers
 /// (saved_covers.dart), so they show with no server. One small file a song, in a folder per server
@@ -58,6 +59,7 @@ class SavedLyrics {
   }
 
   Future<void> write(String server, String id, SavedLyric l) async {
+    _words.remove('$server\n$id');
     final f = _file(server, id);
     await f.parent.create(recursive: true);
     final tmp = File('${f.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
@@ -79,6 +81,7 @@ class SavedLyrics {
 
   Future<void> remove(String server, Iterable<String> ids) async {
     for (final id in ids) {
+      _words.remove('$server\n$id');
       try {
         await _file(server, id).delete();
       } catch (_) {}
@@ -89,6 +92,7 @@ class SavedLyrics {
   /// move to that address's folder (any already there stay as they are).
   Future<void> moveServer(String from, String to) async {
     if (from == to || from == localServer || to == localServer) return;
+    _words.clear();
     final a = _serverDir(from), b = _serverDir(to);
     try {
       if (!await a.exists()) return;
@@ -124,6 +128,31 @@ class SavedLyrics {
       }
     }
     return n;
+  }
+
+  /// The words of the songs asked about in [find], kept while the app runs (server and id -> the lyrics as
+  /// search compares them, and as they're written, a line each): a search doesn't read every file again.
+  final _words = <String, (String, String)>{};
+
+  /// The [songs] whose saved lyrics have every word of [text], each with the line that has most of them: the
+  /// songs with all the words on one line first. For searching by lyrics with no server to ask.
+  Future<List<LyricFind<Song>>> find(String server, List<Song> songs, String text, {int limit = 20}) async {
+    final words = fold(text).split(' ').where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return const [];
+    final hits = <(int, int, LyricFind<Song>)>[];
+    for (var i = 0; i < songs.length; i++) {
+      final key = '$server\n${songs[i].id}';
+      var w = _words[key];
+      if (w == null) {
+        final lines = [for (final l in (await read(server, songs[i].id))?.lyrics.lines ?? const <LyricLine>[]) l.text];
+        w = _words[key] = (fold(lines.join(' ')), lines.join('\n'));
+      }
+      if (w.$1.isEmpty || !hasWords(w.$1, words)) continue;
+      final (n, line) = bestLyricLine(words, w.$2.split('\n'));
+      if (n > 0) hits.add((n, i, LyricFind(songs[i], line)));
+    }
+    hits.sort((a, b) => a.$1 != b.$1 ? b.$1 - a.$1 : a.$2 - b.$2);
+    return [for (final h in hits.take(limit)) h.$3];
   }
 
   /// Space taken by every server's saved lyrics.
