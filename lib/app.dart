@@ -37,6 +37,7 @@ import 'ui/screens/player.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 import 'ui/screens/people.dart';
+import 'ui/tab_bar.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
 import 'ui/screens/review.dart';
@@ -257,7 +258,8 @@ class _Shell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(settingsProvider);
     final tabs = [for (final k in s.navTabs) _destinations[k]!];
-    final here = Settings.defaultNavTabs.where((k) => location.startsWith(_destinations[k]!.path)).firstOrNull;
+    // (every tab there can be, Audiobooks too: it isn't one of the standard four, and its tab never lit up)
+    final here = _destinations.keys.where((k) => location.startsWith(_destinations[k]!.path)).firstOrNull;
     if (here != null) _lastTab = here; // detail pages keep the tab they were opened from
     final selected = s.navTabs.indexOf(_lastTab).clamp(0, tabs.length - 1);
     void go(int i) => context.go(tabs[i].path);
@@ -295,30 +297,57 @@ class _Shell extends ConsumerWidget {
         ),
       );
     }
+    // A flat mini player and the tabs are one strip across the bottom, in one colour. A floating one rides
+    // above tabs drawn on the page itself, and the page fades out under the two instead of ending at a line.
+    final docked = s.miniPlayer == MiniPlayerStyle.flat;
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      body: child,
+      body: docked
+          ? child
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                child,
+                // (in the page's layer, so a message that pops up over the page isn't dimmed by it)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: _fade,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [cs.surface.withValues(alpha: 0), cs.surface.withValues(alpha: 0.5), cs.surface],
+                          stops: const [0, 0.55, 1],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           const _ServerTrouble(),
           const MiniPlayer(),
-          NavigationBar(
-            selectedIndex: selected,
-            height: s.navLabels == NavLabels.never ? 56 : 64,
-            labelBehavior: switch (s.navLabels) {
-              NavLabels.always => NavigationDestinationLabelBehavior.alwaysShow,
-              NavLabels.selected => NavigationDestinationLabelBehavior.onlyShowSelected,
-              NavLabels.never => NavigationDestinationLabelBehavior.alwaysHide,
-            },
-            onDestinationSelected: go,
-            destinations: [
-              for (final d in tabs) NavigationDestination(icon: d.icon, selectedIcon: d.selectedIcon, label: d.label),
-            ],
+          EncoreTabBar(
+            tabs: tabs,
+            selected: selected,
+            onSelected: go,
+            labels: s.navLabels,
+            color: docked ? cs.surfaceContainer : null,
           ),
         ],
       ),
     );
   }
+
+  /// How far above the bottom bar the page fades into it.
+  static const _fade = 20.0;
 
   /// Every tab there can be, by the name stored in Settings.navTabs.
   static const _destinations = navDestinations;

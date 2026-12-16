@@ -1,0 +1,159 @@
+// The phone's bottom tabs (ui/tab_bar.dart): an even row in every setting, big enough to tap, read out properly.
+import 'package:encore_core/app.dart';
+import 'package:encore_core/core/appearance.dart';
+import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/ui/tab_bar.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+const _four = ['home', 'discover', 'library', 'search'];
+const _five = [..._four, 'audiobooks'];
+
+Future<List<int>> _pump(
+  WidgetTester t, {
+  NavLabels labels = NavLabels.always,
+  List<String> tabs = _four,
+  int selected = 0,
+  Size size = const Size(412, 915),
+  double textScale = 1,
+  Settings settings = const Settings(),
+}) async {
+  t.view.physicalSize = size;
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  final taps = <int>[];
+  await t.pumpWidget(
+    MaterialApp(
+      theme: encoreTheme(
+        ColorScheme.fromSeed(seedColor: const Color(0xFF6750A4), brightness: Brightness.dark),
+        settings,
+      ),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: Scaffold(
+        bottomNavigationBar: EncoreTabBar(
+          tabs: [for (final k in tabs) navDestinations[k]!],
+          selected: selected,
+          onSelected: taps.add,
+          labels: labels,
+        ),
+      ),
+    ),
+  );
+  await t.pumpAndSettle();
+  return taps;
+}
+
+/// The tabs' icons, left to right.
+List<Rect> _icons(WidgetTester t) =>
+    [for (final e in find.byType(Icon).evaluate()) t.getRect(find.byWidget(e.widget))]
+      ..sort((a, b) => a.left.compareTo(b.left));
+
+void main() {
+  for (final labels in NavLabels.values) {
+    testWidgets('names ${labels.name}: every icon sits on one line, whichever tab is open', (t) async {
+      final tops = <double>{};
+      for (var open = 0; open < _four.length; open++) {
+        await _pump(t, labels: labels, selected: open);
+        final icons = _icons(t);
+        expect(icons, hasLength(4));
+        tops.addAll(icons.map((r) => r.top));
+        // and they are spread evenly
+        final gaps = [for (var i = 1; i < icons.length; i++) icons[i].left - icons[i - 1].left];
+        expect(gaps.every((g) => (g - gaps.first).abs() < 0.01), isTrue, reason: '$gaps');
+      }
+      expect(tops, hasLength(1), reason: 'icons at different heights: $tops');
+    });
+  }
+
+  testWidgets('names show under every tab, under the open one only, or not at all', (t) async {
+    double shown(String name) =>
+        t.widget<AnimatedOpacity>(find.ancestor(of: find.text(name), matching: find.byType(AnimatedOpacity))).opacity;
+    await _pump(t, labels: NavLabels.always, selected: 2);
+    expect([for (final n in ['Home', 'Discover', 'Library', 'Search']) shown(n)], [1, 1, 1, 1]);
+    await _pump(t, labels: NavLabels.selected, selected: 2);
+    expect([for (final n in ['Home', 'Discover', 'Library', 'Search']) shown(n)], [0, 0, 1, 0]);
+    await _pump(t, labels: NavLabels.never, selected: 2);
+    expect(find.text('Library'), findsNothing);
+    // without names the bar is lower, and a long press still says which tab it is
+    expect(t.getSize(find.byType(EncoreTabBar)).height, 52);
+    expect(find.byWidgetPredicate((w) => w is Tooltip && w.message == 'Library'), findsOneWidget);
+  });
+
+  testWidgets('a tab is the whole column, not just its icon', (t) async {
+    final handle = t.ensureSemantics();
+    for (final labels in NavLabels.values) {
+      final taps = await _pump(t, labels: labels, tabs: _five, size: const Size(320, 568), textScale: 1.3);
+      await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      // the very corner of the bar still opens the last tab
+      final bar = t.getRect(find.byType(EncoreTabBar));
+      await t.tapAt(bar.bottomRight - const Offset(12, 4));
+      await t.tapAt(bar.topLeft + const Offset(12, 4));
+      expect(taps, [4, 0]);
+    }
+    handle.dispose();
+  });
+
+  testWidgets('read out as tabs: the name, which of how many, and whether it is the open one', (t) async {
+    final handle = t.ensureSemantics();
+    await _pump(t, selected: 1);
+    final open = t.getSemantics(find.bySemanticsLabel(RegExp('^Discover')));
+    expect(open.label, 'Discover\nTab 2 of 4');
+    expect(open.flagsCollection.isSelected.toBoolOrNull(), isTrue);
+    expect(open.flagsCollection.isButton, isTrue);
+    final other = t.getSemantics(find.bySemanticsLabel(RegExp('^Home')));
+    expect(other.flagsCollection.isSelected.toBoolOrNull(), isFalse);
+    handle.dispose();
+  });
+
+  testWidgets('five tabs on a small phone with large text: every name whole, all one size', (t) async {
+    await _pump(t, tabs: _five, size: const Size(320, 568), textScale: 1.3, selected: 4);
+    final sizes = <double>{};
+    for (final name in ['Home', 'Discover', 'Library', 'Search', 'Audiobooks']) {
+      final text = t.widget<Text>(find.text(name));
+      sizes.add(text.style!.fontSize!);
+      // drawn whole: as wide as the words need, inside its own tab
+      final p = t.renderObject<RenderParagraph>(find.text(name));
+      expect(p.size.width + 0.01, greaterThanOrEqualTo(p.getMaxIntrinsicWidth(double.infinity)), reason: name);
+      final tab = t.getRect(find.ancestor(of: find.text(name), matching: find.byType(Tooltip)));
+      expect(p.size.width, lessThanOrEqualTo(tab.width), reason: '$name is wider than its tab');
+    }
+    expect(sizes, hasLength(1));
+    // on a phone with room they are written at the standard size
+    await _pump(t, tabs: _five, size: const Size(800, 900));
+    expect(t.widget<Text>(find.text('Audiobooks')).style!.fontSize, 11);
+  });
+
+  testWidgets('the highlight is a rounded rectangle at every corner setting, never a pill', (t) async {
+    for (final corners in Corners.values) {
+      await _pump(t, settings: Settings.fromJson({...const Settings().toJson(), 'corners': corners.name}));
+      final tile = find.descendant(of: find.byType(EncoreTabBar), matching: find.byType(DecoratedBox)).first;
+      final shape = (t.widget<DecoratedBox>(tile).decoration as ShapeDecoration).shape as RoundedRectangleBorder;
+      final r = shape.borderRadius.resolve(TextDirection.ltr).topLeft.x;
+      expect(t.getSize(tile), EncoreTabBar.tile);
+      expect(r, lessThan(EncoreTabBar.tile.height / 2 - 0.5), reason: '${corners.name}: $r');
+    }
+  });
+
+  test('settings saved when one name was the standard move to every name, once', () {
+    // what an older version saved: "open tab", whether chosen or not
+    final old = Map<String, dynamic>.of(const Settings().toJson())
+      ..remove('navNamesAlways')
+      ..['navLabels'] = 'selected';
+    expect(Settings.fromJson(old).navLabels, NavLabels.always);
+    // "never" was always a choice, and stays
+    expect(Settings.fromJson({...old, 'navLabels': 'never'}).navLabels, NavLabels.never);
+    // choosing "open tab" now sticks, through saving and loading
+    final chosen = Settings.fromJson(old).copyWith({'navLabels': 'selected'});
+    expect(chosen.navLabels, NavLabels.selected);
+    expect(Settings.fromJson(chosen.toJson()).navLabels, NavLabels.selected);
+    // a new install, and the standard look, name every tab
+    expect(const Settings().navLabels, NavLabels.always);
+    expect(Look.encore.changes['navLabels'], 'always');
+    expect(lookOf(Settings.fromJson(old)), Look.encore);
+  });
+}
