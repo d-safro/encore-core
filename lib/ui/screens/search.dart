@@ -14,6 +14,9 @@ import '../../data/song_id.dart' show canIdentify;
 import '../whats_playing.dart';
 import '../../core/platform.dart' show isDesktop;
 import '../../data/local_files.dart' show localLibraryProvider;
+import '../../data/search_text.dart';
+import '../../data/playlist_covers.dart' show playlistCoversProvider, shownPlaylistCover;
+import '../state.dart' show genresProvider, mediaItemProvider, playlistsProvider;
 import '../widgets.dart';
 
 /// One entry in "Recent searches": a song, album or artist you opened from search, or a search you typed.
@@ -94,6 +97,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Timer? _debounce, _quick;
   String _serverShown = ''; // the query whose server answer is on screen
   SearchResult? _result;
+  List<LyricFind<Song>> _lyrics = const []; // the songs that have the words in their lyrics, with the line
+  String _lyricsFor = ''; // what was typed when they were asked for (they're shown for that only)
   String _query = '';
   bool _loading = false;
   String? _error;
@@ -154,16 +159,45 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       _error = null;
     });
     if (q.length < 2) {
-      _safeSetState(() => _result = null);
+      _seq++;
+      _safeSetState(() {
+        _result = null;
+        _lyrics = const [];
+        _loading = false;
+      });
       return;
     }
     final seq = ++_seq;
     _safeSetState(() => _loading = true);
+    final repo = ref.read(repoProvider);
+    final query = SearchQuery.parse(q);
+    // `lyrics:` alone asks for songs by their words only; with names too, the server narrows the songs down
+    final onlyLyrics = query.lyrics != null && !query.hasNames;
+    final words = query.lyrics ?? (query.hasFilters ? null : q);
+    // the songs that have the words in their lyrics come on their own (the names don't wait for them)
+    final lyrics = words == null || (query.lyrics != null && !onlyLyrics)
+        ? Future<void>.value()
+        : repo
+              .searchLyrics(words, count: onlyLyrics ? 30 : 12)
+              .then<void>((l) {
+                if (seq != _seq) return;
+                _safeSetState(() {
+                  _lyrics = l;
+                  _lyricsFor = q;
+                });
+              })
+              .catchError((_) {
+                if (seq == _seq) _safeSetState(() => _lyrics = const []);
+              });
     try {
-      final r = await ref.read(repoProvider).search(q);
+      final r = onlyLyrics ? const SearchResult() : await repo.search(q, lyrics: false);
       if (seq != _seq) return;
       _serverShown = q;
-      _safeSetState(() => _result = r);
+      _safeSetState(() {
+        _result = r;
+        if (words == null || (query.lyrics != null && !onlyLyrics)) _lyrics = const [];
+      });
+      await lyrics;
     } catch (e) {
       if (seq == _seq) _safeSetState(() => _error = '$e');
     } finally {
@@ -200,7 +234,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     titleSpacing: 8,
     title: SearchBar(
       controller: _ctl,
-      hintText: offline ? 'Search downloaded music' : 'Songs, albums, artists',
+      hintText: offline ? 'Search downloaded music' : 'Songs, artists, albums, lyrics',
       leading: const Icon(Icons.search),
       trailing: [
         if (_ctl.text.isEmpty && !offline && canIdentify)
@@ -237,7 +271,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         return const EmptyState(
           Icons.search_rounded,
           'Search your library',
-          hint: 'Songs, albums and artists. What you open from here is kept as your recent searches.',
+          hint:
+              'Songs, albums, artists and playlists, or a line you remember from a song. The spelling doesn\'t '
+              'have to be right. To narrow it down: artist:queen, genre:jazz, year:1975 or year:80s.',
         );
       }
       return ListView(
@@ -301,18 +337,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
     // files on this device that match (local_files.dart): searched here, never sent to the server
     final local = ref.watch(localLibraryProvider).search(_query);
-    if (r.isEmpty && local.isEmpty && !_loading) {
-      return EmptyState(
-        Icons.search_off_rounded,
-        'Nothing found for "$_query"',
-        hint: 'Check the spelling, or try fewer words.',
-      );
-    }
     final songs = r.songs.where((s) => !s.isLookup).toList();
     final lookupSongs = showLookup ? r.songs.where((s) => s.isLookup).toList() : const <Song>[];
     final albums = r.albums.where((a) => !a.isLookup).toList();
     final lookupAlbums = showLookup ? r.albums.where((a) => a.isLookup).toList() : const <Album>[];
     final artists = r.artists.where((a) => showLookup || !a.isLookup).toList();
+    // (a song listed for its name isn't listed again for its words)
+    final listed = {for (final s in songs.take(30)) s.id};
+    final lyrics = [
+      for (final l in _lyricsFor == _query ? _lyrics : const <LyricFind<Song>>[])
+        if (!listed.contains(l.item.id)) l,
+    ];
+    final lyricSongs = [for (final l in lyrics) l.item];
+    final lyricWords = fold(SearchQuery.parse(_query).lyrics ?? _query).split(' ');
+    // playlists and genres by name: short lists the app has anyway, searched here
+    final allPlaylists = ref.watch(playlistsProvider).value ?? const <Playlist>[];
+    final playlists = [
+      for (final i in matchNames(_query, [for (final p in allPlaylists) p.name]).take(6)) allPlaylists[i],
+    ];
+    final allGenres = ref.watch(genresProvider).value ?? const <Genre>[];
+    final genres = [
+      for (final i in matchNames(_query, [for (final g in allGenres) g.name]).take(4)) allGenres[i],
+    ];
+    if (r.isEmpty && local.isEmpty && lyrics.isEmpty && playlists.isEmpty && genres.isEmpty) {
+      if (_loading) return const SizedBox.shrink();
+      return EmptyState(
+        Icons.search_off_rounded,
+        'Nothing found for "$_query"',
+        hint: 'Try fewer words, or a line you remember from the song.',
+      );
+    }
     void remember() => _remember(_query);
     return NotificationListener<ScrollStartNotification>(
       onNotification: (_) {
@@ -354,6 +408,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             SectionTitle(isDesktop ? 'On this computer' : 'On this device'),
             for (var i = 0; i < local.length && i < 20; i++) SongTile(local[i], list: local, index: i),
           ],
+          if (lyrics.isNotEmpty) ...[
+            const SectionTitle('In the lyrics'),
+            for (var i = 0; i < lyrics.length; i++)
+              GestureDetector(
+                onTapDown: (_) {
+                  remember();
+                  _rememberSong(lyrics[i].item);
+                },
+                child: LyricFindTile(lyrics[i], words: lyricWords, list: lyricSongs, index: i),
+              ),
+          ],
           if (albums.isNotEmpty)
             Shelf(
               title: 'Albums',
@@ -368,6 +433,45 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
               ],
             ),
+          if (playlists.isNotEmpty) ...[
+            const SectionTitle('Playlists'),
+            for (final p in playlists)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                leading: Cover(
+                  shownPlaylistCover(ref.watch(playlistCoversProvider)[p.id], p.coverArt),
+                  size: 46,
+                  radius: 8,
+                  icon: Icons.queue_music_rounded,
+                ),
+                title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: p.songCount == null ? null : Text(nSongs(p.songCount!)),
+                onTap: () {
+                  remember();
+                  context.push('/playlist/${p.id}');
+                },
+              ),
+          ],
+          if (genres.isNotEmpty) ...[
+            const SectionTitle('Genres'),
+            for (final g in genres)
+              ListTile(
+                leading: const Cover('', size: 46, radius: 8, icon: Icons.label_outline),
+                title: Text(g.name),
+                subtitle: g.albumCount > 0 || g.songCount > 0
+                    ? Text(
+                        [
+                          if (g.albumCount > 0) plural(g.albumCount, 'album'),
+                          if (g.songCount > 0) nSongs(g.songCount),
+                        ].join(' · '),
+                      )
+                    : null,
+                onTap: () {
+                  remember();
+                  context.push('/genre/${Uri.encodeComponent(g.name)}');
+                },
+              ),
+          ],
           if (lookupSongs.isNotEmpty || lookupAlbums.isNotEmpty) ...[
             const Divider(height: 32),
             const SectionTitle('Not in your library'),
@@ -393,6 +497,119 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ],
           const SizedBox(height: 24),
         ],
+      ),
+    );
+  }
+}
+
+/// A song found by its lyrics: the song, and under it the line that has the words (those words stand out).
+class LyricFindTile extends ConsumerWidget {
+  const LyricFindTile(this.find, {super.key, this.words = const [], this.list, this.index});
+  final LyricFind<Song> find;
+  final List<String> words; // what was typed, as search compares it (search_text.dart: fold)
+  final List<Song>? list;
+  final int? index;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final song = find.item;
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final current = ref.watch(mediaItemProvider.select((m) => m.value?.id == song.id));
+    void menu() => showSongMenu(context, ref, song);
+    final quiet = t.bodySmall?.copyWith(color: cs.onSurfaceVariant);
+    final loud = quiet?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700);
+    bool typed(String word) {
+      final f = fold(word);
+      if (f.isEmpty) return false;
+      for (var i = 0; i < words.length; i++) {
+        if (words[i].isEmpty) continue;
+        if (f == words[i] || (i == words.length - 1 && f.startsWith(words[i]))) return true;
+      }
+      return false;
+    }
+
+    final parts = find.line.split(' ');
+    // (the desktop's rows: the hover highlight is a rounded row set in from the edges, as a song's is)
+    final edge = isDesktop ? 8.0 : 0.0;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: edge),
+      child: InkWell(
+        borderRadius: isDesktop ? BorderRadius.circular(8) : null,
+        onTap: () {
+          final l = list != null && list!.contains(song) ? list! : [song];
+          audioHandler.playSongs(l, index: index != null && l.length > 1 ? index! : l.indexOf(song));
+        },
+        onLongPress: menu,
+        onSecondaryTap: menu,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16 - edge, 6, isDesktop ? 0 : 4, 6),
+          child: Row(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Cover(
+                  song.coverArt,
+                  size: 46,
+                  radius: 8,
+                  icon: Icons.music_note_outlined,
+                  artist: song.artist,
+                  album: song.album,
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      song.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: current ? cs.primary : cs.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(song.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: quiet),
+                    if (find.line.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4, top: 2),
+                            child: Icon(Icons.lyrics_outlined, size: 13, color: cs.onSurfaceVariant),
+                          ),
+                          Expanded(
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  for (var i = 0; i < parts.length; i++)
+                                    TextSpan(
+                                      text: i == 0 ? parts[i] : ' ${parts[i]}',
+                                      style: typed(parts[i]) ? loud : null,
+                                    ),
+                                ],
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: quiet?.copyWith(fontStyle: FontStyle.italic),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'More',
+                icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
+                onPressed: menu,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
+import 'search_text.dart';
 
 /// Local copy of the library (for offline browsing and search) plus the list of downloaded songs.
 class LibraryDb {
@@ -13,6 +14,31 @@ class LibraryDb {
   final String file; // one per server
 
   Future<void> close() => db.close();
+
+  /// The library's names as search compares them (search_text.dart): read once, and again after a sync.
+  SearchIndex? _index;
+  Future<SearchIndex>? _reading;
+  int _changes = 0; // goes up when the names change: what was being read meanwhile isn't kept
+
+  void _namesChanged() {
+    _changes++;
+    _index = null;
+    _reading = null;
+  }
+
+  Future<SearchIndex> _names() async {
+    final have = _index;
+    if (have != null) return have;
+    final at = _changes;
+    final reading = _reading ??= _readIndex();
+    try {
+      final index = await reading;
+      if (at == _changes) _index = index;
+      return index;
+    } finally {
+      if (identical(_reading, reading)) _reading = null;
+    }
+  }
 
   static Future<LibraryDb> open({String file = 'encore.db'}) async {
     final path = p.join(await getDatabasesPath(), file);
@@ -52,6 +78,7 @@ class LibraryDb {
     required List<Playlist> playlists,
     required Map<String, List<String>> playlistSongs,
   }) async {
+    _namesChanged();
     await db.transaction((tx) async {
       for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs']) {
         await tx.delete(t);
@@ -95,6 +122,7 @@ class LibraryDb {
         'value': DateTime.now().toIso8601String(),
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
+    _namesChanged();
   }
 
   Map<String, Object?> _songRow(Song s) => {
@@ -114,6 +142,7 @@ class LibraryDb {
 
   /// Forget the library copy (signing out, or switching to another server). Downloads are kept.
   Future<void> clearLibrary() async {
+    _namesChanged();
     await db.transaction((tx) async {
       for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs', 'meta']) {
         await tx.delete(t);
@@ -122,6 +151,19 @@ class LibraryDb {
   }
 
   Future<void> updateSong(Song s) async {
+    // (a heart or a rating changes no name: the names read for search stay)
+    final had = await db.query(
+      'songs',
+      columns: ['title_lc', 'artist_lc', 'album_lc'],
+      where: 'id = ?',
+      whereArgs: [s.id],
+    );
+    if (had.isNotEmpty &&
+        (had.first['title_lc'] != s.title.toLowerCase() ||
+            had.first['artist_lc'] != s.artist.toLowerCase() ||
+            had.first['album_lc'] != s.album.toLowerCase())) {
+      _namesChanged();
+    }
     await db.update('songs', _songRow(s), where: 'id = ?', whereArgs: [s.id]);
     await db.update('downloads', {'json': jsonEncode(s.toJson())}, where: 'song_id = ?', whereArgs: [s.id]);
   }
@@ -240,26 +282,76 @@ class LibraryDb {
   Future<List<Song>> songsByGenre(String genre) async =>
       _songs(await db.query('songs', where: 'genre = ?', whereArgs: [genre], orderBy: 'artist_lc, album_lc, track'));
 
-  Future<SearchResult> search(String q) async {
-    final like = '%${q.toLowerCase()}%';
-    final songs = _songs(
-      await db.query(
-        'songs',
-        where: 'title_lc LIKE ? OR artist_lc LIKE ? OR album_lc LIKE ?',
-        whereArgs: [like, like, like],
-        limit: 100,
-      ),
+  Future<List<Album>> albumsByIds(List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    return _albums(
+      await db.query('albums', where: 'id IN (${List.filled(ids.length, '?').join(',')})', whereArgs: ids),
     );
-    final albums = _albums(
-      await db.query('albums', where: 'name_lc LIKE ? OR artist_lc LIKE ?', whereArgs: [like, like], limit: 50),
-    );
-    final artists = (await db.query(
+  }
+
+  Future<List<Artist>> artistsByIds(List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    return (await db.query(
       'artists',
-      where: 'name_lc LIKE ?',
-      whereArgs: [like],
-      limit: 30,
+      where: 'id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: ids,
     )).map((r) => Artist.fromJson(jsonDecode(r['json'] as String) as Map<String, dynamic>)).toList();
-    return SearchResult(artists: artists, albums: albums, songs: songs);
+  }
+
+  Future<SearchIndex> _readIndex() async {
+    final f = Folder();
+    String s(Object? v) => v is String ? f(v) : '';
+    int n(Object? v) => v is int ? v : 0;
+    // (a very large library: a frame is drawn now and then while its names are read)
+    final breath = Breath();
+    final songs = <SearchEntry>[];
+    for (final r in await db.rawQuery('SELECT id, title_lc, artist_lc, album_lc, genre, year FROM songs')) {
+      songs.add(
+        SearchEntry(
+          r['id'] as String,
+          fold((r['title_lc'] as String?) ?? ''),
+          artist: s(r['artist_lc']),
+          album: s(r['album_lc']),
+          genre: s(r['genre']),
+          year: n(r['year']),
+        ),
+      );
+      if (songs.length % 512 == 0) await breath.take();
+    }
+    final albums = [
+      for (final r in await db.rawQuery('SELECT id, name_lc, artist_lc, genre, year FROM albums'))
+        SearchEntry(
+          r['id'] as String,
+          s(r['name_lc']),
+          artist: s(r['artist_lc']),
+          genre: s(r['genre']),
+          year: n(r['year']),
+        ),
+    ];
+    final artists = [
+      for (final r in await db.rawQuery('SELECT id, name_lc FROM artists'))
+        SearchEntry(r['id'] as String, s(r['name_lc'])),
+    ];
+    return SearchIndex(songs: songs, albums: albums, artists: artists);
+  }
+
+  /// The copy of the library, searched as Conductor searches (search_text.dart): misspelt words, accents and
+  /// signs forgiven, the best matches first, `artist:` `album:` `title:` `genre:` `year:` to narrow it down.
+  Future<SearchResult> search(String q) async {
+    final query = SearchQuery.parse(q);
+    if (!query.hasNames) return const SearchResult();
+    final index = await _names();
+    final found = await index.find(query);
+    List<T> inOrder<T>(List<String> ids, List<T> got, String Function(T) id) {
+      final by = {for (final x in got) id(x): x};
+      return [for (final i in ids) ?by[i]];
+    }
+
+    return SearchResult(
+      artists: inOrder(found.artists, await artistsByIds(found.artists), (a) => a.id),
+      albums: inOrder(found.albums, await albumsByIds(found.albums), (a) => a.id),
+      songs: inOrder(found.songs, await songsByIds(found.songs), (s) => s.id),
+    );
   }
 
   // ── Downloads ──
