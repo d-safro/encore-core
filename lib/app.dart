@@ -30,6 +30,7 @@ import 'ui/screens/home.dart';
 import 'ui/screens/library.dart';
 import 'ui/screens/podcaster.dart';
 import 'ui/screens/podcasts.dart';
+import 'ui/screens/radio.dart' show SongRadioPage;
 import 'ui/screens/login.dart';
 import 'ui/screens/player.dart';
 import 'ui/screens/search.dart';
@@ -162,6 +163,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/folders', pageBuilder: (_, s) => _page(s, const FoldersScreen())),
           GoRoute(path: '/radio', pageBuilder: (_, s) => _page(s, const RadioScreen())),
+          // a song's radio (the desktop: on the phone it's pushed over the player, see openSongRadio)
+          GoRoute(
+            path: '/song-radio/:id',
+            pageBuilder: (_, s) => _page(s, SongRadioPage(id: s.pathParameters['id']!)),
+          ),
           GoRoute(path: '/liked', pageBuilder: (_, s) => _page(s, const LikedSongsScreen())),
           GoRoute(
             path: '/following',
