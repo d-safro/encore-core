@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show SliverConstraints, SliverGridLayout, SliverGridRegularTileLayout;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart' show BaseCacheManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,7 +24,6 @@ import '../data/cover_cache.dart';
 import '../data/saved_covers.dart';
 import '../data/library.dart';
 import '../data/local_files.dart' show isLocalFileId;
-import '../data/library_pins.dart';
 import '../data/models.dart';
 import '../data/my_library.dart';
 import '../data/online_art.dart';
@@ -825,28 +825,24 @@ class AlbumCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    // the album's menu: a long press on the phone, a right click on the desktop
+    void menu() => showAlbumMenu(context, ref, album);
+    // what an album that isn't in the library (or isn't yours) says so with, in the picture's corner
+    Widget corner(Widget badge) => Positioned(
+      right: 6,
+      top: 6,
+      child: Container(
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.85), shape: BoxShape.circle),
+        child: badge,
+      ),
+    );
     return SizedBox(
       width: width ?? AppLook.of(context).cardWidth,
       child: Tappable(
         onTap: () => context.push('/album/${album.id}'),
-        onSecondaryTap: () => showCollectionMenu(
-          context,
-          ref,
-          album.name,
-          () async => (await ref.read(repoProvider).album(album.id)).songs,
-          pin: album.isLookup
-              ? null
-              : LibraryPin('album', album.id, album.name, cover: album.coverArt, subtitle: 'Album · ${album.artist}'),
-        ),
-        onLongPress: () => showCollectionMenu(
-          context,
-          ref,
-          album.name,
-          () async => (await ref.read(repoProvider).album(album.id)).songs,
-          pin: album.isLookup
-              ? null
-              : LibraryPin('album', album.id, album.name, cover: album.coverArt, subtitle: 'Album · ${album.artist}'),
-        ),
+        onSecondaryTap: menu,
+        onLongPress: menu,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -877,25 +873,9 @@ class AlbumCard extends ConsumerWidget {
                     ),
                   ),
                 if (album.isLookup)
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.85), shape: BoxShape.circle),
-                      child: LookupBadge(album.lookup),
-                    ),
-                  )
+                  corner(LookupBadge(album.lookup))
                 else if (!album.inLibrary)
-                  Positioned(
-                    right: 6,
-                    top: 6,
-                    child: Container(
-                      padding: const EdgeInsets.all(5),
-                      decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.85), shape: BoxShape.circle),
-                      child: const NotMineBadge(),
-                    ),
-                  ),
+                  corner(const NotMineBadge()),
               ],
             ),
             const SizedBox(height: 8),
@@ -929,6 +909,59 @@ class AlbumCard extends ConsumerWidget {
   }
 }
 
+/// The grid that cards with a picture share (albums, and on the desktop playlists, artists and podcasts): as many
+/// across as Appearance › Card size allows, the picture square, the name and a line under it. The phone's starts
+/// at the page's margin, in line with the title and the tabs above it (its cards ran to 8 px from the screen's
+/// edges, 4 px apart).
+SliverGridDelegate coverGrid(BuildContext context) {
+  final look = AppLook.of(context);
+  final scaler = MediaQuery.textScalerOf(context);
+  // the gap, a name and a smaller line at the text size in use: with large text the two lines no longer fit
+  // the space a fixed shape left under the picture
+  final words = 8 + scaler.scale(20) + scaler.scale(16) + 2;
+  return isDesktop
+      ? CoverGrid(maxExtent: look.gridExtent, mainAxisSpacing: 12, crossAxisSpacing: 16, words: words)
+      // (16 less: the margins took that much, and a phone keeps the number of cards across it had)
+      : CoverGrid(maxExtent: look.gridExtent - 16, mainAxisSpacing: 8, crossAxisSpacing: 12, words: words);
+}
+
+/// See [coverGrid]. Cards at most [maxExtent] wide, each as tall as its width with [words] under it, and never
+/// squatter than 0.74 to 1 (the shape the grids had).
+class CoverGrid extends SliverGridDelegate {
+  const CoverGrid({
+    required this.maxExtent,
+    required this.words,
+    this.mainAxisSpacing = 0,
+    this.crossAxisSpacing = 0,
+  });
+  final double maxExtent, words, mainAxisSpacing, crossAxisSpacing;
+
+  /// How many cards go across [width].
+  int across(double width) => math.max(1, (width / (maxExtent + crossAxisSpacing)).ceil());
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final n = across(constraints.crossAxisExtent);
+    final w = math.max(0.0, constraints.crossAxisExtent - crossAxisSpacing * (n - 1)) / n;
+    final h = math.max(w / 0.74, w + words);
+    return SliverGridRegularTileLayout(
+      crossAxisCount: n,
+      mainAxisStride: h + mainAxisSpacing,
+      crossAxisStride: w + crossAxisSpacing,
+      childMainAxisExtent: h,
+      childCrossAxisExtent: w,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(CoverGrid old) =>
+      old.maxExtent != maxExtent ||
+      old.words != words ||
+      old.mainAxisSpacing != mainAxisSpacing ||
+      old.crossAxisSpacing != crossAxisSpacing;
+}
+
 /// A page's "add" action (New playlist, Add podcast, Add station). The phone has a floating button; the
 /// desktop puts this button at the top right of the page instead (a mouse doesn't need a big floating target,
 /// and it doesn't cover the list's last row).
@@ -953,13 +986,24 @@ class AddButton extends StatelessWidget {
 /// A page with nothing to show yet: an icon, what's missing and how to get some, the same everywhere
 /// (some pages were blank, others had one small line of text).
 class EmptyState extends StatelessWidget {
-  const EmptyState(this.icon, this.title, {super.key, this.hint, this.action});
+  const EmptyState(this.icon, this.title, {super.key, this.hint, this.action, this.scrolls = false});
   final IconData icon;
   final String title;
   final String? hint;
   final Widget? action;
+
+  /// For a page's whole body: still in the middle, but where the space is shorter than the words (a small phone
+  /// with large text, a phone held sideways, the keyboard up) it scrolls instead of running off the bottom.
+  /// Leave it off inside a list or a sliver, which scroll already.
+  final bool scrolls;
+
   @override
   Widget build(BuildContext context) {
+    if (!scrolls) return _content(context);
+    return CustomScrollView(slivers: [SliverFillRemaining(hasScrollBody: false, child: _content(context))]);
+  }
+
+  Widget _content(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     return Center(
@@ -1166,10 +1210,12 @@ class MiniPlayer extends ConsumerWidget {
     final style = look.miniPlayer;
     final flat = style == MiniPlayerStyle.flat;
     final slim = style == MiniPlayerStyle.slim;
+    // a plain hairline: no gap between the played part and the rest (the newer Material bar draws one)
     final progress = LinearProgressIndicator(
       value: frac,
       minHeight: 2,
       backgroundColor: cs.onSurface.withValues(alpha: 0.08),
+      trackGap: 0,
     );
     final bar = Material(
       // flat: a full-width strip that sits on the tabs; else a floating card
@@ -1305,9 +1351,19 @@ class PlayButtons extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(8, 4, 16, 8),
       child: Row(
         children: [
-          ...leading,
-          ...extra,
-          const Spacer(),
+          // What's on the left has the room the two buttons leave, and is drawn a little smaller where that isn't
+          // enough: an album's five buttons are 240 px wide and a 360 px phone has 224 for them, which pushed
+          // the play button off the screen's edge.
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [...leading, ...extra]),
+              ),
+            ),
+          ),
           IconButton(iconSize: 26, tooltip: 'Shuffle', icon: const Icon(Icons.shuffle_rounded), onPressed: onShuffle),
           const SizedBox(width: 8),
           SizedBox(

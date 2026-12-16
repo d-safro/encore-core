@@ -285,7 +285,7 @@ class DiscoverScreen extends ConsumerWidget {
             ...discoveries,
             const SliverToBoxAdapter(child: SectionTitle('Moods')),
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16), // in line with the titles and cards around them
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 220,

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -253,21 +255,32 @@ class _QuickPills extends ConsumerWidget {
           // "Continue here" wraps onto two lines in a tile half as wide as its neighbours need)
           final style = t.labelLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.15);
           final scaler = MediaQuery.textScalerOf(context);
-          var widest = 0.0;
-          for (final it in items) {
-            final tp = TextPainter(text: TextSpan(text: it.$2, style: style), textDirection: TextDirection.ltr, textScaler: scaler)
+          double width(String text) {
+            final tp = TextPainter(text: TextSpan(text: text, style: style), textDirection: TextDirection.ltr, textScaler: scaler)
               ..layout();
-            widest = widest > tp.width ? widest : tp.width;
+            final w = tp.width;
             tp.dispose();
+            return w;
           }
-          final need = items.length * (8 + 32 + 8 + widest + 10) + (items.length - 1) * 8;
-          final columns = box.maxWidth >= need ? items.length : (box.maxWidth >= 560 ? 3 : 2);
+
+          var widest = 0.0, widestWord = 0.0;
+          for (final it in items) {
+            widest = math.max(widest, width(it.$2));
+            for (final word in it.$2.split(' ')) {
+              widestWord = math.max(widestWord, width(word));
+            }
+          }
+          const chrome = 8 + 32 + 8 + 10.0; // a tile's icon and its margins
+          final need = items.length * (chrome + widest) + (items.length - 1) * 8;
+          var columns = box.maxWidth >= need ? items.length : (box.maxWidth >= 560 ? 3 : 2);
+          // a small phone with large text: one across, rather than a word broken in two ("Ensembl", "e")
+          if (columns == 2 && (box.maxWidth - 8) / 2 - chrome < widestWord) columns = 1;
           return GridView(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              mainAxisExtent: 52,
+              mainAxisExtent: math.max(52, scaler.scale(16.1) * 2 + 12), // two lines of a label, at large text too
             ),
             padding: EdgeInsets.zero,
             shrinkWrap: true,
@@ -304,15 +317,17 @@ class _JumpBackIn extends ConsumerWidget {
   Widget _grid(BuildContext context, WidgetRef ref, List<Album> albums, {required int columns, double? height}) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    // the phone: tiles shaped 3.1 to 1, and never shorter than two lines of a name at the phone's text size
+    // (large text was cut off along the bottom of the tile)
+    final twoLines = MediaQuery.textScalerOf(context).scale(20) * 2 + 10;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: GridView(
+      child: LayoutBuilder(builder: (context, box) => GridView(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
-          childAspectRatio: 3.1,
-          mainAxisExtent: height,
+          mainAxisExtent: height ?? math.max((box.maxWidth - 8 * (columns - 1)) / columns / 3.1, twoLines),
         ),
         padding: EdgeInsets.zero,
         shrinkWrap: true,
@@ -325,18 +340,9 @@ class _JumpBackIn extends ConsumerWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => context.push('/album/${a.id}'),
-                onSecondaryTap: () => showCollectionMenu(
-                  context,
-                  ref,
-                  a.name,
-                  () async => (await ref.read(repoProvider).album(a.id)).songs,
-                ),
-                onLongPress: () => showCollectionMenu(
-                  context,
-                  ref,
-                  a.name,
-                  () async => (await ref.read(repoProvider).album(a.id)).songs,
-                ),
+                // the album's menu: a long press on the phone, a right click on the desktop
+                onSecondaryTap: () => showAlbumMenu(context, ref, a),
+                onLongPress: () => showAlbumMenu(context, ref, a),
                 child: Row(
                   children: [
                     AspectRatio(
@@ -358,7 +364,7 @@ class _JumpBackIn extends ConsumerWidget {
               ),
             ),
         ],
-      ),
+      )),
     );
   }
 }

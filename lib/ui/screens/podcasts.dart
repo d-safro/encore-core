@@ -251,12 +251,7 @@ class _PodcastGrid extends StatelessWidget {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: look.gridExtent,
-              childAspectRatio: 0.74,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 16,
-            ),
+            gridDelegate: coverGrid(context),
             delegate: SliverChildBuilderDelegate(childCount: shows.length, (context, i) {
               final p = shows[i];
               final line = [if (p.author.isNotEmpty) p.author, if (p.latest != null) 'Latest: ${_ago(p.latest)}'].join(' · ');

@@ -54,23 +54,26 @@ class AppearanceScreen extends ConsumerWidget {
           ),
         );
 
+    Future<void> reset() async {
+      if (await confirm(
+        context,
+        'Reset to default?',
+        'Colours, text, shapes, Home, the player and the tabs go back to how Encore comes.',
+        ok: 'Reset',
+      )) {
+        n.update(appearanceDefaults());
+      }
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Appearance'),
         actions: [
-          TextButton(
-            onPressed: () async {
-              if (await confirm(
-                context,
-                'Reset to default?',
-                'Colours, text, shapes, Home, the player and the tabs go back to how Encore comes.',
-                ok: 'Reset',
-              )) {
-                n.update(appearanceDefaults());
-              }
-            },
-            child: const Text('Reset to default'),
-          ),
+          // a narrow phone, or large text: the words left the page's title as "Ap…", so there it's an icon
+          if (MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) < 330)
+            IconButton(tooltip: 'Reset to default', icon: const Icon(Icons.restart_alt_rounded), onPressed: reset)
+          else
+            TextButton(onPressed: reset, child: const Text('Reset to default')),
         ],
       ),
       body: OptionsList(
@@ -83,10 +86,15 @@ class AppearanceScreen extends ConsumerWidget {
                 : (isDesktop ? look.desktopDescription : look.description),
           ),
           SizedBox(
-            height: isDesktop ? LookPreview.deskHeight + 52 : 236,
+            // the drawing, its frame, and the name under it at the phone's text size
+            height: isDesktop
+                ? LookPreview.deskHeight + 52
+                : LookPreview.height + 32 + MediaQuery.textScalerOf(context).scale(20),
             child: ListView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              // the first drawing's frame starts at the page's margin; on a phone the fourth look peeks in from the
+              // right, so it's clear there are more to scroll to (three filled the width exactly)
+              padding: EdgeInsets.symmetric(horizontal: isDesktop ? 12 : 10),
               children: [
                 for (final l in Look.values)
                   _LookCard(look: l, settings: s, selected: look == l, onTap: () => n.update(l.changes)),
@@ -397,12 +405,12 @@ class _LookCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      padding: EdgeInsets.symmetric(horizontal: isDesktop ? 4 : 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(6),
+          padding: EdgeInsets.symmetric(horizontal: isDesktop ? 6 : 4, vertical: 6),
           child: Column(
             children: [
               AnimatedContainer(

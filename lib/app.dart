@@ -473,8 +473,23 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     );
     final font = s.fontFamily == 'system' ? null : 'Inter';
     final typography = Typography.material2021(platform: TargetPlatform.android);
-    final text = (dark ? typography.white : typography.black)
+    var text = (dark ? typography.white : typography.black)
         .apply(fontFamily: font, bodyColor: cs.onSurface, displayColor: cs.onSurface);
+    if (font != null && !isDesktop) {
+      // Inter is drawn to sit close at reading sizes. Material's letter spacing is made for Roboto, and on Inter
+      // it left every row and paragraph looking loosely typed (the phone's own typeface keeps Material's).
+      TextStyle? set(TextStyle? st, double spacing) => st?.copyWith(letterSpacing: spacing);
+      text = text.copyWith(
+        titleMedium: set(text.titleMedium, 0),
+        titleSmall: set(text.titleSmall, 0),
+        bodyLarge: set(text.bodyLarge, 0),
+        bodyMedium: set(text.bodyMedium, 0),
+        bodySmall: set(text.bodySmall, 0.1),
+        labelLarge: set(text.labelLarge, 0),
+        labelMedium: set(text.labelMedium, 0.1),
+        labelSmall: set(text.labelSmall, 0.2),
+      );
+    }
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(16)));
     final control = RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(10))); // buttons, segments
     final controlStyle = ButtonStyle(shape: WidgetStatePropertyAll(control));
@@ -587,7 +602,9 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(12))),
       ),
       sliderTheme: const SliderThemeData(year2023: false),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false),
+      // progress lines end plainly: the newer Material bar puts a dot at the far end, which on the thin lines
+      // used here (the mini player's, an episode's, a download's) read as a speck of dirt
+      progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false, stopIndicatorRadius: 0),
       dividerTheme: DividerThemeData(color: cs.onSurface.withValues(alpha: 0.06)),
       // reduce animations: pages appear without sliding
       pageTransitionsTheme: s.reduceMotion
