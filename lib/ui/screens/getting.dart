@@ -1,3 +1,4 @@
+import '../../core/platform.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -210,7 +211,7 @@ class _List extends StatelessWidget {
               for (final r in missing) RequestTile(r, me: me),
             ],
             if (v.arrived.isNotEmpty) ...[
-              const SectionTitle('Recently arrived', subtitle: 'Tap one to play it'),
+              SectionTitle('Recently arrived', subtitle: '$tapWord one to play it'),
               for (final r in v.arrived) RequestTile(r, me: me),
             ],
           ],

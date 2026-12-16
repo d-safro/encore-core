@@ -1,3 +1,4 @@
+import '../../core/platform.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -116,7 +117,7 @@ class _SongRadioScreenState extends ConsumerState<SongRadioScreen> {
               ],
               ...switch (more) {
                 AsyncData(:final value) when value.isNotEmpty => [
-                  SectionTitle('More like this, not in your library', subtitle: 'Tap to preview or download'),
+                  SectionTitle('More like this, not in your library', subtitle: '$tapWord to preview or download'),
                   for (final x in value) SongTile(x),
                 ],
                 _ => const <Widget>[],

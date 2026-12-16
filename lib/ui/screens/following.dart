@@ -174,10 +174,10 @@ class _ArtistsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = [...ref.watch(followsProvider)]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (l.isEmpty) {
-      return const _Empty(
+      return _Empty(
         Icons.person_add_alt_1_rounded,
         'No one yet',
-        'Tap Follow on an artist\'s page to see their new releases and shows here.',
+        '$tapWord Follow on an artist\'s page to see their new releases and shows here.',
       );
     }
     return ListView(
@@ -374,7 +374,7 @@ class _ShowsTab extends ConsumerWidget {
             dense: true,
             leading: const Icon(Icons.key_outlined),
             title: Text(p.tmKey.isEmpty ? 'Add a Ticketmaster key for more shows and ticket links' : 'Shows from Ticketmaster'),
-            subtitle: Text(p.tmKey.isEmpty ? 'Free at developer.ticketmaster.com. Now: MusicBrainz events' : 'Tap to change the key'),
+            subtitle: Text(p.tmKey.isEmpty ? 'Free at developer.ticketmaster.com. Now: MusicBrainz events' : '$tapWord to change the key'),
             onTap: () => editTicketmasterKey(context, ref),
           ),
           if (follows.isEmpty)
