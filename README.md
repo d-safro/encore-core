@@ -19,6 +19,8 @@
 - **Updates:** finding a new release on GitHub, downloading it with its checksum checked, and the update sheet
   (each app puts the new version in place with its own hook).
 - **The screens and widgets both apps show.**
+- **The startup animation:** the logo's e writes itself and the record blooms out around it, once, when the
+  app is opened from nothing (`lib/ui/startup_animation.dart`).
 
 It's a Flutter package, not an app. The apps take it from git at a tag:
 
@@ -36,6 +38,7 @@ its own `EncoreHost` (`lib/core/host.dart`), and the shared code asks that for w
 |---|---|---|
 | `appVersion`, `updateRepo` | its version, d-safro/encore | its version, d-safro/encore-desktop |
 | `beforeStart`, `afterPrefs` | - | mpv, SQLite through FFI, MPRIS; the window |
+| `startsHidden` | - | started with `--hidden`, in the tray: no startup animation |
 | `afterPlayer` | the home-screen widget | the tray, saying goodbye to your devices on quit |
 | `overrides` | its USB cable link for `usbLinkProvider` | - |
 | `desktopShell`, `desktopSettings`, `songDragSource` | - | the window layout (sidebar, player bar, Now Playing), Settings › Desktop, drag and drop |
