@@ -9,10 +9,11 @@ import '../data/account.dart';
 import '../data/library.dart';
 import '../data/library_pins.dart';
 import '../data/models.dart';
+import '../data/my_library.dart';
 import '../data/playlist_add.dart';
 import '../data/share_links.dart';
 import '../data/song_removal.dart';
-import '../data/subsonic.dart' show SubsonicException;
+import '../data/subsonic.dart' show SubsonicException, friendlyError;
 import '../data/device_playlists.dart';
 import '../data/local_files.dart' show isLocalFileId;
 import 'device_playlists_ui.dart';
@@ -65,6 +66,11 @@ Future<Song> toggleStarSong(BuildContext context, WidgetRef ref, Song s) async {
   try {
     next ? await c.star(id: s.id) : await c.unstar(id: s.id);
     ref.read(heartsProvider.notifier).set(s.id, next);
+    // a hearted song is in your library (an account with its own library)
+    if (next && !s.isLookup && !(ref.read(libraryMarksProvider)[s.id] ?? s.inLibrary)) {
+      ref.read(libraryMarksProvider.notifier).set([s.id], true);
+      ref.invalidate(myLibraryProvider);
+    }
     final updated = s.copyWith(starred: next);
     audioHandler.updateSong(updated);
     ref.read(dbProvider).updateSong(updated);
@@ -354,6 +360,9 @@ Future<void> showSongMenu(
   final have = downloads.files.containsKey(song.id);
   final online = ref.read(repoProvider).online;
   final removable = ref.read(songRemovalOfferedProvider).value ?? false;
+  // a library of your own (Conductor's encore.library): what isn't in it can be added, what is can be taken out
+  final mine = ref.read(libraryMarksProvider)[song.id] ?? song.inLibrary;
+  final ownLibrary = ref.read(myLibraryProvider).value?.own ?? false;
   await showAppSheet(
     context: context,
     menu: true, // the desktop: a menu where the mouse is
@@ -498,6 +507,26 @@ Future<void> showSongMenu(
                     toggleStarSong(context, ref, song);
                   },
                 ),
+              if (online && !song.isLookup && !isPodcastId(song.id) && !mine)
+                ListTile(
+                  leading: const Icon(Icons.library_add_outlined),
+                  title: const Text('Add to my library'),
+                  subtitle: const Text('It\'s on the server; this lists it with your music'),
+                  onTap: () {
+                    close();
+                    addToMyLibrary(context, ref, [song.id], '"${song.title}"');
+                  },
+                ),
+              if (online && !song.isLookup && !isPodcastId(song.id) && mine && ownLibrary)
+                ListTile(
+                  leading: const Icon(Icons.library_add_check_outlined),
+                  title: const Text('Remove from my library'),
+                  subtitle: const Text('It stays on the server and in your playlists'),
+                  onTap: () {
+                    close();
+                    removeFromMyLibrary(context, ref, [song.id], '"${song.title}"');
+                  },
+                ),
               if (online && !song.isLookup) ...[
                 ListTile(
                   leading: const Icon(Icons.star_outline_rounded),
@@ -626,6 +655,49 @@ Future<void> showSongMenu(
       );
     },
   );
+}
+
+/// Put songs in your library (an account with its own library, or a song fetched for someone else's): [ids] are
+/// songs, or an album's or artist's id for all their songs; [songIds] the songs on screen to mark as yours now.
+Future<void> addToMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
+  final c = ref.read(clientProvider);
+  if (c == null || ids.isEmpty) return;
+  try {
+    await c.addToLibrary(ids);
+    ref.read(libraryMarksProvider.notifier).set(songIds ?? ids, true);
+    ref.invalidate(myLibraryProvider);
+    if (context.mounted) toast(context, 'Added $what to your library');
+  } catch (e) {
+    if (context.mounted) toast(context, 'Couldn\'t add it: ${friendlyError(e)}');
+  }
+}
+
+/// Take songs out of your library. They stay on the server (and in your playlists); nobody else's library changes.
+Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
+  final c = ref.read(clientProvider);
+  if (c == null || ids.isEmpty) return;
+  try {
+    final (removed, shared) = await c.removeFromLibrary(ids);
+    if (!context.mounted) return;
+    if (removed == 0) {
+      toast(context, shared > 0 ? 'It\'s part of the library everyone shares, so it stays in yours' : 'It wasn\'t in your library');
+      return;
+    }
+    final marked = songIds ?? ids;
+    ref.read(libraryMarksProvider.notifier).set(marked, false);
+    for (final id in marked) {
+      if (ref.read(heartsProvider)[id] ?? false) ref.read(heartsProvider.notifier).set(id, false); // its heart goes with it
+    }
+    ref.invalidate(myLibraryProvider);
+    ref.invalidate(starredProvider);
+    undoToast(context, 'Took $what out of your library', () async {
+      await c.addToLibrary(ids);
+      ref.read(libraryMarksProvider.notifier).set(marked, true);
+      ref.invalidate(myLibraryProvider);
+    });
+  } catch (e) {
+    if (context.mounted) toast(context, 'Couldn\'t take it out: ${friendlyError(e)}');
+  }
 }
 
 String _mb(int bytes) => bytes >= 1048576 ? '${(bytes / 1048576).toStringAsFixed(1)} MB' : '${(bytes / 1024).ceil()} KB';

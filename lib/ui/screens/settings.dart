@@ -39,6 +39,7 @@ import '../../data/usb_link.dart';
 import 'audiobooks.dart' show showAbsSignIn;
 import '../widgets.dart';
 import 'login.dart';
+import 'people.dart';
 import '../../data/devices.dart';
 import '../../data/pairing.dart';
 import '../../data/server_address.dart';
@@ -85,6 +86,7 @@ class SettingsScreen extends ConsumerWidget {
               child: const Text('Sign out'),
             ),
           ),
+          const LibraryTiles(),
           const _ServerAddress(),
           const _HomeAddress(),
           const _OtherServers(),
@@ -719,7 +721,7 @@ class _OtherServers extends ConsumerWidget {
               ),
             ListTile(
               leading: const Icon(Icons.add_rounded),
-              title: const Text('Add another server'),
+              title: const Text('Add another server or account'),
               subtitle: const Text('Each keeps its own downloads, queue and pins'),
               onTap: () => Navigator.of(context, rootNavigator: true).push(
                 MaterialPageRoute(builder: (_) => const LoginScreen(adding: true)),

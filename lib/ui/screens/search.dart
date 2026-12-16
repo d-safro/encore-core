@@ -338,6 +338,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     // files on this device that match (local_files.dart): searched here, never sent to the server
     final local = ref.watch(localLibraryProvider).search(_query);
     final songs = r.songs.where((s) => !s.isLookup).toList();
+    final firstOther = songs.indexWhere((s) => !s.inLibrary);
     final lookupSongs = showLookup ? r.songs.where((s) => s.isLookup).toList() : const <Song>[];
     final albums = r.albums.where((a) => !a.isLookup).toList();
     final lookupAlbums = showLookup ? r.albums.where((a) => a.isLookup).toList() : const <Album>[];
@@ -384,7 +385,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ArtistCircleCard(
                     name: a.name,
                     cover: a.coverArt,
-                    badge: a.isLookup ? LookupBadge(a.lookup) : null,
+                    badge: a.isLookup ? LookupBadge(a.lookup) : (a.inLibrary ? null : const NotMineBadge()),
                     onTap: () {
                       remember();
                       addRecent(RecentItem('artist', a.id, a.name, subtitle: 'Artist', cover: a.coverArt));
@@ -394,8 +395,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ],
             ),
           if (songs.isNotEmpty) ...[
-            const SectionTitle('Songs'),
-            for (var i = 0; i < songs.length && i < 30; i++)
+            // an account with its own library: its songs first, then what else the server has (each can be added)
+            if (firstOther != 0) const SectionTitle('Songs'),
+            for (var i = 0; i < songs.length && i < 30; i++) ...[
+              if (i == firstOther) const SectionTitle('On the server, not in your library'),
               GestureDetector(
                 onTapDown: (_) {
                   remember();
@@ -403,6 +406,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 },
                 child: SongTile(songs[i], list: songs, index: i),
               ),
+            ],
           ],
           if (local.isNotEmpty) ...[
             SectionTitle(isDesktop ? 'On this computer' : 'On this device'),

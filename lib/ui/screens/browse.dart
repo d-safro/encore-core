@@ -11,6 +11,7 @@ import '../../data/library.dart';
 import '../../data/shows.dart';
 import '../../data/library_pins.dart';
 import '../../data/models.dart';
+import '../../data/my_library.dart';
 import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
 import '../../data/radio_browser.dart';
@@ -186,9 +187,13 @@ class AlbumScreen extends ConsumerStatefulWidget {
 
 class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownloading {
   final _title = ScrollTitle();
+  bool _whole = false; // every song of it the server has, not only the ones in your library
   @override
   Widget build(BuildContext context) {
-    final album = ref.watch(albumProvider(widget.id));
+    final album = _whole ? ref.watch(wholeAlbumProvider(widget.id)) : ref.watch(albumProvider(widget.id));
+    // an account with its own library (Conductor's encore.library): the album is the songs of it you have
+    final ownLibrary = ref.watch(myLibraryProvider).value?.own ?? false;
+    final marks = ref.watch(libraryMarksProvider);
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
@@ -200,6 +205,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
         pollIf(a.songs.any((s) => s.lookup == LookupState.downloading), () => ref.invalidate(albumProvider(widget.id)));
         final playable = a.songs.where((s) => !s.isLookup).toList();
         final missing = a.songs.length - playable.length;
+        final notMine = playable.where((s) => !(marks[s.id] ?? s.inLibrary)).toList();
         // songs you don't have play too when they're got automatically (the server gets them on trial)
         final auto = ref.watch(settingsProvider.select((s) => s.autoGetSongs)) && audioHandler.autoGet;
         final toPlay = auto ? a.songs.where(audioHandler.usable).toList() : playable;
@@ -259,6 +265,30 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
                     ),
                   ),
                 ),
+              if (notMine.isNotEmpty && ref.watch(repoProvider).online)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  child: Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.library_add_outlined),
+                      title: Text(
+                        notMine.length == playable.length
+                            ? 'This album isn\'t in your library'
+                            : (notMine.length == 1 ? '1 song isn\'t in your library' : '${notMine.length} songs aren\'t in your library'),
+                      ),
+                      subtitle: const Text('It\'s on the server: play it, or add it to list it with your music'),
+                      trailing: FilledButton.tonal(
+                        onPressed: () => addToMyLibrary(
+                          context,
+                          ref,
+                          [for (final s in notMine) s.id],
+                          notMine.length == playable.length ? '"${a.name}"' : nSongs(notMine.length),
+                        ),
+                        child: const Text('Add'),
+                      ),
+                    ),
+                  ),
+                ),
               if (toPlay.isNotEmpty)
                 PlayButtons(
                   source: PlayContext.album(a.id, a.name).key,
@@ -302,11 +332,23 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
                   ],
                 ),
               ...children,
+              if (ownLibrary && !_whole && !a.isLookup && notMine.isEmpty && ref.watch(repoProvider).online)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.unfold_more_rounded, size: 18),
+                      label: const Text('Show every song of it on the server'),
+                      onPressed: () => setState(() => _whole = true),
+                    ),
+                  ),
+                ),
               const SizedBox(height: 24),
             ],
           ),
         );
-      }, onRetry: () => ref.invalidate(albumProvider(widget.id)))),
+      }, onRetry: () => ref.invalidate(_whole ? wholeAlbumProvider(widget.id) : albumProvider(widget.id)))),
     );
   }
 }
