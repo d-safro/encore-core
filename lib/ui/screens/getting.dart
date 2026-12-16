@@ -649,6 +649,7 @@ class _FindFileScreenState extends ConsumerState<FindFileScreen> {
                     Icons.manage_search_rounded,
                     'Searching Soulseek…',
                     hint: 'This takes up to 40 seconds.',
+                    scrolls: true,
                   )
                 : _error != null
                 ? EmptyState(
@@ -656,11 +657,12 @@ class _FindFileScreenState extends ConsumerState<FindFileScreen> {
                     'Couldn\'t search',
                     hint: _error,
                     action: TextButton(onPressed: _search, child: const Text('Try again')),
+                    scrolls: true,
                   )
                 : found == null
                 ? const SizedBox.shrink()
                 : found.files.isEmpty
-                ? const EmptyState(Icons.search_off_rounded, 'Nothing found', hint: 'Try other words.')
+                ? const EmptyState(Icons.search_off_rounded, 'Nothing found', hint: 'Try other words.', scrolls: true)
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 32),
                     children: [

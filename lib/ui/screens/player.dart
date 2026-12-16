@@ -729,20 +729,28 @@ class _BottomRow extends ConsumerWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          TextButton.icon(
-            style: TextButton.styleFrom(
-              foregroundColor: output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant,
-            ),
-            onPressed: () => showSoundPanel(context, ref),
-            icon: Icon(switch (output?.$2) {
-              'bluetooth' => Icons.bluetooth_audio_rounded,
-              'headphones' => Icons.headphones_rounded,
-              'tv' => Icons.tv_rounded,
-              _ => Icons.speaker_rounded,
-            }, size: 20),
-            label: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 110),
-              child: Text(output?.$1 ?? (isDesktop ? 'This computer' : 'This phone'), maxLines: 1, overflow: TextOverflow.ellipsis),
+          // where the sound plays takes the room the four buttons leave, and its name ends in "…" there (a long
+          // headphone name on a narrow phone, or large text, pushed Queue off the edge)
+          Flexible(
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant,
+              ),
+              onPressed: () => showSoundPanel(context, ref),
+              icon: Icon(switch (output?.$2) {
+                'bluetooth' => Icons.bluetooth_audio_rounded,
+                'headphones' => Icons.headphones_rounded,
+                'tv' => Icons.tv_rounded,
+                _ => Icons.speaker_rounded,
+              }, size: 20),
+              label: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Text(
+                  output?.$1 ?? (isDesktop ? 'This computer' : 'This phone'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
           ),
           Row(

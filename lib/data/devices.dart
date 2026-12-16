@@ -446,10 +446,3 @@ class DevicesNotifier extends Notifier<DevicesState> {
 }
 
 final devicesProvider = NotifierProvider<DevicesNotifier, DevicesState>(DevicesNotifier.new);
-
-/// The icon for a kind of device.
-String deviceKindLabel(String kind) => switch (kind) {
-  'computer' => 'Computer',
-  'tablet' => 'Tablet',
-  _ => 'Phone',
-};

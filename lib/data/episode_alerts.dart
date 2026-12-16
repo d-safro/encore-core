@@ -10,7 +10,6 @@ import 'package:workmanager/workmanager.dart';
 import '../core/platform.dart';
 import 'concerts.dart';
 import 'follows.dart';
-import 'models.dart';
 import 'subsonic.dart';
 
 /// "New episode" notifications for the podcasts you follow. Checked about every hour in the background
@@ -249,7 +248,3 @@ Future<void> startEpisodeChecks() async {
     );
   } catch (_) {}
 }
-
-/// For the app's own screens.
-bool isNewEpisode(PodcastEpisode e) =>
-    !e.played && e.published != null && DateTime.now().difference(e.published!) < const Duration(days: 7);

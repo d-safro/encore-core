@@ -2,8 +2,12 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+/// `--dart-define=ENCORE_FORM=phone` lays the app out as the phone's on a computer, so the phone's screens can be
+/// run, tested and looked at without a phone (test/phone; `flutter test --dart-define=ENCORE_FORM=phone`).
+const _form = String.fromEnvironment('ENCORE_FORM');
+
 /// Running as the desktop app (Linux; the same code would serve Windows and macOS).
-final bool isDesktop = !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+final bool isDesktop = _form != 'phone' && !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
 /// What this device is called in "Devices" and on the server ("Encore on" plus the computer's name).
 String deviceKind() => isDesktop ? 'computer' : 'phone';

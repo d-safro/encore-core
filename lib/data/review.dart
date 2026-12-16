@@ -60,6 +60,3 @@ String thousands(int v) {
   }
   return b.toString();
 }
-
-/// Whether to offer the year in review now: from 1 December on, for this year (once a year for the notice).
-bool reviewSeason(DateTime now) => now.month == 12;
