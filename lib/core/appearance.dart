@@ -15,6 +15,10 @@ enum Look {
   const Look(this.label, this.description);
   final String label, description;
 
+  /// [description] for the desktop app, where the player bar is the window's own and no look changes it.
+  String get desktopDescription =>
+      this == Look.encore ? 'The standard look: roomy cards, soft corners, a big cover' : description;
+
   /// The settings this look sets (keys as stored in Settings.toJson).
   Map<String, Object> get changes => switch (this) {
     Look.encore => const {

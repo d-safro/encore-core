@@ -18,6 +18,7 @@ import '../actions.dart';
 import '../state.dart';
 import '../widgets.dart';
 import '../sheets.dart';
+import 'browse.dart' show CollectionHeader;
 
 // ── Data (the last answers are kept on the phone, for when the server can't be reached) ──
 Object? _cached(String key) {
@@ -325,6 +326,7 @@ class PodcastScreen extends ConsumerStatefulWidget {
 class _PodcastScreenState extends ConsumerState<PodcastScreen> {
   bool _aboutOpen = false, _hidePlayed = false;
   int _shown = 50;
+  final _title = ScrollTitle();
 
   @override
   Widget build(BuildContext context) {
@@ -332,7 +334,12 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
+      // desktop: the header's art runs under a see-through bar, as on an album's page
+      extendBodyBehindAppBar: isDesktop,
       appBar: AppBar(
+        backgroundColor: isDesktop ? overArtBar(context) : null,
+        surfaceTintColor: isDesktop ? Colors.transparent : null,
+        title: isDesktop ? _title.title(p.value?.title ?? '') : null,
         actions: [
           if (p.value != null)
             PopupMenuButton<String>(
@@ -369,77 +376,85 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
             ),
         ],
       ),
-      body: AsyncView(p, (PodcastChannel? ch) {
+      body: _title.wrap(AsyncView(p, (PodcastChannel? ch) {
         if (ch == null) return const Center(child: Text('This podcast needs your server'));
         final eps = ch.episodes.where((e) => !_hidePlayed || !e.played).toList();
         final resume = ch.episodes.where((e) => e.inProgress).firstOrNull;
         final next = resume ?? ch.episodes.where((e) => !e.played).firstOrNull;
+        // under the show's name: who makes it, how many episodes
+        final lines = <Widget>[
+          if (ch.author.isNotEmpty)
+            // its own button for screen readers ("About …"), not read as part of the header
+            Semantics(
+              container: true,
+              button: true,
+              label: 'About ${ch.author}',
+              excludeSemantics: true,
+              onTap: () => context.push(podcasterPath(name: ch.author, show: ch.id)),
+              // a link like every other name: underlined when pointed at, no gray box
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: NameLink(
+                        ch.author,
+                        phoneToo: true,
+                        onTap: () => context.push(podcasterPath(name: ch.author, show: ch.id)),
+                        style: t.bodyMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right_rounded, size: 18, color: cs.primary),
+                  ],
+                ),
+              ),
+            ),
+          if (!isDesktop) const SizedBox(height: 4),
+          Text(
+            [
+              plural(
+                ch.episodeCount > ch.episodes.length ? ch.episodeCount : ch.episodes.length,
+                'episode',
+              ),
+              if (ch.unplayed > 0) '${ch.unplayed} new',
+            ].join(' · '),
+            style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+          if (ch.error.isNotEmpty)
+            Text("Couldn't check for new episodes", style: t.bodySmall?.copyWith(color: cs.error)),
+        ];
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(podcastProvider(widget.id)),
           child: ListView(
             padding: const EdgeInsets.only(bottom: 96),
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Cover(ch.coverArt, size: 120, radius: 14, icon: Icons.podcasts_rounded),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(ch.title, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
-                          if (ch.author.isNotEmpty)
-                            // its own button for screen readers ("About …"), not read as part of the header
-                            Semantics(
-                              container: true,
-                              button: true,
-                              label: 'About ${ch.author}',
-                              excludeSemantics: true,
-                              onTap: () => context.push(podcasterPath(name: ch.author, show: ch.id)),
-                              // a link like every other name: underlined when pointed at, no gray box
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 2),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Flexible(
-                                      child: NameLink(
-                                        ch.author,
-                                        phoneToo: true,
-                                        onTap: () => context.push(podcasterPath(name: ch.author, show: ch.id)),
-                                        style: t.bodyMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600),
-                                      ),
-                                    ),
-                                    Icon(Icons.chevron_right_rounded, size: 18, color: cs.primary),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          const SizedBox(height: 4),
-                          Text(
-                            [
-                              plural(
-                                ch.episodeCount > ch.episodes.length ? ch.episodeCount : ch.episodes.length,
-                                'episode',
-                              ),
-                              if (ch.unplayed > 0) '${ch.unplayed} new',
-                            ].join(' · '),
-                            style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                          ),
-                          if (ch.error.isNotEmpty)
-                            Text("Couldn't check for new episodes", style: t.bodySmall?.copyWith(color: cs.error)),
-                        ],
+              if (isDesktop)
+                // the same header as an album's: the cover's colours behind, a big title beside it
+                CollectionHeader(cover: ch.coverArt, title: ch.title, icon: Icons.podcasts_rounded, lines: lines)
+              else
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Cover(ch.coverArt, size: 120, radius: 14, icon: Icons.podcasts_rounded),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(ch.title, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                            ...lines,
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               if (next != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+                  padding: EdgeInsets.fromLTRB(isDesktop ? 24 : 20, isDesktop ? 12 : 4, 20, 4),
                   child: DesktopWidth(
                     max: 440,
                     child: FilledButton.icon(
@@ -455,7 +470,7 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
                 ),
               if (ch.description.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  padding: EdgeInsets.fromLTRB(isDesktop ? 24 : 20, 8, 20, 0),
                   child: InkWell(
                     onTap: () => setState(() => _aboutOpen = !_aboutOpen),
                     child: Text(
@@ -491,7 +506,7 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
             ],
           ),
         );
-      }, onRetry: () => ref.invalidate(podcastProvider(widget.id))),
+      }, onRetry: () => ref.invalidate(podcastProvider(widget.id)))),
     );
   }
 }

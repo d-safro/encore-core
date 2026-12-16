@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/appearance.dart';
+import '../../core/platform.dart';
 import '../../core/settings.dart';
 import '../actions.dart';
 import '../widgets.dart';
@@ -72,12 +73,17 @@ class AppearanceScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+      body: OptionsList(
+        bottom: 24,
         children: [
-          SectionTitle('Look', subtitle: look == null ? 'Custom: you changed options below' : look.description),
+          SectionTitle(
+            'Look',
+            subtitle: look == null
+                ? 'Custom: you changed options below'
+                : (isDesktop ? look.desktopDescription : look.description),
+          ),
           SizedBox(
-            height: 236,
+            height: isDesktop ? LookPreview.deskHeight + 52 : 236,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -141,7 +147,7 @@ class AppearanceScreen extends ConsumerWidget {
             title: const Text('Pure black'),
             subtitle: Text(s.appTheme == AppTheme.light
                 ? 'For the dark theme'
-                : 'Black backgrounds in the dark theme (saves battery on OLED screens)'),
+                : 'Black backgrounds in the dark theme${isDesktop ? '' : ' (saves battery on OLED screens)'}'),
             value: s.pureBlack,
             onChanged: s.appTheme == AppTheme.light ? null : (v) => set('pureBlack', v),
           ),
@@ -157,7 +163,7 @@ class AppearanceScreen extends ConsumerWidget {
           choice(
             Icons.font_download_outlined,
             'Typeface',
-            const {'inter': 'Inter', 'system': 'Phone\'s'},
+            {'inter': 'Inter', 'system': isDesktop ? 'System' : 'Phone\'s'},
             s.fontFamily,
             (v) => set('fontFamily', v),
           ),
@@ -192,8 +198,11 @@ class AppearanceScreen extends ConsumerWidget {
           SwitchListTile(
             secondary: const Icon(Icons.motion_photos_off_outlined),
             title: const Text('Reduce animations'),
-            subtitle: const Text('No sliding pages, colour fades or smooth scrolling. On by itself when the phone\'s '
-                '"Remove animations" is on'),
+            subtitle: Text(isDesktop
+                ? 'No sliding pages, colour fades or smooth scrolling. On by itself when the computer\'s '
+                    'animations are turned off'
+                : 'No sliding pages, colour fades or smooth scrolling. On by itself when the phone\'s '
+                    '"Remove animations" is on'),
             value: s.reduceMotion,
             onChanged: (v) => set('reduceMotion', v),
           ),
@@ -262,28 +271,31 @@ class AppearanceScreen extends ConsumerWidget {
             s.playerBlur,
             (v) => set('playerBlur', v.name),
           ),
-          choice(
-            Icons.picture_in_picture_alt_outlined,
-            'Player bar',
-            const {MiniPlayerStyle.floating: 'Floating', MiniPlayerStyle.flat: 'Flat', MiniPlayerStyle.slim: 'Slim'},
-            s.miniPlayer,
-            (v) => set('miniPlayer', v.name),
-          ),
+          // the phone's player bar and tabs: the desktop window has its own bar and sidebar, which these don't change
+          if (!isDesktop) ...[
+            choice(
+              Icons.picture_in_picture_alt_outlined,
+              'Player bar',
+              const {MiniPlayerStyle.floating: 'Floating', MiniPlayerStyle.flat: 'Flat', MiniPlayerStyle.slim: 'Slim'},
+              s.miniPlayer,
+              (v) => set('miniPlayer', v.name),
+            ),
 
-          const SectionTitle('Tabs'),
-          ListTile(
-            leading: const Icon(Icons.tab_rounded),
-            title: const Text('Tabs and their order'),
-            subtitle: Text(s.navTabs.map((k) => navDestinations[k]!.label).join(', ')),
-            onTap: () => _editTabs(context, ref, s),
-          ),
-          choice(
-            Icons.label_outline_rounded,
-            'Tab names',
-            const {NavLabels.always: 'Always', NavLabels.selected: 'Open tab', NavLabels.never: 'Never'},
-            s.navLabels,
-            (v) => set('navLabels', v.name),
-          ),
+            const SectionTitle('Tabs'),
+            ListTile(
+              leading: const Icon(Icons.tab_rounded),
+              title: const Text('Tabs and their order'),
+              subtitle: Text(s.navTabs.map((k) => navDestinations[k]!.label).join(', ')),
+              onTap: () => _editTabs(context, ref, s),
+            ),
+            choice(
+              Icons.label_outline_rounded,
+              'Tab names',
+              const {NavLabels.always: 'Always', NavLabels.selected: 'Open tab', NavLabels.never: 'Never'},
+              s.navLabels,
+              (v) => set('navLabels', v.name),
+            ),
+          ],
         ],
       ),
     );
@@ -397,7 +409,7 @@ class _LookCard extends StatelessWidget {
                 duration: const Duration(milliseconds: 200),
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(isDesktop ? 14 : 18),
                   border: Border.all(
                     color: selected ? cs.primary : cs.outlineVariant.withValues(alpha: 0.4),
                     width: 2.5,
@@ -423,11 +435,13 @@ class _LookCard extends StatelessWidget {
 }
 
 /// A drawing of the Home screen as these settings would show it: shelves, rows, the player bar and the tabs.
+/// Desktop: a drawing of the window instead (the sidebar, Home, the player bar along the bottom).
 class LookPreview extends StatelessWidget {
   const LookPreview({super.key, required this.settings});
   final Settings settings;
 
   static const width = 104.0, height = 184.0;
+  static const deskWidth = 176.0, deskHeight = 116.0; // the desktop's drawing: the shape of a window
 
   @override
   Widget build(BuildContext context) {
@@ -475,6 +489,126 @@ class LookPreview extends StatelessWidget {
                 ),
             ],
           );
+    if (isDesktop) {
+      // the window instead of a phone: the sidebar, Home beside it, the player bar along the bottom
+      final strong = cs.onSurface.withValues(alpha: 0.7);
+      final (deskCards, deskSide) = switch (s.cardSize) {
+        CardSize.small => (6, 15.0),
+        CardSize.medium => (5, 20.0),
+        CardSize.large => (4, 27.0),
+      };
+      final gap = s.compact ? 3.0 : 5.0;
+      final covers = Row(
+        children: [
+          for (var i = 0; i < deskCards; i++)
+            Padding(padding: const EdgeInsets.only(right: 4), child: bar(deskSide, deskSide, tile, 4 * r)),
+        ],
+      );
+      final sidebar = Container(
+        width: 36,
+        color: cs.onSurface.withValues(alpha: 0.05),
+        padding: const EdgeInsets.fromLTRB(5, 8, 5, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [bar(6, 6, accent, 3), const SizedBox(width: 3), bar(14, 4, strong)]),
+            const SizedBox(height: 7),
+            for (var i = 0; i < 6; i++)
+              Padding(
+                padding: EdgeInsets.only(bottom: gap),
+                child: i == 0 ? bar(26, 5, accent.withValues(alpha: 0.45), 2 * r) : bar(i.isEven ? 20 : 16, 3, ink),
+              ),
+          ],
+        ),
+      );
+      final home = Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 0, 0),
+        // like the real window, what doesn't fit is cut off at the bottom
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            maxHeight: double.infinity,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (s.showGreeting) ...[bar(46, 5, strong), const SizedBox(height: 6)],
+                if (s.showQuickPills) ...[
+                  // the shortcut tiles, one row across the window
+                  Row(
+                    children: [
+                      for (var i = 0; i < 4; i++)
+                        Padding(padding: const EdgeInsets.only(right: 3), child: bar(27, 7, tile, 2 * r)),
+                    ],
+                  ),
+                  const SizedBox(height: 7),
+                ],
+                bar(30, 3, ink),
+                const SizedBox(height: 4),
+                covers,
+                const SizedBox(height: 7),
+                bar(24, 3, ink),
+                const SizedBox(height: 4),
+                if (s.albumGrid)
+                  covers
+                else
+                  for (var i = 0; i < 4; i++)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: gap),
+                      child: Row(
+                        children: [
+                          bar(7, 7, tile, 2 * r),
+                          const SizedBox(width: 4),
+                          bar(50, 3, ink),
+                          const SizedBox(width: 14),
+                          bar(30, 3, ink.withValues(alpha: 0.15)),
+                        ],
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final playerBar = Container(
+        height: 17,
+        color: cs.onSurface.withValues(alpha: 0.09),
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        child: Row(
+          children: [
+            bar(10, 10, accent.withValues(alpha: 0.6), 2 * r),
+            const SizedBox(width: 3),
+            bar(20, 3, ink),
+            const Spacer(),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [bar(6, 6, strong, 3), const SizedBox(height: 2), bar(48, 1.5, ink, 1)],
+            ),
+            const Spacer(),
+            bar(22, 3, ink),
+          ],
+        ),
+      );
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          width: deskWidth,
+          height: deskHeight,
+          color: bg,
+          child: Column(
+            children: [
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [sidebar, Expanded(child: home)],
+                ),
+              ),
+              playerBar,
+            ],
+          ),
+        ),
+      );
+    }
     final mini = switch (s.miniPlayer) {
       MiniPlayerStyle.flat => Container(
         height: 16,

@@ -174,13 +174,13 @@ class _ArtistsTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l = [...ref.watch(followsProvider)]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (l.isEmpty) {
-      return _Empty(
-        Icons.person_add_alt_1_rounded,
-        'No one yet',
-        '$tapWord Follow on an artist\'s page to see their new releases and shows here.',
-      );
+      final hint = '$tapWord Follow on an artist\'s page to see their new releases and shows here.';
+      // desktop: in the middle of the page, where every other empty page says so
+      return isDesktop
+          ? EmptyState(Icons.person_add_alt_1_rounded, 'No one yet', hint: hint)
+          : _Empty(Icons.person_add_alt_1_rounded, 'No one yet', hint);
     }
-    return ListView(
+    return OptionsList(
       children: [
         for (final a in l)
           ListTile(

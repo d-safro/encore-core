@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show SliverConstraints, SliverGridLayout, SliverGridRegularTileLayout;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -926,6 +928,48 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
           final entries = snap.data!;
           final songs = entries.where((e) => !e.isDir && e.song != null).map((e) => e.song!).toList();
           final dirs = entries.where((e) => e.isDir).toList();
+          void open(DirEntry e) => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => FoldersScreen(id: e.id, title: e.name)),
+          );
+          if (isDesktop) {
+            if (entries.isEmpty) return const EmptyState(Icons.folder_open_rounded, 'This folder is empty');
+            // the folders side by side (one a row left most of a wide window bare, and a long way to scroll),
+            // the songs in it under them
+            return CustomScrollView(
+              slivers: [
+                if (dirs.isNotEmpty)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    sliver: SliverGrid(
+                      gridDelegate: rowCardGrid(56),
+                      delegate: SliverChildBuilderDelegate(childCount: dirs.length, (context, i) {
+                        final e = dirs[i];
+                        return RowCard(
+                          leading: e.coverArt.isNotEmpty
+                              ? Cover(e.coverArt, size: double.infinity, radius: 0)
+                              : const Icon(Icons.folder_rounded),
+                          title: e.name,
+                          onTap: () => open(e),
+                        );
+                      }),
+                    ),
+                  ),
+                if (songs.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: PlayButtons(
+                      source: 'folder:${widget.id}',
+                      onPlay: () => audioHandler.playSongs(songs, source: 'folder:${widget.id}'),
+                      onShuffle: () => audioHandler.playSongs(songs, shuffle: true, source: 'folder:${widget.id}'),
+                    ),
+                  ),
+                SliverList.builder(
+                  itemCount: songs.length,
+                  itemBuilder: (_, i) => SongTile(songs[i], list: songs, index: i),
+                ),
+                const SliverToBoxAdapter(child: SizedBox(height: 24)),
+              ],
+            );
+          }
           return LazyListView(
             header: [
               if (songs.isNotEmpty)
@@ -942,9 +986,7 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
               return ListTile(
                 leading: e.coverArt.isNotEmpty ? Cover(e.coverArt, size: 44) : const Icon(Icons.folder_outlined),
                 title: Text(e.name),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => FoldersScreen(id: e.id, title: e.name)),
-                ),
+                onTap: () => open(e),
               );
             },
           );
@@ -958,15 +1000,20 @@ class _FoldersScreenState extends ConsumerState<FoldersScreen> {
 class RadioScreen extends ConsumerWidget {
   const RadioScreen({super.key});
 
-  static Widget art(String streamUrl, {double size = 48}) {
+  static Widget art(String streamUrl, {double size = 48, double radius = 8}) {
     final pic = stationArt(streamUrl);
     // no picture: the same tile as a song or podcast without one (a bare icon didn't line up with them)
-    final fallback = Cover('', size: size, radius: 8, icon: Icons.radio_rounded);
+    final fallback = Cover('', size: size, radius: radius, icon: Icons.radio_rounded);
     if (pic == null) return fallback;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(radius),
       child: Image.network(pic, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, _, _) => fallback),
     );
+  }
+
+  static void _play(InternetRadio r) {
+    final pic = stationArt(r.streamUrl);
+    audioHandler.playRadio(r, art: pic == null ? null : Uri.tryParse(pic));
   }
 
   Future<void> _menu(BuildContext context, WidgetRef ref, InternetRadio r) async {
@@ -1017,28 +1064,61 @@ class RadioScreen extends ConsumerWidget {
     final online = ref.watch(repoProvider).online;
     final playing = ref.watch(mediaItemProvider).value?.id;
     final cs = Theme.of(context).colorScheme;
+    Future<void> add() async {
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AddStationScreen()));
+      ref.invalidate(radiosProvider);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Internet radio'),
-        actions: [
-          if (online && isDesktop)
-            AddButton('Add station', onPressed: () async {
-              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AddStationScreen()));
-              ref.invalidate(radiosProvider);
-            }),
-        ],
+        actions: [if (online && isDesktop) AddButton('Add station', onPressed: add)],
       ),
       floatingActionButton: online && !isDesktop
           ? FloatingActionButton.extended(
               icon: const Icon(Icons.add),
               label: const Text('Add station'),
-              onPressed: () async {
-                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AddStationScreen()));
-                ref.invalidate(radiosProvider);
-              },
+              onPressed: add,
             )
           : null,
       body: AsyncView(ref.watch(radiosProvider), (List<InternetRadio> list) {
+        if (isDesktop) {
+          if (list.isEmpty) {
+            return EmptyState(
+              Icons.radio_rounded,
+              'No radio stations yet',
+              hint: online
+                  ? 'Find a station by name, or paste its address.'
+                  : "Can't reach your server. Your stations are kept there.",
+              action: online
+                  ? FilledButton.tonalIcon(
+                      icon: const Icon(Icons.add_rounded, size: 20),
+                      label: const Text('Add station'),
+                      onPressed: add,
+                    )
+                  : null,
+            );
+          }
+          // the stations side by side as cards: one a row put the name at one edge of a wide window and its
+          // menu at the other
+          return GridView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            gridDelegate: rowCardGrid(72),
+            itemCount: list.length,
+            itemBuilder: (context, i) {
+              final r = list[i];
+              final on = playing == 'radio-${r.id}';
+              return RowCard(
+                leading: art(r.streamUrl, size: 72, radius: 0),
+                title: r.name,
+                subtitle: tidyAddress(r.homePageUrl.isNotEmpty ? r.homePageUrl : r.streamUrl),
+                active: on,
+                onTap: () => _play(r),
+                onMenu: () => _menu(context, ref, r),
+              );
+            },
+          );
+        }
         if (list.isEmpty) {
           return Center(
             child: Padding(
@@ -1071,15 +1151,133 @@ class RadioScreen extends ConsumerWidget {
                   ),
                   trailing: IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => _menu(context, ref, r)),
                   onLongPress: () => _menu(context, ref, r),
-                  onTap: () {
-                    final pic = stationArt(r.streamUrl);
-                    audioHandler.playRadio(r, art: pic == null ? null : Uri.tryParse(pic));
-                  },
+                  onTap: () => _play(r),
                 )),
             ],
           ),
         );
       }),
+    );
+  }
+}
+
+/// A web address as a short line under a name: without "https://", "www." or a bare slash at the end.
+String tidyAddress(String url) {
+  var s = url.trim().replaceFirst(RegExp(r'^[a-z][a-z0-9+.-]*://', caseSensitive: false), '');
+  if (s.toLowerCase().startsWith('www.')) s = s.substring(4);
+  if (s.endsWith('/')) s = s.substring(0, s.length - 1);
+  return s;
+}
+
+/// Desktop: the grid for [RowCard]s, each [height] tall: as many across as fit at [RowCardGrid.minWidth] or
+/// wider (so a narrow window gets one a row with room for the name, not two with the name cut to a few letters).
+SliverGridDelegate rowCardGrid(double height) => RowCardGrid(height);
+
+class RowCardGrid extends SliverGridDelegate {
+  const RowCardGrid(this.height);
+  final double height;
+  static const minWidth = 300.0, gap = 8.0;
+
+  /// How many cards go across a page [width] wide.
+  static int across(double width) => math.max(1, (width + gap) ~/ (minWidth + gap));
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final n = across(constraints.crossAxisExtent);
+    final w = math.max(0.0, (constraints.crossAxisExtent - gap * (n - 1)) / n);
+    return SliverGridRegularTileLayout(
+      crossAxisCount: n,
+      mainAxisStride: height + gap,
+      crossAxisStride: w + gap,
+      childMainAxisExtent: height,
+      childCrossAxisExtent: w,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(RowCardGrid oldDelegate) => oldDelegate.height != height;
+}
+
+/// Desktop: one thing in a grid of short wide cards (a radio station, a folder): its picture filling the card's
+/// left end, a name and a line under it, and "More" when it has a menu (a right click opens it too).
+/// [active]: it's what is playing.
+class RowCard extends StatelessWidget {
+  const RowCard({
+    super.key,
+    required this.leading,
+    required this.title,
+    this.subtitle = '',
+    this.active = false,
+    this.onTap,
+    this.onMenu,
+  });
+  final Widget leading;
+  final String title, subtitle;
+  final bool active;
+  final VoidCallback? onTap, onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: cs.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(AppLook.of(context).r(10)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onSecondaryTap: onMenu,
+        onLongPress: onMenu,
+        child: Row(
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: IconTheme.merge(
+                data: IconThemeData(color: cs.onSurfaceVariant),
+                child: ColoredBox(color: cs.onSurface.withValues(alpha: 0.06), child: leading),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (active)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Icon(Icons.graphic_eq_rounded, size: 16, color: cs.primary, semanticLabel: 'Playing'),
+                        ),
+                      Flexible(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.titleSmall?.copyWith(color: active ? cs.primary : null),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                    ),
+                ],
+              ),
+            ),
+            if (onMenu != null)
+              IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: onMenu)
+            else
+              const SizedBox(width: 12),
+          ],
+        ),
+      ),
     );
   }
 }
