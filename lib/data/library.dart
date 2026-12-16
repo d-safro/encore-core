@@ -225,6 +225,7 @@ class Repo {
       songCount: a.songCount,
       duration: a.duration,
       starred: a.starred,
+      inLibrary: a.inLibrary,
       created: a.created,
       userRating: a.userRating,
       songs: a.songs.where((s) => !s.isLookup).toList(),
@@ -241,6 +242,7 @@ class Repo {
       name: a.name,
       coverArt: a.coverArt,
       starred: a.starred,
+      inLibrary: a.inLibrary,
       albums: a.albums.where((x) => !x.isLookup).toList(),
     );
   }, () async => (await db.artist(id)) ?? (throw Exception('This artist isn\'t saved on the $deviceWord')));
@@ -412,16 +414,30 @@ class SyncNotifier extends Notifier<SyncState> {
       set(const SyncState(running: true, message: 'Playlists…'));
       final playlists = await c.playlists();
       final plSongs = <String, List<String>>{};
+      // songs of the playlists that aren't in the library (an account with its own library; a mix's or a friend's
+      // songs): kept beside it, so the playlists are whole offline
+      final extra = <String, Song>{};
       for (final p in playlists) {
         try {
-          plSongs[p.id] = (await c.playlist(p.id)).songs.map((s) => s.id).toList();
+          final list = (await c.playlist(p.id)).songs;
+          plSongs[p.id] = list.map((s) => s.id).toList();
+          for (final s in list) {
+            if (!s.inLibrary && !s.isLookup) extra[s.id] = s;
+          }
         } catch (_) {} // one playlist that won't load shouldn't stop the whole sync
       }
       // switched to another server meanwhile: its library copy isn't this one (its own sync fills it)
       if (!ref.mounted || gen != _gen) return;
       await ref
           .read(dbProvider)
-          .replaceLibrary(artists: artists, albums: albums, songs: songs, playlists: playlists, playlistSongs: plSongs);
+          .replaceLibrary(
+            artists: artists,
+            albums: albums,
+            songs: songs,
+            playlists: playlists,
+            playlistSongs: plSongs,
+            extraSongs: extra.values.toList(),
+          );
       set(SyncState(message: '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}, ${albums.length} ${albums.length == 1 ? 'album' : 'albums'} saved', last: DateTime.now()));
       ref.read(downloadsProvider.notifier).refreshPins();
     } catch (e) {

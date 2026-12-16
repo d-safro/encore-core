@@ -17,6 +17,7 @@ import 'data/events.dart' show liveEventsProvider;
 import 'core/host.dart';
 import 'data/sync.dart';
 import 'data/song_removal.dart';
+import 'data/my_library.dart';
 import 'data/library.dart';
 import 'data/local_link.dart';
 import 'data/usb_link.dart';
@@ -35,6 +36,7 @@ import 'ui/screens/login.dart';
 import 'ui/screens/player.dart';
 import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
+import 'ui/screens/people.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
 import 'ui/screens/review.dart';
@@ -199,6 +201,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(path: '/settings', pageBuilder: (_, s) => _page(s, const SettingsScreen())),
+          GoRoute(path: '/people', pageBuilder: (_, s) => _page(s, const PeopleScreen())),
           GoRoute(path: '/appearance', pageBuilder: (_, s) => _page(s, const AppearanceScreen())),
           GoRoute(path: '/equalizer', pageBuilder: (_, s) => _page(s, const EqualizerScreen())),
           GoRoute(path: '/downloads', pageBuilder: (_, s) => _page(s, const DownloadsScreen())),
@@ -605,6 +608,8 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     final song = ref.watch(currentSongProvider);
     ref.watch(songsRemovedProvider); // songs removed for good (here or elsewhere): their downloads go
     ref.listen(songRemovalOfferedProvider, (_, _) {}); // known before the first song menu opens
+    ref.watch(libraryChangesProvider); // your library changed (here or elsewhere): this device's copy follows
+    ref.listen(myLibraryProvider, (_, _) {}); // whether your library is your own, before the first song menu
     final art = s.themeSource == ThemeSource.albumArt ? ref.watch(artSchemeProvider(song?.coverArt ?? '')).value : null;
     return DynamicColorBuilder(
       builder: (light, dark) {

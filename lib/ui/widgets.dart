@@ -25,6 +25,7 @@ import '../data/library.dart';
 import '../data/local_files.dart' show isLocalFileId;
 import '../data/library_pins.dart';
 import '../data/models.dart';
+import '../data/my_library.dart';
 import '../data/online_art.dart';
 import '../playback/handler.dart';
 import '../playback/skip.dart' show skipLabel;
@@ -440,12 +441,30 @@ class LookupBadge extends StatelessWidget {
   }
 }
 
+/// Marks a song, album or artist that's on the server and not in your library (an account with its own library).
+class NotMineBadge extends StatelessWidget {
+  const NotMineBadge({super.key, this.size = 16});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'On the server, not in your library',
+    child: Icon(Icons.library_add_outlined, size: size, color: Theme.of(context).colorScheme.onSurfaceVariant),
+  );
+}
+
 /// One song row: cover, title, artist; taps play [list] from this song; long press / ⋮ opens the menu.
 /// How long an animation runs: none with Reduce animations (Appearance) or the phone's "Remove animations".
 Duration motion(BuildContext context, Duration d) => MediaQuery.disableAnimationsOf(context) ? Duration.zero : d;
 
 /// What a screen reader says for a song row.
-String songSemanticsLabel(Song s, {bool current = false, bool downloaded = false, bool liked = false, bool available = true}) =>
+String songSemanticsLabel(
+  Song s, {
+  bool current = false,
+  bool downloaded = false,
+  bool liked = false,
+  bool available = true,
+  bool mine = true,
+}) =>
     [
       s.title,
       if (s.artist.isNotEmpty) s.artist,
@@ -454,6 +473,7 @@ String songSemanticsLabel(Song s, {bool current = false, bool downloaded = false
       if (downloaded) 'downloaded',
       if (liked) 'liked',
       if (s.isLookup) 'not in your library yet',
+      if (!s.isLookup && !mine) 'on the server, not in your library',
       if (!available) 'not available offline',
     ].join(', ');
 
@@ -484,6 +504,8 @@ class SongTile extends ConsumerWidget {
       downloadsProvider.select((d) => (d.progress[song.id], d.files.containsKey(song.id))),
     );
     final hearted = ref.hearted(song);
+    // on the server and not in your library (an account with its own): marked, with a button to add it
+    final mine = song.isLookup || (ref.watch(libraryMarksProvider.select((m) => m[song.id])) ?? song.inLibrary);
     final offline = ref.watch(offlineProvider);
     final available = !offline || onPhone || isLocalFileId(song.id);
     final cs = Theme.of(context).colorScheme;
@@ -517,7 +539,7 @@ class SongTile extends ConsumerWidget {
       child: LayoutBuilder(
         builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
-                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex)
+                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex, mine: mine)
             : Padding(
         padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
@@ -552,6 +574,7 @@ class SongTile extends ConsumerWidget {
                     children: [
                       if (song.isLookup)
                         Padding(padding: const EdgeInsets.only(right: 6), child: LookupBadge(song.lookup, size: 15)),
+                      if (!mine) const Padding(padding: EdgeInsets.only(right: 6), child: NotMineBadge(size: 15)),
                       if (queueIndex != null && audioHandler.isSuggested(song.id))
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
@@ -625,6 +648,12 @@ class SongTile extends ConsumerWidget {
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2, value: progress > 0 ? progress : null),
                       ),
+                    if (!mine && !offline && queueIndex == null)
+                      IconButton(
+                        tooltip: 'Add to my library',
+                        icon: Icon(Icons.add_rounded, color: cs.onSurfaceVariant),
+                        onPressed: () => addToMyLibrary(context, ref, [song.id], '"${song.title}"'),
+                      ),
                     IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
@@ -645,12 +674,15 @@ class SongTile extends ConsumerWidget {
       button: true,
       enabled: play != null,
       excludeSemantics: trailing == null,
-      label: songSemanticsLabel(song, current: current, downloaded: onPhone, liked: hearted, available: available),
+      label: songSemanticsLabel(song, current: current, downloaded: onPhone, liked: hearted, available: available, mine: mine),
       onTap: play,
       onLongPress: menu,
       customSemanticsActions: {
         if (!song.isLookup) CustomSemanticsAction(label: 'Play next'): () => audioHandler.playNext([song]),
         CustomSemanticsAction(label: hearted ? 'Unlike' : 'Like'): () => toggleStarSong(context, ref, song),
+        if (!mine && !offline)
+          const CustomSemanticsAction(label: 'Add to my library'): () =>
+              addToMyLibrary(context, ref, [song.id], '"${song.title}"'),
         const CustomSemanticsAction(label: 'More options'): menu,
       },
       child: tile,
@@ -852,6 +884,16 @@ class AlbumCard extends ConsumerWidget {
                       padding: const EdgeInsets.all(5),
                       decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.85), shape: BoxShape.circle),
                       child: LookupBadge(album.lookup),
+                    ),
+                  )
+                else if (!album.inLibrary)
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.all(5),
+                      decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.85), shape: BoxShape.circle),
+                      child: const NotMineBadge(),
                     ),
                   ),
               ],
@@ -1535,8 +1577,10 @@ class _WideSongRow extends ConsumerStatefulWidget {
     required this.progress,
     required this.onPhone,
     required this.queueIndex,
+    this.mine = true,
   });
   final Song song;
+  final bool mine; // false: on the server, not in your library
   final bool current, dim, showTrack, showCover, hearted, onPhone;
   final double? progress;
   final int? queueIndex;
@@ -1591,9 +1635,10 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                     ),
                   ),
                   // no artist (a file on this computer without tags): no empty line, the title stays centred
-                  if (s.artist.isNotEmpty || widget.onPhone)
+                  if (s.artist.isNotEmpty || widget.onPhone || !widget.mine)
                     Row(
                       children: [
+                        if (!widget.mine) const Padding(padding: EdgeInsets.only(right: 4), child: NotMineBadge(size: 14)),
                         if (widget.onPhone)
                           Padding(
                             padding: const EdgeInsets.only(right: 4),
@@ -1616,10 +1661,19 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                   ),
                 ),
               ),
-            // the heart: always when liked, else only under the mouse
+            // the heart: always when liked, else only under the mouse; for a song that isn't in your library,
+            // the button that adds it (its heart is in the menu, and adds it too)
             SizedBox(
               width: 40,
-              child: widget.hearted || _hover
+              child: !widget.mine && !widget.hearted
+                  ? IconButton(
+                      tooltip: 'Add to my library',
+                      iconSize: 18,
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.add_rounded, color: cs.onSurfaceVariant),
+                      onPressed: () => addToMyLibrary(context, ref, [s.id], '"${s.title}"'),
+                    )
+                  : widget.hearted || _hover
                   ? IconButton(
                       tooltip: widget.hearted ? 'Unlike' : 'Like',
                       iconSize: 18,
