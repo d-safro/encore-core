@@ -3,9 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 
 import 'devices.dart';
+import 'net.dart';
 import 'subsonic.dart';
 
 /// Sign in with your phone: the new device (not signed in yet) asks the server for a 6-digit code and shows
@@ -37,7 +37,7 @@ String serverBase(String typed) {
 
 const _noExtras = "This server can't do phone sign-in (it needs Conductor or music-lookup). Sign in with your password.";
 
-http.Client _http() => IOClient(HttpClient()..connectionTimeout = const Duration(seconds: 10));
+http.Client _http() => newHttpClient(connectionTimeout: const Duration(seconds: 10));
 
 Future<Map<String, dynamic>> _open(String base, String view, Map<String, String> q, Duration timeout) async {
   final c = _http();

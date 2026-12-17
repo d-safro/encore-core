@@ -1,6 +1,6 @@
 <h1 align="center">encore_core</h1>
 
-<p align="center">The shared heart of <a href="https://github.com/d-safro/encore">Encore</a>: everything the phone and desktop apps have in common.</p>
+<p align="center">The shared heart of <a href="https://github.com/d-safro/encore">Encore</a>: everything the phone, desktop and web apps have in common.</p>
 
 <p align="center">
   <a href="../../tags"><img alt="Latest tag" src="https://img.shields.io/github/v/tag/d-safro/encore-core?label=version"></a>
@@ -28,6 +28,7 @@ It's a Flutter package, not an app. The apps take it from git at a tag:
 |---|---|
 | Phone and Wear OS | [d-safro/encore](https://github.com/d-safro/encore) |
 | Linux and Windows | [d-safro/encore-desktop](https://github.com/d-safro/encore-desktop) |
+| The browser (in the making) | d-safro/encore-web |
 
 ## The apps' hooks
 
@@ -48,6 +49,23 @@ its own `EncoreHost` (`lib/core/host.dart`), and the shared code asks that for w
 | `quitApp` | - | saves the queue and ends the app |
 
 Every hook has a harmless default, so the shared code and its tests run without either app.
+
+## In a browser
+
+The same code runs as a web app (`flutter build web`, JavaScript or WebAssembly). A browser has no files,
+folders or sockets, so `isWeb` (`lib/core/platform.dart`) leaves out what needs them:
+
+| In a browser | Instead |
+|---|---|
+| The local database | SQLite as WebAssembly, kept in the browser: the web app sets sqflite's `databaseFactory` in its `beforeStart` |
+| Requests to the server | the browser's own HTTP client (`newHttpClient`, `lib/data/net.dart`); a request with no answer counts as "can't reach the server" |
+| Android's equalizer and loudness | the host's sound (`EncoreHost.sound`), as on the desktop |
+| Downloads, saved covers and lyrics, music on the device | not there: the stores stay unopened |
+| Notifications, background checks | none; new episodes and releases are looked for hourly while the page is open |
+| The update check | none: a page is the newest version whenever it's opened |
+
+New code that touches `dart:io` (files, `Platform`, `HttpClient`) still compiles for the web and fails only
+when it runs there: put it behind `isWeb`, or behind a hook.
 
 ## Working on it
 

@@ -20,6 +20,7 @@ class AudioDevice {
   /// (name, kind): kind is speaker / bluetooth / headphones / tv / other.
   static Future<(String, String)> output() async {
     if (isDesktop) return desktopOutput();
+    if (isWeb) return ('This browser', 'speaker'); // the browser plays where the computer's sound goes
     try {
       final r = (await _ch.invokeMapMethod<String, dynamic>('output')) ?? const {};
       return ((r['name'] ?? 'This phone').toString(), (r['type'] ?? 'speaker').toString());

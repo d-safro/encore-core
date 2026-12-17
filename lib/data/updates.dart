@@ -172,7 +172,8 @@ Future<UpdateInfo?> fetchUpdate() async {
   );
 }
 
-bool autoUpdateChecks(SharedPreferences p) => p.getBool('updateChecks') ?? true;
+/// (Never in a browser: the page is the newest version every time it's opened.)
+bool autoUpdateChecks(SharedPreferences p) => !isWeb && (p.getBool('updateChecks') ?? true);
 
 /// The automatic check: at most twice a day, and quiet about a version you said to skip. A new version whose file
 /// isn't attached yet isn't counted as a check: it's looked at again after [retryAfter] (up to [tries] times while

@@ -26,6 +26,7 @@ const _channel = AndroidNotificationDetails(
 const _linux = LinuxNotificationDetails();
 
 Future<void> initNotifications({void Function(String payload)? onTap}) async {
+  if (isWeb) return; // a page's notifications need a service worker of their own: not yet (see _show)
   await notifications.initialize(
     settings: InitializationSettings(
       android: const AndroidInitializationSettings('drawable/ic_stat_encore'),
@@ -45,7 +46,7 @@ Future<void> initNotifications({void Function(String payload)? onTap}) async {
 
 /// Ask Android 13+ for permission to show notifications (once).
 Future<void> askNotificationPermission(SharedPreferences p) async {
-  if (isDesktop) return; // the desktop doesn't ask
+  if (isDesktop || isWeb) return; // the desktop doesn't ask, and a browser shows none
   if (p.getBool('askedNotifications') == true) return;
   await p.setBool('askedNotifications', true);
   await notifications
@@ -97,7 +98,9 @@ Future<int> checkNewEpisodes({SharedPreferences? p, bool notify = true}) async {
 }
 
 Future<void> _show(int id, String title, String body, String payload, {AndroidNotificationDetails android = _channel}) =>
-    notifications.show(
+    isWeb
+    ? Future<void>.value() // in a browser the bell and Home show what's new; nothing pops up
+    : notifications.show(
       id: id,
       title: title,
       body: body,
@@ -227,8 +230,9 @@ void episodeCheckDispatcher() {
 Timer? _desktopChecks;
 
 Future<void> startEpisodeChecks() async {
-  if (isDesktop) {
-    // no background jobs on the desktop: check hourly while Encore runs (it stays in the tray when closed)
+  if (isDesktop || isWeb) {
+    // no background jobs on the desktop: check hourly while Encore runs (it stays in the tray when closed).
+    // The same in a browser, for as long as the page is open.
     _desktopChecks ??= Timer.periodic(const Duration(hours: 1), (_) async {
       await checkNewEpisodes();
       await checkNewReleases();

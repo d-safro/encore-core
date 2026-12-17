@@ -382,7 +382,7 @@ class LibraryDb {
   /// Whether the library file [file] lists any downloads. (Can't tell, e.g. a damaged file: true.)
   static Future<bool> hasDownloads(String file) async {
     final path = p.join(await getDatabasesPath(), file);
-    if (!await File(path).exists()) return false;
+    if (!await databaseExists(path)) return false;
     try {
       final d = await openDatabase(path, readOnly: true, singleInstance: false);
       try {
