@@ -1403,7 +1403,12 @@ class PlayButtons extends ConsumerWidget {
                   : playing
                   ? audioHandler.pause
                   : audioHandler.play,
-              child: Icon(ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 32),
+              // named for a screen reader, which otherwise says only "button"
+              child: Icon(
+                ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 32,
+                semanticLabel: ours && playing ? 'Pause' : 'Play',
+              ),
             ),
           ),
         ],
