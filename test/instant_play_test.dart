@@ -210,6 +210,31 @@ void main() {
     await a.close();
   });
 
+  test('a song waited for plays the moment the server has it to play: loaded again, from its start', () async {
+    final a = await _App.start(audio, server);
+    await a.play();
+    server.playing['dz-t-1'] = 'failed'; // (silence was sent: its Soulseek download hadn't begun)
+    await a.wait(6);
+    expect(a.player.waitingFor, 'dz-t-1');
+    expect(audio.heard, '');
+    final before = a.main.asked.length;
+    server.playing['dz-t-1'] = 'playing'; // it has begun, and is played as it arrives
+    await a.wait(6);
+    expect(a.main.asked.sublist(before), allOf(contains('play'), isNot(contains('pause'))));
+    expect(a.player.waitingFor, isNull);
+    expect(audio.heard, 'main:dz-t-1');
+    expect(a.main.position, Duration.zero);
+    expect(a.player.currentSong?.id, 'dz-t-1');
+    // your copy arrives while it plays: it goes on from where it is
+    await a.now(() => a.main.at(sec(30)));
+    server.status['dz-t-1'] = ('ready', 'mine-1');
+    await a.wait(6);
+    expect(a.player.currentSong?.id, 'mine-1');
+    expect(audio.heard, 'main:dz-t-1');
+    expect(a.main.position, sec(30));
+    await a.close();
+  });
+
   test('its download finds no copy while it plays at once: it plays on, and isn\'t skipped', () async {
     final a = await _App.start(audio, server);
     await a.play();

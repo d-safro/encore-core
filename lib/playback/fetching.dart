@@ -36,6 +36,9 @@ class SongFetcher {
   /// The server couldn't play this song at once after all (said once for each song): it's waited for.
   void Function(String id)? onCantPlayAtOnce;
 
+  /// The server has something of that song to play after all (its download began): its stream is the song now.
+  void Function(String id)? onPlaysNow;
+
   final Map<String, FetchInfo> _info = {};
   final Map<String, DateTime> _since = {}; // when each was first asked for
   final Set<String> _notAtOnce = {}; // songs the server couldn't play at once (it doesn't try again for a while)
@@ -93,8 +96,10 @@ class SongFetcher {
         final was = _info[f.id];
         _info[f.id] = f;
         final cant = f.instant == InstantState.failed && _notAtOnce.add(f.id);
+        final after = f.instant == InstantState.playing && _notAtOnce.remove(f.id);
         if (was == null || was.status != f.status || was.songId != f.songId || was.instant != f.instant) onChange?.call(f);
         if (cant) onCantPlayAtOnce?.call(f.id);
+        if (after) onPlaysNow?.call(f.id);
       }
     } catch (e) {
       _failures++;

@@ -148,11 +148,19 @@ void main() {
       expect(cant, ['dz-t-2'], reason: 'said once');
       expect(f.playsAtOnce('dz-t-1'), isTrue);
       expect(f.playsAtOnce('dz-t-2'), isFalse);
-      // it stays waited for, whatever the server says about it later (what was loaded for it is the silence)
+      // it stays waited for (what was loaded for it is the silence) while the server says nothing else about it
+      final now = <String>[];
+      f.onPlaysNow = now.add;
       server.playing.remove('dz-t-2');
       await f.check();
       expect(f.playsAtOnce('dz-t-2'), isFalse);
       expect(cant, ['dz-t-2']);
+      // its download began, and the server plays it as it arrives: said once, and it isn't waited for any more
+      server.playing['dz-t-2'] = 'playing';
+      await f.check();
+      await f.check();
+      expect(now, ['dz-t-2']);
+      expect(f.playsAtOnce('dz-t-2'), isTrue);
       // a server that stops playing at once (its VPN went down): songs are waited for again
       server.instant = false;
       await f.check();

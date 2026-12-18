@@ -240,6 +240,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> _applySettings(Settings? prev, Settings s) async {
     if (prev != null && prev.autoGetSongs && !s.autoGetSongs) {
       fetcher.reset(); // back to asking first; what the server is already getting carries on there
+      _silent.clear();
       _stopWaiting();
     }
     if (isDesktop) {
@@ -773,7 +774,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   )
     ..onChange = _fetchChanged
     ..onUnreachable = _fetchUnreachable
-    ..onCantPlayAtOnce = _cantPlayAtOnce;
+    ..onCantPlayAtOnce = _cantPlayAtOnce
+    ..onPlaysNow = _playsNow;
 
   /// Playing or queueing a song you don't have gets it straight away (the setting is on and the server answers).
   bool get autoGet =>
@@ -789,6 +791,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   String? _waitingFor; // the playing song you don't have, still on its way
   Timer? _waitTimer;
   bool _waitSaid = false; // whether you've been told that it's being waited for
+  final Set<String> _silent = {}; // songs whose stream the server answered with silence (the player may hold it)
   String? get waitingFor => _waitingFor;
 
   void _fetchAll() {
@@ -809,7 +812,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (cur == null || cur.id != f.id) return;
     if (atOnce) {
       // it was waited for before the server had said that it plays such songs at once: it plays now
-      if (_waitingFor == f.id) {
+      // (not one whose stream was silence: that one is loaded again first, _playsNow)
+      if (_waitingFor == f.id && !_silent.contains(f.id)) {
         _stopWaiting();
         player.play();
       }
@@ -823,10 +827,39 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// The server couldn't play a song at once after all (it sent silence in its place): if it's the one playing,
   /// it's waited for as before, until its download is there.
   void _cantPlayAtOnce(String id) {
+    _silent.add(id);
     final cur = currentSong, f = fetcher[id];
     if (cur == null || cur.id != id || !cur.isLookup || _waitingFor == id || !autoGet) return;
     if (f != null && f.failed) return; // (given up on, by _fetchChanged)
     _waitFor(cur);
+  }
+
+  /// The server couldn't play a song at once, and can now (its download began, and is played as it arrives): what
+  /// the player holds of it is the silence it was sent, so it's loaded again, and plays if it's the one waited for.
+  Future<void> _playsNow(String id) async {
+    if (!_silent.remove(id)) return;
+    final cur = player.currentIndex;
+    var here = false;
+    _rearranging = true;
+    try {
+      for (var i = 0; i < _songs.length; i++) {
+        if (_songs[i].id != id) continue;
+        await player.removeAudioSourceAt(i);
+        await player.insertAudioSource(i, _source(_songs[i]));
+        if (i == cur) {
+          here = true;
+          await player.seek(Duration.zero, index: i);
+        }
+      }
+    } catch (_) {
+      // the queue changed underneath; its download is waited for as before
+    } finally {
+      _rearranging = false;
+    }
+    if (here && _waitingFor == id) {
+      _stopWaiting();
+      player.play();
+    }
   }
 
   void _fetchUnreachable() {
@@ -2297,6 +2330,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Switching servers: keep this server's queue where it is (it comes back when you switch back) and stop.
   Future<void> leaveServer() async {
     fetcher.reset();
+    _silent.clear();
     _stopWaiting();
     _onTrial.clear();
     _saveTimer?.cancel();
