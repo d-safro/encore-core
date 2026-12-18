@@ -7,6 +7,7 @@ import '../../core/appearance.dart';
 import '../../core/settings.dart';
 import '../../data/follows.dart';
 import '../../data/library.dart';
+import '../../data/resync.dart';
 import '../../data/library_pins.dart';
 import '../../data/models.dart';
 import '../../data/playlist_covers.dart';
@@ -174,6 +175,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
       repoProvider.select((r) => (r.online, r.client)),
       (_, _) => _reset(),
     ); // went on/offline, or another server
+    ref.listen(resyncsProvider, (_, _) => _reset()); // "Resync with the server": the list again, from the top
     final header = widget.fixedType != null
         ? null
         : Padding(
@@ -425,24 +427,40 @@ class _SongsTabState extends ConsumerState<_SongsTab> {
     super.dispose();
   }
 
+  int _asked = 0; // goes up when the list starts over: a page asked for before that isn't added to it
+
   Future<void> _more() async {
     if (_loading || _done) return;
+    final asked = _asked;
     _safeSetState(() => _loading = true);
     try {
       final page = await ref.read(repoProvider).allSongs(size: 200, offset: _songs.length);
+      if (asked != _asked) return;
       _safeSetState(() {
         _songs.addAll(page);
         _done = page.length < 200;
       });
     } catch (_) {
-      _done = true;
+      if (asked == _asked) _done = true;
     } finally {
-      if (mounted) _safeSetState(() => _loading = false);
+      if (mounted && asked == _asked) _safeSetState(() => _loading = false);
     }
+  }
+
+  /// The list again, from the top.
+  Future<void> _reset() async {
+    _asked++;
+    _safeSetState(() {
+      _songs.clear();
+      _done = false;
+      _loading = false;
+    });
+    await _more();
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(resyncsProvider, (_, _) => _reset()); // "Resync with the server": as the server has them now
     return ListView.builder(
       controller: _scroll,
       itemCount: _songs.length + 2,

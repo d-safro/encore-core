@@ -182,7 +182,7 @@ class Repo {
     'byYear' => 'year DESC',
     'frequent' => 'play_count DESC',
     'random' => 'RANDOM()',
-    _ => 'name_lc',
+    _ => 'pos, name_lc', // by name, as the server put them (it may read "The Beatles" as "Beatles")
   };
 
   Future<List<Album>> albums(String type, {int size = 50, int offset = 0, String? genre}) => _either(
@@ -190,7 +190,7 @@ class Repo {
         .albumList(genre != null ? 'byGenre' : type, size: size, offset: offset, genre: genre)
         .then((l) => settings.showLookup ? l : l.where((a) => !a.isLookup).toList()),
     () => type == 'starred'
-        ? db.albums().then((l) => l.where((a) => a.starred).toList())
+        ? db.starredAlbums()
         : type == 'recent' && genre == null
         ? _downloadedAlbums(offset > 0 ? 0 : size)
         : db.albums(orderBy: _orderFor(type), limit: size, offset: offset, genre: genre),
@@ -296,7 +296,7 @@ class Repo {
   Future<SearchResult> starred() => _either(
     (c) => c.starred(),
     () async =>
-        SearchResult(songs: await db.starredSongs(), albums: (await db.albums()).where((a) => a.starred).toList()),
+        SearchResult(songs: await db.starredSongs(), albums: await db.starredAlbums()),
   );
 
   Future<List<Genre>> genres() => _either((c) => c.genres(), () async {
@@ -377,8 +377,36 @@ class SyncState {
   const SyncState({this.running = false, this.message = '', this.last});
 }
 
+/// What a sync found on the server and saved: your library's songs, your playlists in the server's order, and
+/// each playlist's songs in its own order.
+class SyncedLibrary {
+  const SyncedLibrary({
+    this.songs = const [],
+    this.extraSongs = const [],
+    this.albums = 0,
+    this.playlists = const [],
+    this.playlistSongs = const {},
+  });
+  final List<Song> songs;
+
+  /// Songs of your playlists that aren't in your library.
+  final List<Song> extraSongs;
+  final int albums;
+  final List<Playlist> playlists;
+  final Map<String, List<String>> playlistSongs;
+}
+
+/// A resync couldn't be exact (the server didn't answer something, or lists nothing): nothing was changed.
+class SyncIncomplete implements Exception {
+  SyncIncomplete(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 class SyncNotifier extends Notifier<SyncState> {
   int _gen = 0; // goes up when you switch servers: a sync of the server you left stops
+  Future<void>? _busy; // the sync that's running
 
   @override
   SyncState build() {
@@ -393,62 +421,137 @@ class SyncNotifier extends Notifier<SyncState> {
   /// Downloads the whole library index. Uses its own client name so music-lookup never mixes
   /// songs you don't have into the offline copy.
   Future<void> sync() async {
+    if (ref.read(clientProvider) == null || state.running) return;
+    final gen = _gen;
+    final run = _sync(exact: false);
+    final busy = _busy = run.then<void>((_) {}, onError: (_) {});
+    try {
+      final got = await run;
+      if (got != null) ref.read(downloadsProvider.notifier).refreshPins();
+    } catch (e) {
+      if (ref.mounted && gen == _gen) state = SyncState(message: 'Sync failed: $e', last: state.last);
+    } finally {
+      if (identical(_busy, busy)) _busy = null;
+    }
+  }
+
+  /// The same, to the letter, for "Resync with the server" (resync.dart): the copy becomes exactly what the server
+  /// has, or stays as it was. Where [sync] carries on past a playlist that won't load, this stops, and it won't take
+  /// "no songs" from a server that had some for an answer (a music drive that isn't there right now). Waits for a
+  /// sync that's running. Throws what went wrong; null when you switched servers meanwhile.
+  Future<SyncedLibrary?> syncExactly() async {
+    await _busy;
+    if (state.running) throw SyncIncomplete('A sync is already running');
+    final run = _sync(exact: true);
+    final busy = _busy = run.then<void>((_) {}, onError: (_) {});
+    try {
+      return await run; // (what went wrong is the caller's to say)
+    } finally {
+      if (identical(_busy, busy)) _busy = null;
+    }
+  }
+
+  Future<SyncedLibrary?> _sync({required bool exact}) async {
     final c = ref.read(clientProvider);
-    if (c == null || state.running) return;
+    if (c == null) throw SyncIncomplete('Not signed in');
     const who = 'Encore-sync';
     final gen = _gen;
     // what this sync says goes to its own server's state only
     void set(SyncState s) {
       if (ref.mounted && gen == _gen) state = s;
     }
+
+    // (a row the server lists twice, when the library changes between two pages, is kept once: where it came first)
+    List<T> once<T>(List<T> all, String Function(T) id) {
+      final seen = <String>{};
+      return [for (final x in all) if (seen.add(id(x))) x];
+    }
+
+    final db = ref.read(dbProvider);
+    set(const SyncState(running: true, message: 'Artists…'));
     try {
-      set(const SyncState(running: true, message: 'Artists…'));
-      final artists = (await c.artists()).where((a) => !a.isLookup).toList();
-      final albums = <Album>[];
+      final artists = once((await c.artists()).where((a) => !a.isLookup).toList(), (a) => a.id);
+      var albums = <Album>[];
       for (var off = 0; ; off += 500) {
         set(SyncState(running: true, message: 'Albums… ${albums.length}'));
         final page = await c.albumList('alphabeticalByName', size: 500, offset: off, client: who);
         albums.addAll(page.where((a) => !a.isLookup));
         if (page.length < 500) break;
       }
-      final songs = <Song>[];
+      albums = once(albums, (a) => a.id);
+      var songs = <Song>[];
       for (var off = 0; ; off += 500) {
         set(SyncState(running: true, message: 'Songs… ${songs.length}'));
         final r = await c.search('', artistCount: 0, albumCount: 0, songCount: 500, offset: off, client: who);
         songs.addAll(r.songs.where((s) => !s.isLookup));
         if (r.songs.length < 500) break;
       }
+      songs = once(songs, (s) => s.id);
+      if (exact && songs.isEmpty && await db.songCount() > 0) {
+        throw SyncIncomplete('The server lists no songs right now, so nothing was changed');
+      }
+      // what you liked, newest first as the server lists it (a server that won't say: by each one's own heart)
+      List<String>? likedSongs, likedAlbums;
+      try {
+        final liked = await c.starred();
+        likedSongs = [for (final s in liked.songs) s.id];
+        likedAlbums = [for (final a in liked.albums) a.id];
+      } catch (_) {
+        if (exact) rethrow;
+      }
       set(const SyncState(running: true, message: 'Playlists…'));
-      final playlists = await c.playlists();
+      final playlists = once(await c.playlists(), (p) => p.id);
       final plSongs = <String, List<String>>{};
       // songs of the playlists that aren't in the library (an account with its own library; a mix's or a friend's
       // songs): kept beside it, so the playlists are whole offline
       final extra = <String, Song>{};
-      for (final p in playlists) {
+      for (final (i, p) in playlists.indexed) {
+        if (playlists.length > 5) set(SyncState(running: true, message: 'Playlists… ${i + 1} of ${playlists.length}'));
+        List<Song> list;
         try {
-          final list = (await c.playlist(p.id)).songs;
-          plSongs[p.id] = list.map((s) => s.id).toList();
-          for (final s in list) {
-            if (!s.inLibrary && !s.isLookup) extra[s.id] = s;
-          }
-        } catch (_) {} // one playlist that won't load shouldn't stop the whole sync
+          list = (await c.playlist(p.id)).songs;
+        } catch (_) {
+          // exact: a playlist that won't load stops it (the copy stays as it was). Otherwise it shouldn't stop the
+          // whole sync: that playlist stays as the copy has it
+          if (exact) rethrow;
+          list = await db.playlistSongs(p.id);
+        }
+        plSongs[p.id] = list.map((s) => s.id).toList();
+        for (final s in list) {
+          if (!s.inLibrary && !s.isLookup) extra[s.id] = s;
+        }
       }
       // switched to another server meanwhile: its library copy isn't this one (its own sync fills it)
-      if (!ref.mounted || gen != _gen) return;
-      await ref
-          .read(dbProvider)
-          .replaceLibrary(
-            artists: artists,
-            albums: albums,
-            songs: songs,
-            playlists: playlists,
-            playlistSongs: plSongs,
-            extraSongs: extra.values.toList(),
-          );
+      if (!ref.mounted || gen != _gen) return null;
+      // songs that are in a collection kept downloaded now and not after this: see [DownloadsNotifier.matchPins]
+      final pins = ref.read(downloadsProvider).pins;
+      final before = {for (final k in pins) k: await db.pinSongIds(k)};
+      await db.replaceLibrary(
+        artists: artists,
+        albums: albums,
+        songs: songs,
+        playlists: playlists,
+        playlistSongs: plSongs,
+        extraSongs: extra.values.toList(),
+        likedSongs: likedSongs,
+        likedAlbums: likedAlbums,
+      );
+      final left = <String>{};
+      for (final k in pins) {
+        left.addAll(before[k]!.difference(await db.pinSongIds(k)));
+      }
+      await db.addLeftovers(left);
       set(SyncState(message: '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}, ${albums.length} ${albums.length == 1 ? 'album' : 'albums'} saved', last: DateTime.now()));
-      ref.read(downloadsProvider.notifier).refreshPins();
-    } catch (e) {
-      set(SyncState(message: 'Sync failed: $e', last: state.last));
+      return SyncedLibrary(
+        songs: songs,
+        extraSongs: extra.values.toList(),
+        albums: albums.length,
+        playlists: playlists,
+        playlistSongs: plSongs,
+      );
+    } catch (_) {
+      if (ref.mounted && gen == _gen) state = SyncState(last: state.last); // (the caller says what went wrong)
+      rethrow;
     }
   }
 }
@@ -1279,13 +1382,58 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     }
   }
 
-  /// Download what's new in every kept collection (songs added to a playlist, newly hearted songs...).
-  Future<void> refreshPins() async {
-    if (!ref.read(repoProvider).online) return;
+  /// Download what's new in every kept collection (songs added to a playlist, newly hearted songs...). Returns
+  /// how many songs that set off.
+  Future<int> refreshPins() async {
+    if (!ref.read(repoProvider).online) return 0;
+    await loaded;
+    final fresh = <String>{};
     for (final k in state.pins) {
       final l = await _pinSongs(k);
-      if (l != null) await download(l.where((s) => !s.isLookup && !has(s.id)).toList());
+      if (l == null) continue;
+      final list = l.where((s) => !s.isLookup && !has(s.id) && !_queue.containsKey(s.id)).toList();
+      fresh.addAll(list.map((s) => s.id));
+      await download(list);
     }
+    return fresh.length;
+  }
+
+  /// The songs on this device and those still on their way (the newest first).
+  Future<List<Song>> mine() async {
+    await loaded;
+    final rows = await ref.read(dbProvider).downloads();
+    return [for (final (s, _, _) in rows) s, for (final q in _queue.values) q.song];
+  }
+
+  /// Collections that aren't on the server any more (a playlist that was deleted) are no longer kept downloaded.
+  void dropPins(Iterable<String> keys) {
+    final gone = keys.toSet();
+    if (state.pins.any(gone.contains)) _savePins(state.pins.difference(gone));
+  }
+
+  /// The songs that are on this device only because of a collection kept downloaded that they've since left (taken
+  /// out of the playlist, unhearted, gone from the album or the library, on any device: [LibraryDb.leftovers]),
+  /// and that nothing else keeps here: not picked one by one, not in another kept collection. They're only
+  /// listed, for a resync to offer taking them off the device ([remove]). null: what the kept collections hold
+  /// can't be looked up right now, so there's no telling.
+  Future<List<Song>?> leftoverDownloads() async {
+    final db = ref.read(dbProvider);
+    final left = await db.leftovers();
+    if (left.isEmpty) return const [];
+    final keep = <String>{...prefs.getStringList('manualDownloads') ?? const <String>[]};
+    for (final k in state.pins) {
+      final l = await _pinSongs(k);
+      if (l == null) return null;
+      keep.addAll(l.map((s) => s.id));
+    }
+    final seen = <String>{};
+    final out = [
+      for (final s in await mine())
+        if (left.contains(s.id) && !keep.contains(s.id) && seen.add(s.id)) s,
+    ];
+    // (the rest aren't on this device, or are kept again: forgotten)
+    await db.setLeftovers(seen);
+    return out;
   }
 }
 

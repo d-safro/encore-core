@@ -40,29 +40,41 @@ class LibraryDb {
     }
   }
 
+  /// The tables that keep the server's order: `pos` is the row's place in the list the server gave.
+  static const _ordered = ['songs', 'albums', 'artists', 'playlists'];
+
   static Future<LibraryDb> open({String file = 'encore.db'}) async {
     final path = p.join(await getDatabasesPath(), file);
     final db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       // 2: extra_songs (songs of your playlists that aren't in your library)
+      // 3: pos, each row's place in the server's own order (filled by the next sync; until then, by name)
       onUpgrade: (db, from, _) async {
         if (from < 2) await db.execute('CREATE TABLE IF NOT EXISTS extra_songs(id TEXT PRIMARY KEY, json TEXT)');
+        if (from < 3) {
+          for (final t in _ordered) {
+            // (only where it's missing: a table that isn't there, or already has it, is left alone)
+            final cols = [for (final r in await db.rawQuery('PRAGMA table_info($t)')) r['name']];
+            if (cols.isNotEmpty && !cols.contains('pos')) await db.execute('ALTER TABLE $t ADD COLUMN pos INTEGER');
+          }
+        }
       },
       onCreate: (db, _) async {
         final b = db.batch();
         b.execute(
           'CREATE TABLE songs(id TEXT PRIMARY KEY, json TEXT, album_id TEXT, artist_id TEXT, '
-          'title_lc TEXT, artist_lc TEXT, album_lc TEXT, genre TEXT, starred INTEGER, year INTEGER, track INTEGER, disc INTEGER)',
+          'title_lc TEXT, artist_lc TEXT, album_lc TEXT, genre TEXT, starred INTEGER, year INTEGER, track INTEGER, '
+          'disc INTEGER, pos INTEGER)',
         );
         b.execute('CREATE INDEX songs_album ON songs(album_id)');
         b.execute('CREATE INDEX songs_artist ON songs(artist_id)');
         b.execute(
           'CREATE TABLE albums(id TEXT PRIMARY KEY, json TEXT, artist_id TEXT, name_lc TEXT, artist_lc TEXT, '
-          'year INTEGER, created TEXT, genre TEXT, starred INTEGER, play_count INTEGER)',
+          'year INTEGER, created TEXT, genre TEXT, starred INTEGER, play_count INTEGER, pos INTEGER)',
         );
-        b.execute('CREATE TABLE artists(id TEXT PRIMARY KEY, json TEXT, name_lc TEXT, starred INTEGER)');
-        b.execute('CREATE TABLE playlists(id TEXT PRIMARY KEY, json TEXT)');
+        b.execute('CREATE TABLE artists(id TEXT PRIMARY KEY, json TEXT, name_lc TEXT, starred INTEGER, pos INTEGER)');
+        b.execute('CREATE TABLE playlists(id TEXT PRIMARY KEY, json TEXT, pos INTEGER)');
         b.execute('CREATE TABLE playlist_songs(playlist_id TEXT, pos INTEGER, song_id TEXT)');
         b.execute(
           'CREATE TABLE downloads(song_id TEXT PRIMARY KEY, path TEXT, size INTEGER, added INTEGER, json TEXT)',
@@ -76,6 +88,9 @@ class LibraryDb {
   }
 
   // ── Writing (library sync) ──
+  /// The copy becomes what the server gave, in the order it gave it: every list is read back in that order
+  /// (`pos`), a playlist's songs in the playlist's order. [likedSongs], [likedAlbums]: the ids of what you
+  /// liked, in the server's order (null: not known, each one's own heart is kept and they're listed by name).
   Future<void> replaceLibrary({
     required List<Artist> artists,
     required List<Album> albums,
@@ -83,28 +98,36 @@ class LibraryDb {
     required List<Playlist> playlists,
     required Map<String, List<String>> playlistSongs,
     List<Song> extraSongs = const [],
+    List<String>? likedSongs,
+    List<String>? likedAlbums,
   }) async {
     _namesChanged();
+    // (the first place counts for an id listed twice)
+    Map<String, int> places(List<String>? ids) => {for (final (i, id) in (ids ?? const <String>[]).indexed.toList().reversed) id: i + 1};
+    final liked = places(likedSongs), likedAl = places(likedAlbums);
     await db.transaction((tx) async {
       for (final t in ['songs', 'albums', 'artists', 'playlists', 'playlist_songs', 'extra_songs']) {
         await tx.delete(t);
       }
       final b = tx.batch();
+      // (a row the server listed twice, e.g. the library changed between two pages: its first place is kept)
+      const once = ConflictAlgorithm.ignore;
       // songs of your playlists that aren't in your library (an account with its own library): kept beside it,
       // so the playlists are whole offline and the library lists only what's yours
       final mine = {for (final s in songs) s.id};
       for (final s in extraSongs) {
         if (mine.add(s.id)) b.insert('extra_songs', {'id': s.id, 'json': jsonEncode(s.toJson())});
       }
-      for (final a in artists) {
+      for (final (i, a) in artists.indexed) {
         b.insert('artists', {
           'id': a.id,
           'json': jsonEncode(a.toJson()),
           'name_lc': a.name.toLowerCase(),
           'starred': a.starred ? 1 : 0,
-        });
+          'pos': i,
+        }, conflictAlgorithm: once);
       }
-      for (final a in albums) {
+      for (final (i, a) in albums.indexed) {
         b.insert('albums', {
           'id': a.id,
           'json': jsonEncode(a.toJson()),
@@ -114,15 +137,21 @@ class LibraryDb {
           'year': a.year,
           'created': a.created?.toIso8601String(),
           'genre': a.genre,
-          'starred': a.starred ? 1 : 0,
+          'starred': likedAlbums != null ? likedAl[a.id] ?? 0 : (a.starred ? 1 : 0),
           'play_count': a.playCount ?? 0,
-        });
+          'pos': i,
+        }, conflictAlgorithm: once);
       }
-      for (final s in songs) {
-        b.insert('songs', _songRow(s));
+      for (final (i, s) in songs.indexed) {
+        final row = _songRow(s);
+        row['pos'] = i;
+        // `starred` is the song's place among your liked songs when the server's list of them is known
+        // (0: not liked), so they're read back in the server's order
+        if (likedSongs != null) row['starred'] = liked[s.id] ?? 0;
+        b.insert('songs', row, conflictAlgorithm: once);
       }
-      for (final pl in playlists) {
-        b.insert('playlists', {'id': pl.id, 'json': jsonEncode(pl.toJson())});
+      for (final (i, pl) in playlists.indexed) {
+        b.insert('playlists', {'id': pl.id, 'json': jsonEncode(pl.toJson()), 'pos': i}, conflictAlgorithm: once);
         final ids = playlistSongs[pl.id] ?? const [];
         for (var i = 0; i < ids.length; i++) {
           b.insert('playlist_songs', {'playlist_id': pl.id, 'pos': i, 'song_id': ids[i]});
@@ -166,7 +195,7 @@ class LibraryDb {
     // (a heart or a rating changes no name: the names read for search stay)
     final had = await db.query(
       'songs',
-      columns: ['title_lc', 'artist_lc', 'album_lc'],
+      columns: ['title_lc', 'artist_lc', 'album_lc', 'starred'],
       where: 'id = ?',
       whereArgs: [s.id],
     );
@@ -176,9 +205,82 @@ class LibraryDb {
             had.first['album_lc'] != s.album.toLowerCase())) {
       _namesChanged();
     }
-    await db.update('songs', _songRow(s), where: 'id = ?', whereArgs: [s.id]);
+    final row = _songRow(s);
+    // still liked: it keeps its place among your liked songs (one hearted just now goes first, as on the server)
+    final place = had.isEmpty ? 0 : (had.first['starred'] as int?) ?? 0;
+    if (s.starred && place > 0) row['starred'] = place;
+    await db.update('songs', row, where: 'id = ?', whereArgs: [s.id]);
     await db.update('downloads', {'json': jsonEncode(s.toJson())}, where: 'song_id = ?', whereArgs: [s.id]);
   }
+
+  /// The downloads' own copies of their songs (what the Downloads list and offline playback show) become the
+  /// server's current ones ([now], by id). Returns how many look different for it: a song renamed, moved to
+  /// another album or place on it, or given another cover since it was downloaded.
+  Future<int> refreshDownloads(Map<String, Song> now) async {
+    var changed = 0;
+    await db.transaction((tx) async {
+      for (final r in await tx.query('downloads', columns: ['song_id', 'json'])) {
+        final s = now[r['song_id']];
+        if (s == null) continue;
+        final json = jsonEncode(s.toJson());
+        if (json == r['json']) continue;
+        await tx.update('downloads', {'json': json}, where: 'song_id = ?', whereArgs: [s.id]);
+        Song? had;
+        try {
+          had = Song.fromJson(jsonDecode(r['json'] as String) as Map<String, dynamic>);
+        } catch (_) {}
+        if (had == null ||
+            had.title != s.title ||
+            had.artist != s.artist ||
+            had.album != s.album ||
+            had.albumId != s.albumId ||
+            had.track != s.track ||
+            had.disc != s.disc ||
+            had.coverArt != s.coverArt) {
+          changed++;
+        }
+      }
+    });
+    return changed;
+  }
+
+  /// The ids of the songs of a collection that can be kept downloaded ([key]: `library`, `starred`, `album:<id>`
+  /// or `playlist:<id>`), as the copy has it.
+  Future<Set<String>> pinSongIds(String key) async {
+    final rows = key == 'library'
+        ? await db.rawQuery('SELECT id FROM songs')
+        : key == 'starred'
+        ? await db.rawQuery('SELECT id FROM songs WHERE starred > 0')
+        : key.startsWith('album:')
+        ? await db.rawQuery('SELECT id FROM songs WHERE album_id = ?', [key.substring(6)])
+        : key.startsWith('playlist:')
+        ? await db.rawQuery('SELECT song_id AS id FROM playlist_songs WHERE playlist_id = ?', [key.substring(9)])
+        : const <Map<String, Object?>>[];
+    return {for (final r in rows) r['id'] as String};
+  }
+
+  /// Songs that were in a collection kept downloaded and, at a later sync, weren't any more (taken out of the
+  /// playlist, unhearted, gone from the album or the library, on any device). Only noted here: a resync offers
+  /// to take the ones nothing else keeps off the device.
+  Future<Set<String>> leftovers() async {
+    final r = await db.query('meta', where: 'key = ?', whereArgs: ['leftovers']);
+    if (r.isEmpty) return {};
+    try {
+      return {for (final x in jsonDecode(r.first['value'] as String) as List) '$x'};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> addLeftovers(Iterable<String> ids) async {
+    if (ids.isEmpty) return;
+    await setLeftovers({...await leftovers(), ...ids});
+  }
+
+  Future<void> setLeftovers(Set<String> ids) => db.insert('meta', {
+    'key': 'leftovers',
+    'value': jsonEncode(ids.toList()),
+  }, conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<DateTime?> lastSync() async {
     final r = await db.query('meta', where: 'key = ?', whereArgs: ['synced']);
@@ -186,6 +288,9 @@ class LibraryDb {
   }
 
   // ── Reading ──
+  /// An album's songs as servers list them: by disc (none: the first), then track number, then title.
+  static const _albumOrder = 'COALESCE(disc, 1), track, title_lc';
+
   List<Song> _songs(List<Map<String, Object?>> rows) =>
       rows.map((r) => Song.fromJson(jsonDecode(r['json'] as String) as Map<String, dynamic>)).toList();
   List<Album> _albums(List<Map<String, Object?>> rows) =>
@@ -194,9 +299,9 @@ class LibraryDb {
   Future<int> songCount() async => Sqflite.firstIntValue(await db.rawQuery('SELECT COUNT(*) FROM songs')) ?? 0;
 
   Future<List<Song>> allSongs({int limit = 100000, int offset = 0}) async =>
-      _songs(await db.query('songs', orderBy: 'artist_lc, album_lc, disc, track', limit: limit, offset: offset));
+      _songs(await db.query('songs', orderBy: 'pos, artist_lc, album_lc, disc, track', limit: limit, offset: offset));
 
-  Future<List<Album>> albums({String orderBy = 'name_lc', int limit = 100000, int offset = 0, String? genre}) async =>
+  Future<List<Album>> albums({String orderBy = 'pos, name_lc', int limit = 100000, int offset = 0, String? genre}) async =>
       _albums(
         await db.query(
           'albums',
@@ -210,14 +315,14 @@ class LibraryDb {
 
   Future<List<Artist>> artists() async => (await db.query(
     'artists',
-    orderBy: 'name_lc',
+    orderBy: 'pos, name_lc',
   )).map((r) => Artist.fromJson(jsonDecode(r['json'] as String) as Map<String, dynamic>)).toList();
 
   Future<Album?> album(String id) async {
     final r = await db.query('albums', where: 'id = ?', whereArgs: [id]);
     if (r.isEmpty) return null;
     final a = _albums(r).first;
-    final songs = _songs(await db.query('songs', where: 'album_id = ?', whereArgs: [id], orderBy: 'disc, track'));
+    final songs = _songs(await db.query('songs', where: 'album_id = ?', whereArgs: [id], orderBy: _albumOrder));
     return Album(
       id: a.id,
       name: a.name,
@@ -238,7 +343,7 @@ class LibraryDb {
     final r = await db.query('artists', where: 'id = ?', whereArgs: [id]);
     if (r.isEmpty) return null;
     final a = Artist.fromJson(jsonDecode(r.first['json'] as String) as Map<String, dynamic>);
-    final albums = _albums(await db.query('albums', where: 'artist_id = ?', whereArgs: [id], orderBy: 'year'));
+    final albums = _albums(await db.query('albums', where: 'artist_id = ?', whereArgs: [id], orderBy: 'year, pos, name_lc'));
     return Artist(
       id: a.id,
       name: a.name,
@@ -250,7 +355,7 @@ class LibraryDb {
   }
 
   Future<List<Playlist>> playlists() async =>
-      (await db.query('playlists'))
+      (await db.query('playlists', orderBy: 'pos, rowid'))
           .map((r) => Playlist.fromJson(jsonDecode(r['json'] as String) as Map<String, dynamic>))
           .toList();
 
@@ -258,10 +363,14 @@ class LibraryDb {
   Future<Map<String, String>> playlistCovers() async => {for (final p in await playlists()) p.id: p.coverArt};
 
   /// Playlist id -> the ids of its songs.
-  Future<Map<String, Set<String>>> playlistSongIds() async {
-    final m = <String, Set<String>>{};
-    for (final r in await db.rawQuery('SELECT playlist_id, song_id FROM playlist_songs')) {
-      (m[r['playlist_id'] as String] ??= {}).add(r['song_id'] as String);
+  Future<Map<String, Set<String>>> playlistSongIds() async =>
+      {for (final e in (await playlistEntries()).entries) e.key: e.value.toSet()};
+
+  /// Playlist id -> the ids of its songs, in the playlist's order (a song that's in it twice is listed twice).
+  Future<Map<String, List<String>>> playlistEntries() async {
+    final m = <String, List<String>>{};
+    for (final r in await db.rawQuery('SELECT playlist_id, song_id FROM playlist_songs ORDER BY playlist_id, pos')) {
+      (m[r['playlist_id'] as String] ??= []).add(r['song_id'] as String);
     }
     return m;
   }
@@ -290,11 +399,16 @@ class LibraryDb {
     return out;
   }
 
+  /// Your liked songs, in the server's order (see [replaceLibrary]); one hearted here since the sync comes first.
   Future<List<Song>> starredSongs() async =>
-      _songs(await db.query('songs', where: 'starred = 1', orderBy: 'artist_lc'));
+      _songs(await db.query('songs', where: 'starred > 0', orderBy: 'starred, artist_lc, pos'));
 
   Future<List<Song>> songsByGenre(String genre) async =>
       _songs(await db.query('songs', where: 'genre = ?', whereArgs: [genre], orderBy: 'artist_lc, album_lc, track'));
+
+  /// Your liked albums, in the server's order (see [replaceLibrary]).
+  Future<List<Album>> starredAlbums() async =>
+      _albums(await db.query('albums', where: 'starred > 0', orderBy: 'starred, pos, name_lc'));
 
   Future<List<Album>> albumsByIds(List<String> ids) async {
     if (ids.isEmpty) return const [];

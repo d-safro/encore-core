@@ -12,6 +12,10 @@
 - **The server client:** Subsonic / OpenSubsonic, plus Conductor's extras.
 - **The player:** queue, gapless, sound levelling (ReplayGain), crossfade and Automix, scrobbling, casting.
 - **Downloads and offline mode,** lyrics included.
+- **Resync with the server:** the copy of the library on the device, in the server's own order (songs, albums,
+  artists, playlists and each playlist's songs, your liked songs), and the downloads, made to match the server
+  to the letter; what the server no longer has leaves the device only once you've said yes
+  (`lib/data/resync.dart`).
 - **Search that forgives:** a misspelt word, a missing accent, a word too many; `artist:` `album:` `genre:`
   `year:` to narrow it down; songs by a line of their lyrics. The same rules as Conductor's own search, for the
   copy of the library on the device (offline, or a server that only finds exact words).

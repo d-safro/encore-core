@@ -22,6 +22,7 @@ import '../../data/saved_lyrics.dart';
 import '../../data/episode_alerts.dart';
 import '../../data/updates.dart';
 import '../../data/library.dart';
+import '../../data/resync.dart';
 import '../../data/models.dart';
 import '../../data/online_lyrics.dart';
 import '../../playback/sound.dart';
@@ -119,6 +120,7 @@ class SettingsScreen extends ConsumerWidget {
                     child: const Text('Sync now'),
                   ),
           ),
+          const ResyncTile(),
           SwitchListTile(
             secondary: const Icon(Icons.cloud_download_outlined),
             title: const Text('Show music you don\'t have'),
@@ -928,6 +930,81 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   ),
                 ),
               ],
+            ),
+    );
+  }
+}
+
+/// "Resync with the server": this device is made to match the server exactly (resync.dart). What that would take
+/// off the device is asked about first, with how many songs.
+class ResyncTile extends ConsumerWidget {
+  const ResyncTile({super.key});
+
+  Future<void> _run(BuildContext context, WidgetRef ref) async {
+    final n = ref.read(resyncProvider.notifier);
+    final r = await n.run();
+    if (r == null || r.extras == 0 || !context.mounted) return;
+    final gone = r.gone.length, left = r.left.length;
+    // (the first few by name, so it's plain which songs are meant)
+    String names(List<Song> l) => [
+      for (final s in l.take(5)) '• ${s.title}${s.artist.isEmpty ? '' : ' · ${s.artist}'}',
+      if (l.length > 5) '• and ${l.length - 5} more',
+    ].join('\n');
+    final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Remove ${nSongs(r.extras)} from the $deviceWord?'),
+            content: SingleChildScrollView(
+              child: Text(
+                [
+                  'Everything else matches the server now.',
+                  if (gone > 0)
+                    '${nSongs(gone)} downloaded here ${gone == 1 ? "isn't" : "aren't"} on the server any more. '
+                        "If the server's music is only away for a moment, keep ${gone == 1 ? 'it' : 'them'}.\n"
+                        '${names(r.gone)}',
+                  if (left > 0)
+                    '${nSongs(left)} ${left == 1 ? 'is' : 'are'} no longer in a playlist or album you keep '
+                        'downloaded.\n${names(r.left)}',
+                ].join('\n\n'),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+            ],
+          ),
+        ) ??
+        false;
+    if (!yes) return;
+    final went = await n.removeExtras();
+    if (context.mounted) toast(context, 'Removed ${nSongs(went)} from the $deviceWord');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final re = ref.watch(resyncProvider);
+    final sync = ref.watch(syncProvider);
+    final extras = re.report?.extras ?? 0;
+    return ListTile(
+      leading: const Icon(Icons.published_with_changes_rounded),
+      title: const Text('Resync with the server'),
+      subtitle: Text(
+        re.running
+            ? (re.step.isNotEmpty ? re.step : (sync.message.isNotEmpty ? sync.message : 'Starting…'))
+            : re.error != null
+            ? re.error!
+            : re.report != null
+            ? [
+                re.report!.summary,
+                if (extras > 0) '${extras == 1 ? '1 leftover song' : '$extras leftover songs'} kept on the $deviceWord',
+              ].join(' · ')
+            : 'Every song, their order and what\'s in each playlist, exactly as the server has them',
+      ),
+      trailing: re.running
+          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+          : FilledButton.tonal(
+              onPressed: () => _run(context, ref),
+              child: const Text('Resync'),
             ),
     );
   }
