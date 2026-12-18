@@ -121,6 +121,36 @@ class SubsonicClient {
   Future<Map<String, dynamic>> callPost(String method, Map<String, dynamic> params) =>
       _call(method, params, null, const Duration(seconds: 30), true);
 
+  /// A call that sends a file: [bytes] as the body, [params] in the address. The answer as [call] gives it.
+  Future<Map<String, dynamic>> callUpload(
+    String method,
+    Map<String, dynamic> params,
+    List<int> bytes, {
+    Duration timeout = const Duration(minutes: 10),
+  }) async {
+    final u = url(method, params);
+    final res = await _send(
+      u,
+      () => _http.post(u, headers: {'Content-Type': 'application/octet-stream'}, body: bytes),
+      timeout,
+    );
+    if (res.statusCode == 401 || res.statusCode == 403) throw SubsonicException(40, 'Wrong username or password');
+    if (res.statusCode != 200) throw SubsonicException(0, 'Server answered ${res.statusCode}');
+    Map<String, dynamic>? r;
+    try {
+      final body = jsonDecode(utf8.decode(res.bodyBytes));
+      if (body is Map && body['subsonic-response'] is Map) r = (body['subsonic-response'] as Map).cast<String, dynamic>();
+    } on FormatException {
+      r = null;
+    }
+    if (r == null) throw SubsonicException(0, 'The server didn\'t answer as expected');
+    if (r['status'] != 'ok') {
+      final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
+      throw SubsonicException((e['code'] as num?)?.toInt() ?? 0, (e['message'] ?? 'Request failed').toString());
+    }
+    return r;
+  }
+
   Future<Map<String, dynamic>> _call(
     String method,
     Map<String, dynamic> params,

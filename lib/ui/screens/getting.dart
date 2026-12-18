@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import '../../core/platform.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,7 +18,8 @@ import '../sheets.dart';
 import '../widgets.dart';
 
 /// "Getting your songs": what the server is getting for you (the ⬇ songs you played, hearted or added), as it goes:
-/// on its way (with the download's progress), not found, and what arrived lately. An admin can act on each one.
+/// on its way (with the download's progress), not found, and what arrived lately. An admin can act on each one;
+/// anyone can say of a song of theirs that wasn't found that they already have it ([HaveItScreen]).
 
 /// When, for a person: "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", "12 Nov".
 String requestWhen(DateTime? d, [DateTime? now]) {
@@ -76,6 +80,8 @@ const requestActionNames = {
   'setAside': 'Set aside',
   'bringBack': 'Bring back',
   'search': 'Find another file',
+  'match': 'I already have it',
+  'upload': 'Send a file of mine',
   'cancel': 'Stop getting it',
 };
 
@@ -84,7 +90,30 @@ const _actionIcons = {
   'setAside': Icons.do_not_disturb_on_outlined,
   'bringBack': Icons.undo_rounded,
   'search': Icons.manage_search_rounded,
+  'match': Icons.library_add_check_outlined,
+  'upload': Icons.upload_file_outlined,
   'cancel': Icons.close_rounded,
+};
+
+const _actionHints = {
+  'match': 'Choose the song in your library: nothing is downloaded',
+  'upload': 'An audio file from this device, filed as this song',
+};
+
+/// What can be done with [r] now, in the order shown: what the server lists for an admin, and "I already have it"
+/// for anyone whose song it is.
+List<String> requestActionsOf(ServerRequest r) => [
+  for (final a in requestActionNames.keys)
+    if (r.actions.contains(a) || (a == 'match' && r.canMatch)) a,
+];
+
+/// Picks an audio file on this device (its name and what's in it); null when none was chosen. Replaced in tests.
+@visibleForTesting
+Future<({String name, List<int> bytes})?> Function() pickAudioFile = () async {
+  final r = await FilePicker.pickFiles(dialogTitle: 'A file of this song', type: FileType.audio);
+  final f = r.firstOrNull;
+  if (f == null) return null;
+  return (name: f.name, bytes: await f.readAsBytes());
 };
 
 /// Library › Playlists: the way in, on servers that say what they're getting.
@@ -206,7 +235,9 @@ class _List extends StatelessWidget {
             if (missing.isNotEmpty) ...[
               SectionTitle(
                 'Not found',
-                subtitle: 'Your server tries again now and then, for a while',
+                subtitle: missing.any((r) => r.canMatch)
+                    ? 'Your server tries again now and then. Have one already? $tapWord it to say which song it is.'
+                    : 'Your server tries again now and then, for a while',
               ),
               for (final r in missing) RequestTile(r, me: me),
             ],
@@ -364,10 +395,7 @@ class RequestTile extends ConsumerWidget {
       if (r.artist.isNotEmpty) r.artist,
       if (others.isNotEmpty) 'for ${others.join(', ')}',
     ].join(' · ');
-    final actions = [
-      for (final a in requestActionNames.keys)
-        if (r.actions.contains(a)) a,
-    ];
+    final actions = requestActionsOf(r);
     final (icon, color) = switch (r.state) {
       _ when r.isAlbum => (Icons.album_rounded, cs.primary),
       RequestState.searching => (Icons.travel_explore_rounded, cs.primary),
@@ -493,11 +521,11 @@ Future<void> showRequestActions(BuildContext context, WidgetRef ref, ServerReque
             if (r.note.isNotEmpty) r.note,
           ].join(' · ')),
         ),
-        for (final a in requestActionNames.keys)
-          if (r.actions.contains(a))
-            ListTile(
+        for (final a in requestActionsOf(r))
+            MenuTile(
               leading: Icon(_actionIcons[a]),
               title: Text(requestActionNames[a]!),
+              subtitle: _actionHints[a] == null ? null : Text(_actionHints[a]!),
               onTap: () {
                 Navigator.pop(ctx);
                 runRequestAction(context, ref, r, a);
@@ -515,6 +543,14 @@ Future<void> runRequestAction(BuildContext context, WidgetRef ref, ServerRequest
   if (c == null) return;
   if (action == 'search') {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => FindFileScreen(r)));
+    return;
+  }
+  if (action == 'match') {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HaveItScreen(r)));
+    return;
+  }
+  if (action == 'upload') {
+    await _sendFile(context, ref, r);
     return;
   }
   if (action == 'cancel' &&
@@ -545,6 +581,215 @@ Future<void> runRequestAction(BuildContext context, WidgetRef ref, ServerRequest
     if (context.mounted) toast(context, friendlyError(e));
   }
   await ref.read(requestsProvider.notifier).acted();
+}
+
+/// An admin sends a file of their own for a request: picked on this device, shown, then sent.
+Future<void> _sendFile(BuildContext context, WidgetRef ref, ServerRequest r) async {
+  final c = ref.read(clientProvider);
+  if (c == null) return;
+  final ({String name, List<int> bytes})? f;
+  try {
+    f = await pickAudioFile();
+  } catch (e) {
+    if (context.mounted) toast(context, 'Couldn\'t open that file: ${friendlyError(e)}');
+    return;
+  }
+  if (f == null || !context.mounted) return;
+  final mb = (f.bytes.length / 1048576).toStringAsFixed(1);
+  if (!await confirm(
+    context,
+    'Send this file?',
+    '${f.name} ($mb MB)\n\nYour server files it as "${r.title}"${r.artist.isEmpty ? '' : ' by ${r.artist}'}, for '
+        'everyone who asked for it.',
+    ok: 'Send',
+  )) {
+    return;
+  }
+  if (!context.mounted) return;
+  // sending can take a while (a whole song over a phone's connection): it's shown until it's done
+  final nav = Navigator.of(context, rootNavigator: true);
+  final name = f.name;
+  unawaited(
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 3)),
+              const SizedBox(width: 16),
+              Expanded(child: Text('Sending $name…')),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+  String said;
+  try {
+    await c.uploadRequestFile(r.id, f.name, f.bytes);
+    said = '"${r.title}" is in your library';
+  } catch (e) {
+    said = 'Your server didn\'t take it: ${friendlyError(e)}';
+  }
+  nav.pop();
+  if (context.mounted) toast(context, said);
+  await ref.read(requestsProvider.notifier).acted();
+}
+
+/// "I already have it": the song in your library that a request is, found by searching and chosen.
+class HaveItScreen extends ConsumerStatefulWidget {
+  const HaveItScreen(this.request, {super.key});
+  final ServerRequest request;
+  @override
+  ConsumerState<HaveItScreen> createState() => _HaveItScreenState();
+}
+
+class _HaveItScreenState extends ConsumerState<HaveItScreen> {
+  late final _query = TextEditingController(
+    text: widget.request.query.isNotEmpty ? widget.request.query : '${widget.request.artist} ${widget.request.title}'.trim(),
+  );
+  List<Song>? _found;
+  String? _error;
+  bool _searching = false, _choosing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final c = ref.read(clientProvider);
+    final q = _query.text.trim();
+    if (c == null || _searching || q.isEmpty) return;
+    setState(() {
+      _searching = true;
+      _error = null;
+    });
+    try {
+      final r = await c.search(q, artistCount: 0, albumCount: 0, songCount: 40, lyrics: false);
+      // only songs that are here: the ⬇ ones are what's being asked for
+      if (mounted) setState(() => _found = [for (final s in r.songs) if (!s.isLookup) s]);
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _choose(Song s) async {
+    final c = ref.read(clientProvider);
+    final r = widget.request;
+    if (c == null || _choosing) return;
+    if (!await confirm(
+      context,
+      'Is this the song?',
+      '"${s.title}"${s.artist.isEmpty ? '' : ' by ${s.artist}'}${s.album.isEmpty ? '' : ', on ${s.album}'}\n\n'
+          'It becomes "${r.title}" that was asked for: hearted or added to the playlists it was meant for. '
+          'Nothing is downloaded.',
+      ok: 'Yes, this one',
+    )) {
+      return;
+    }
+    setState(() => _choosing = true);
+    try {
+      await c.matchRequest(r.id, s.id);
+      await ref.read(requestsProvider.notifier).acted();
+      if (!mounted) return;
+      toast(context, '"${r.title}" is the song you have');
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _choosing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final found = _found;
+    return Scaffold(
+      appBar: AppBar(title: Text('Which song is "${widget.request.title}"?')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _query,
+                    decoration: const InputDecoration(labelText: 'Search your library for'),
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _search(),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Search',
+                  icon: const Icon(Icons.search_rounded),
+                  onPressed: _searching ? null : _search,
+                ),
+              ],
+            ),
+          ),
+          if (_searching || _choosing) const LinearProgressIndicator(),
+          Expanded(
+            child: _error != null
+                ? EmptyState(
+                    Icons.error_outline_rounded,
+                    'Couldn\'t search',
+                    hint: _error,
+                    action: TextButton(onPressed: _search, child: const Text('Try again')),
+                    scrolls: true,
+                  )
+                : found == null
+                ? const SizedBox.shrink()
+                : found.isEmpty
+                ? const EmptyState(
+                    Icons.search_off_rounded,
+                    'Nothing in your library by those words',
+                    hint: 'Try the title alone, or the name the file has.',
+                    scrolls: true,
+                  )
+                : ListView(
+                    padding: const EdgeInsets.only(bottom: 32),
+                    children: [
+                      for (final s in found)
+                        Semantics(
+                          label: [s.title, s.artist, s.album, 'double tap to choose it'].where((x) => x.isNotEmpty).join(', '),
+                          button: true,
+                          excludeSemantics: true,
+                          child: ListTile(
+                            leading: Cover(s.coverArt, size: 48, radius: 8, icon: Icons.music_note_outlined, artist: s.artist),
+                            title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                              [
+                                if (s.artist.isNotEmpty) s.artist,
+                                if (s.album.isNotEmpty) s.album,
+                                if ((s.duration ?? 0) > 0) formatDuration(s.duration!),
+                              ].join(' · '),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: _choosing ? null : () => _choose(s),
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// An admin's own Soulseek search for a request, and a file picked from what it found.

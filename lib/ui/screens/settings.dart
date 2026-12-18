@@ -40,6 +40,7 @@ import '../../data/usb_link.dart';
 import 'audiobooks.dart' show showAbsSignIn;
 import '../widgets.dart';
 import 'login.dart';
+import 'fix_details.dart';
 import 'people.dart';
 import '../../data/devices.dart';
 import '../../data/pairing.dart';
@@ -90,6 +91,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const LibraryTiles(),
+          const SongsToFixTile(),
           const _ServerAddress(),
           if (can.homeAddress) const _HomeAddress(),
           const _OtherServers(),
