@@ -520,7 +520,7 @@ Future<void> showSongMenu(
                 MenuTile(
                   leading: const Icon(Icons.download_rounded),
                   title: const Text('Download to my library'),
-                  subtitle: const Text('The server finds it on Soulseek and adds it'),
+                  subtitle: const Text('The server downloads it and adds it'),
                   onTap: () {
                     close();
                     if (!(ref.read(heartsProvider)[song.id] ?? song.starred)) toggleStarSong(context, ref, song);
