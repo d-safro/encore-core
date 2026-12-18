@@ -120,10 +120,15 @@ const _appFonts = '../encore/assets/fonts';
 Future<void> setUpPhoneRig() async {
   if (_ready) return;
   _ready = true;
-  if (File('$_appFonts/Inter-400.ttf').existsSync()) {
+  // one variable font (Inter.ttf), or in an older copy of the app a file for each weight
+  final files = [
+    File('$_appFonts/Inter.ttf'),
+    for (final w in [400, 500, 600, 700]) File('$_appFonts/Inter-$w.ttf'),
+  ].where((f) => f.existsSync()).toList();
+  if (files.isNotEmpty) {
     final inter = FontLoader('Inter');
-    for (final w in [400, 500, 600, 700]) {
-      inter.addFont(Future.value(ByteData.view(File('$_appFonts/Inter-$w.ttf').readAsBytesSync().buffer)));
+    for (final f in files.first.path.endsWith('Inter.ttf') ? [files.first] : files) {
+      inter.addFont(Future.value(ByteData.view(f.readAsBytesSync().buffer)));
     }
     await inter.load();
   }

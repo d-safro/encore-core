@@ -50,6 +50,7 @@ String _model = '';
 String deviceName() {
   final own = prefs.getString('deviceName')?.trim() ?? '';
   if (own.isNotEmpty) return own;
+  if (isWeb) return 'Web browser'; // a page isn't told the computer's name
   if (isDesktop) {
     final host = Platform.localHostname.split('.').first;
     return host.isEmpty ? 'Computer' : '${host[0].toUpperCase()}${host.substring(1)}';
@@ -58,7 +59,7 @@ String deviceName() {
 }
 
 Future<void> loadDeviceModel() async {
-  if (isDesktop) return;
+  if (isDesktop || isWeb) return;
   try {
     _model = await const MethodChannel('encore/system').invokeMethod<String>('model') ?? '';
   } catch (_) {}

@@ -74,9 +74,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   final ProviderContainer container;
   final equalizer = AndroidEqualizer();
   final loudness = AndroidLoudnessEnhancer();
-  late final AudioPlayer player = isDesktop
+  late final AudioPlayer player = _hostSound
       ? AudioPlayer() // the equalizer and loudness are mpv filters there (desktop_audio.dart)
       : AudioPlayer(audioPipeline: AudioPipeline(androidAudioEffects: [equalizer, loudness]));
+
+  /// The equalizer, extra loudness and skip silence are the app's own (EncoreHost.sound), not Android's audio
+  /// effects: mpv's filters on the desktop. A browser has neither, and its player fails when asked for
+  /// Android's, so it goes the same way with whatever sound its host brings.
+  static final bool _hostSound = isDesktop || isWeb;
 
   final List<Song> _songs = []; // same order as the player's sequence
   List<Song> get songs => List.unmodifiable(_songs);
@@ -242,7 +247,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       fetcher.reset(); // back to asking first; what the server is already getting carries on there
       _stopWaiting();
     }
-    if (isDesktop) {
+    if (_hostSound) {
       if (prev == null) await _quiet(restoreDesktopSound);
       if (prev?.skipSilence != s.skipSilence || prev?.eqEnabled != s.eqEnabled || prev?.eqGains != s.eqGains) {
         await _quiet(() => applyDesktopSound(s));
@@ -276,7 +281,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Extra loudness above full volume: Android's loudness enhancer, or a gain filter in mpv. 0 switches it off.
   void _boost(double db) {
-    if (isDesktop) {
+    if (_hostSound) {
       _quiet(() => setDesktopBoost(db));
     } else if (db <= 0) {
       _quiet(() => loudness.setEnabled(false));
@@ -978,6 +983,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (coverArt.startsWith('http')) return Uri.parse(coverArt); // an audiobook's cover
     if (coverArt.startsWith('file:')) return Uri.file(coverArt.substring(5)); // a file on this device: its picture
     if (c == null || coverArt.isEmpty) return null;
+    // A browser keeps no pictures, and there the address stays inside the page: the browser fetches the picture
+    // itself and hands the system's media controls the picture, never the address.
+    if (isWeb) return c.coverUrl(coverArt, size: 512);
     final kept = savedCovers?.file(c.creds.base, coverArt, SavedCovers.large);
     return kept != null ? Uri.file(kept.path) : null;
   }

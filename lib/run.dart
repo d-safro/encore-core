@@ -47,9 +47,14 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
   final keyring = await keyringWorks();
   libraryDb = await LibraryDb.open(file: keyring ? await _dbFile() : 'encore.db'); // each server has its own copy
   // the covers kept with the downloads: before the player, which shows them on the lock screen
-  savedCovers = await SavedCovers.open(Directory(p.join((await getApplicationSupportDirectory()).path, 'covers')));
-  // and their lyrics, so they show with no server too
-  savedLyrics = await SavedLyrics.open(Directory(p.join((await getApplicationSupportDirectory()).path, 'lyrics')));
+  // (not in a browser: there are no downloads and no folder to keep them in, and both stay null, which every
+  // reader of them already takes as "nothing saved")
+  if (!isWeb) {
+    final support = (await getApplicationSupportDirectory()).path;
+    savedCovers = await SavedCovers.open(Directory(p.join(support, 'covers')));
+    // and their lyrics, so they show with no server too
+    savedLyrics = await SavedLyrics.open(Directory(p.join(support, 'lyrics')));
+  }
 
   final container = ProviderContainer(
     overrides: [...host.overrides, if (!keyring) accountProvider.overrideWith(_NoKeyring.new)],
@@ -62,15 +67,17 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
   container.read(downloadsProvider); // start listening for finished downloads
   // the player rebuilds the saved queue from these: downloaded songs must play from the phone, not the server
   await container.read(downloadsProvider.notifier).loaded.timeout(const Duration(seconds: 10), onTimeout: () {});
-  // songs made smaller a few at a time (unlimited, hundreds would hit the server at once)
-  await FileDownloader()
-      .configure(globalConfig: [(Config.holdingQueue, (3, null, null))])
-      .catchError((_) => <(String, String)>[]);
-  // after the listener: picks up songs made smaller while closed (song downloads are Encore's own: see
-  // DownloadsNotifier; ones an older version left with Android move over)
-  FileDownloader()
-      .start(autoCleanDatabase: true, doRescheduleKilledTasks: false)
-      .then((_) => container.read(downloadsProvider.notifier).adoptOldDownloads());
+  if (!isWeb) {
+    // songs made smaller a few at a time (unlimited, hundreds would hit the server at once)
+    await FileDownloader()
+        .configure(globalConfig: [(Config.holdingQueue, (3, null, null))])
+        .catchError((_) => <(String, String)>[]);
+    // after the listener: picks up songs made smaller while closed (song downloads are Encore's own: see
+    // DownloadsNotifier; ones an older version left with Android move over)
+    FileDownloader()
+        .start(autoCleanDatabase: true, doRescheduleKilledTasks: false)
+        .then((_) => container.read(downloadsProvider.notifier).adoptOldDownloads());
+  }
 
   audioHandler = await AudioService.init(
     builder: () => EncoreAudioHandler(container),
@@ -87,9 +94,10 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
   await host.afterPlayer(audioHandler, container); // the tray (desktop), the home-screen widget (phone)
   container.read(jamProvider); // picks up a Jam that was running when the app closed
   // music that's only on this device (local_files.dart): Android's MediaStore; the desktop set its own source
-  if (!isDesktop) localSource = MediaStoreSource();
+  // (a browser has no music of its own: localSource stays the one that finds nothing)
+  if (!isDesktop && !isWeb) localSource = MediaStoreSource();
   container.read(localLibraryProvider);
-  unawaited(listenForOpenedFiles(startedWith: isDesktop ? fileArgs(args) : const []));
+  if (!isWeb) unawaited(listenForOpenedFiles(startedWith: isDesktop ? fileArgs(args) : const []));
 
   playerNotices.stream.listen((m) {
     messengerKey.currentState
@@ -115,7 +123,7 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
 }
 
 /// Shown when the keyring can't be read.
-String get noKeyringMessage => Platform.isLinux
+String get noKeyringMessage => !isWeb && Platform.isLinux
     ? "Encore can't reach your system's keyring, so it can't remember your sign-in. "
           'Install or start a keyring service (like GNOME Keyring or KWallet), then open Encore again.'
     : "Encore couldn't read your saved sign-in, so you're signed out.";

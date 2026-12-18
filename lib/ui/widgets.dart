@@ -1403,7 +1403,12 @@ class PlayButtons extends ConsumerWidget {
                   : playing
                   ? audioHandler.pause
                   : audioHandler.play,
-              child: Icon(ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 32),
+              // named for a screen reader, which otherwise says only "button"
+              child: Icon(
+                ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 32,
+                semanticLabel: ours && playing ? 'Pause' : 'Play',
+              ),
             ),
           ),
         ],
@@ -1419,6 +1424,7 @@ class DownloadToggle extends ConsumerWidget {
   final Future<List<Song>> Function() songs;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!can.downloads) return const SizedBox.shrink(); // a browser keeps nothing
     final dl = ref.watch(downloadsProvider);
     final on = dl.pins.contains(pinKey);
     final cs = Theme.of(context).colorScheme;

@@ -523,7 +523,7 @@ Future<void> showSongMenu(
                 MenuTile(
                   leading: const Icon(Icons.download_rounded),
                   title: const Text('Download to my library'),
-                  subtitle: const Text('The server finds it on Soulseek and adds it'),
+                  subtitle: const Text('The server downloads it and adds it'),
                   onTap: () {
                     close();
                     if (!(ref.read(heartsProvider)[song.id] ?? song.starred)) toggleStarSong(context, ref, song);
@@ -658,7 +658,7 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
-              if (!song.isLookup)
+              if (!song.isLookup && can.downloads)
                 MenuTile(
                   leading: Icon(have ? Icons.delete_outline : Icons.offline_pin_outlined),
                   title: Text(have ? 'Remove download' : 'Download for offline'),
@@ -1045,6 +1045,7 @@ Future<void> showCollectionMenu(
                   trailing: isDesktop ? const Icon(Icons.chevron_right_rounded, size: 18) : null,
                   onTap: () => run((s) => addToPlaylist(context, ref, s)),
                 ),
+              if (can.downloads)
               MenuTile(
                 leading: const Icon(Icons.offline_pin_outlined),
                 title: const Text('Download for offline'),
