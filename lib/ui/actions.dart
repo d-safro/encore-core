@@ -12,6 +12,7 @@ import '../data/models.dart';
 import '../data/my_library.dart';
 import '../data/playlist_add.dart';
 import '../data/share_links.dart';
+import '../data/song_details.dart';
 import '../data/song_removal.dart';
 import '../data/subsonic.dart' show SubsonicException, friendlyError;
 import '../data/device_playlists.dart';
@@ -19,6 +20,7 @@ import '../data/local_files.dart' show isLocalFileId;
 import 'device_playlists_ui.dart';
 import '../playback/handler.dart';
 import '../playback/not_for_me.dart';
+import 'screens/fix_details.dart';
 import 'screens/radio.dart';
 import 'state.dart';
 import 'widgets.dart' show Cover, nSongs;
@@ -441,6 +443,7 @@ Future<void> showSongMenu(
   final have = downloads.files.containsKey(song.id);
   final online = ref.read(repoProvider).online;
   final removable = ref.read(songRemovalOfferedProvider).value ?? false;
+  final fixable = ref.read(canFixDetailsProvider); // an admin, on a server that changes songs' details
   // a library of your own (Conductor's encore.library): what isn't in it can be added, what is can be taken out
   final mine = ref.read(libraryMarksProvider)[song.id] ?? song.inLibrary;
   final ownLibrary = ref.read(myLibraryProvider).value?.own ?? false;
@@ -740,6 +743,16 @@ Future<void> showSongMenu(
                   showSongInfo(context, song);
                 },
               ),
+              if (online && fixable && !song.isLookup && !isPodcastId(song.id))
+                MenuTile(
+                  leading: const Icon(Icons.auto_fix_high_outlined),
+                  title: const Text('Fix details…'),
+                  subtitle: const Text('Change its title, artist or album, with suggested fixes'),
+                  onTap: () {
+                    close();
+                    fixSongDetails(context, song.id);
+                  },
+                ),
               if (online && removable && !song.isLookup && !isPodcastId(song.id))
                 MenuTile(
                   leading: Icon(Icons.delete_forever_outlined, color: Theme.of(ctx).colorScheme.error),

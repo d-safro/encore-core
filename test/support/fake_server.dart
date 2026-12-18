@@ -175,6 +175,12 @@ var serverMode = 'normal';
 /// The server says what it's getting (Conductor's encore.requests): a song looking, one downloading, one arrived.
 var serverGets = false;
 
+/// The server changes songs' details (Conductor's encore.tags), you're one of its admins, and a song that wasn't
+/// found can be settled by hand (encore.requests version 2).
+var serverFixes = false;
+
+const _badTitle = '07 - The Beatles - Hey Jude (Official Video)';
+
 Map<String, dynamic> _request(String id, String title, String state, {double progress = 0, String? songId}) => {
   'id': id, 'type': 'song', 'title': title, 'artist': _artistNames[1], 'album': '', 'duration': 200,
   'state': state, 'progress': progress, 'reasons': ['heart'], 'users': ['me'], 'trial': false, 'kept': true,
@@ -422,18 +428,81 @@ Map<String, dynamic> answer(String method, Map<String, String> q) {
     case 'getOpenSubsonicExtensions':
       return {
         'openSubsonicExtensions': [
-          if (serverGets) {'name': 'encore.requests', 'versions': [1]},
+          if (serverGets || serverFixes) {'name': 'encore.requests', 'versions': [1, if (serverFixes) 2]},
+          if (serverFixes) {'name': 'encore.tags', 'versions': [1]},
         ],
+      };
+    case 'getUser':
+      return {'user': {'username': q['username'] ?? 'demo', 'adminRole': serverFixes}};
+    case 'getTagProblems':
+      return {
+        'tagProblems': {
+          'total': 3, 'offset': 0, 'ignored': 1,
+          'counts': {'noTitle': 1, 'noArtist': 2, 'garbled': 1, 'artistInTitle': 1, 'numberInTitle': 1, 'junk': 1, 'spelling': 0, 'noAlbum': 1},
+          'song': [
+            {
+              'id': 't1', 'tags': {'title': _badTitle}, 'path': 'Downloads/07 - The Beatles - Hey Jude (Official Video).mp3',
+              'coverArt': cover(1), 'duration': 431, 'problems': ['noArtist', 'artistInTitle', 'numberInTitle', 'junk', 'noAlbum'],
+              'fix': {'title': 'Hey Jude', 'artist': 'The Beatles', 'track': 7},
+            },
+            {
+              'id': 't2', 'tags': {'title': 'Halo', 'artist': 'BeyoncÃ©', 'album': 'I Am... Sasha Fierce'},
+              'path': 'Beyonce/I Am... Sasha Fierce/02 Halo.flac', 'coverArt': cover(2), 'duration': 261,
+              'problems': ['garbled'], 'fix': {'artist': 'Beyoncé'},
+            },
+            {
+              'id': 't3', 'tags': {'title': 'track03'}, 'path': 'Downloads/track03.mp3', 'coverArt': '', 'duration': 180,
+              'problems': ['noTitle', 'noArtist'], 'fix': <String, dynamic>{},
+            },
+          ],
+        },
+      };
+    case 'getSongTags':
+      return {
+        'songTags': {
+          'id': 't1', 'tags': {'title': _badTitle, 'album': 'Singles'},
+          'path': 'Downloads/07 - The Beatles - Hey Jude (Official Video).mp3', 'library': 'Music', 'suffix': 'mp3',
+          'duration': 431, 'coverArt': cover(1), 'albumId': 'al1', 'albumSongs': 4, 'edited': true, 'inFile': true,
+          'canUndo': true, 'canEdit': true, 'writesFiles': true, 'ignored': false,
+          'problems': ['noArtist', 'artistInTitle', 'numberInTitle', 'junk'], 'before': {'title': _badTitle, 'album': 'Unknown'},
+        },
+      };
+    case 'getTagSuggestions':
+      return {
+        'tagSuggestions': {
+          'id': 't1', 'query': '', 'online': true, 'sources': ['deezer', 'musicbrainz', 'tidy'],
+          'suggestion': [
+            {
+              'source': 'deezer', 'name': 'Deezer', 'confidence': 90,
+              'tags': {'title': 'Hey Jude', 'artist': 'The Beatles', 'album': 'Past Masters', 'albumArtist': 'The Beatles', 'track': 7, 'disc': 1, 'year': 1988, 'genre': 'Rock'},
+              'changes': ['title', 'artist', 'album', 'albumArtist', 'track', 'disc', 'year', 'genre'],
+            },
+            {
+              'source': 'tidy', 'name': 'Tidied up', 'confidence': 70,
+              'tags': {'title': 'Hey Jude', 'artist': 'The Beatles', 'album': 'Singles', 'track': 7},
+              'changes': ['title', 'artist', 'track'],
+            },
+          ],
+        },
       };
     case 'getRequests':
       final done = (q['state'] ?? '') == 'done';
       final list = done
           ? [_request('dz-t-3', 'Arrived Song', 'done', progress: 100, songId: songJson(0, 0)['id'] as String)]
-          : [_request('dz-t-1', 'Looking Song', 'searching'), _request('dz-t-2', 'Moving Song', 'downloading', progress: 55)];
+          : [
+              _request('dz-t-1', 'Looking Song', 'searching'),
+              _request('dz-t-2', 'Moving Song', 'downloading', progress: 55),
+              if (serverFixes)
+                {
+                  ..._request('dz-t-4', 'Missing Song', 'notfound'),
+                  'canMatch': true, 'query': 'light',
+                  'actions': ['retry', 'cancel', 'setAside', 'upload'],
+                },
+            ];
       return {
         'requests': {
           'total': list.length, 'offset': 0, 'onTrial': 0, 'downloadsPaused': false, 'canPick': false,
-          'counts': {'searching': 1, 'downloading': 1, 'done': 1},
+          'counts': {'searching': 1, 'downloading': 1, 'done': 1, if (serverFixes) 'notfound': 1},
           'request': list,
         },
       };

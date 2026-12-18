@@ -1,6 +1,7 @@
 // "Getting your songs" (Conductor's encore.requests): the client's calls, the list kept fresh (by the event stream's
 // `requests` event, else by asking every 30 s), hidden on servers without it, and the screen: its sections, and an
-// admin's actions (a user who isn't one sees none).
+// admin's actions (a user who isn't one sees none). With Conductor 1.12: "I already have it" for anyone whose song
+// wasn't found, and an admin's own file sent for one.
 import 'dart:async';
 import 'dart:convert';
 
@@ -29,25 +30,34 @@ Map<String, dynamic> _song(
   List<String> actions = const [],
   String? songId,
   String? arrived,
+  bool? canMatch,
 }) => {
   'id': id, 'type': 'song', 'title': title, 'artist': 'Beta', 'artists': ['Beta'], 'album': 'Second',
   'duration': 200, 'state': state, 'progress': progress, 'transfer': '', 'reasons': reasons, 'users': users,
   'trial': trial, 'kept': kept, 'folder': trial ? 'Trial' : 'Songs', 'asked': '2026-11-23T10:00:00Z',
   'searches': 1, 'found': false, 'manual': false, 'upgrading': false, 'note': '', 'query': 'Beta $title',
-  'actions': actions, 'songId': ?songId, 'arrived': ?arrived,
+  'actions': actions, 'songId': ?songId, 'arrived': ?arrived, 'canMatch': ?canMatch,
 };
 
 /// A pretend Conductor: answers the calls the screen makes, from [pending] and [done], and remembers what it was
 /// asked.
 class FakeConductor {
-  FakeConductor({this.offers = true, this.admin = false});
+  FakeConductor({this.offers = true, this.admin = false, this.settles = false});
   bool offers, admin;
+  final bool settles; // Conductor 1.12: a song that wasn't found can be matched, and an admin can send a file
   final asked = <Uri>[];
+  final sent = <(String name, int bytes)>[];
   Object? fail; // getRequests fails with this
   late List<Map<String, dynamic>> pending = [
     _song('dz-t-1', 'Looking', 'searching', actions: admin ? ['retry', 'cancel', 'search', 'pick'] : []),
     _song('dz-t-2', 'Moving', 'downloading', progress: 40, trial: true, kept: false, reasons: ['trial']),
-    _song('dz-t-3', 'Nowhere', 'notfound', actions: admin ? ['retry', 'cancel', 'setAside', 'search', 'pick'] : []),
+    _song(
+      'dz-t-3',
+      'Nowhere',
+      'notfound',
+      actions: admin ? ['retry', 'cancel', 'setAside', 'search', 'pick', if (settles) 'upload'] : [],
+      canMatch: settles ? true : null,
+    ),
   ];
   List<Map<String, dynamic>> done = [
     _song('dz-t-4', 'Here', 'done', songId: 'tr-4', arrived: '2026-11-23T11:00:00Z', progress: 100),
@@ -56,12 +66,38 @@ class FakeConductor {
   int calls(String method) => asked.where((u) => u.path.endsWith('/$method')).length;
 
   http.Client get client => MockClient((req) async {
-    final u = req.method == 'POST' ? req.url.replace(query: req.body) : req.url;
+    final file = req.url.path.endsWith('/uploadRequestFile'); // (its body is the file, not the parameters)
+    final u = req.method == 'POST' && !file ? req.url.replace(query: req.body) : req.url;
     asked.add(u);
     final method = u.pathSegments.last;
     final p = u.queryParameters;
     Map<String, dynamic> body;
+    void arrives(String id, String songId) {
+      final r = pending.firstWhere((r) => r['id'] == id);
+      pending.remove(r);
+      done = [{...r, 'state': 'done', 'songId': songId, 'arrived': '2026-11-23T12:00:00Z', 'actions': [], 'canMatch': false}, ...done];
+    }
+
     switch (method) {
+      case 'search3':
+        body = {
+          'searchResult3': {
+            'song': [
+              {'id': 'tr-7', 'title': 'Nowhere (Remastered)', 'artist': 'Beta', 'album': 'Second', 'duration': 201},
+              {'id': 'dz-t-3', 'title': 'Nowhere', 'artist': 'Beta', 'album': 'Second'}, // not here (a dz- id): what's asked for
+            ],
+          },
+        };
+      case 'matchRequest':
+        arrives(p['id']!, p['songId']!);
+        body = {'matched': {'id': p['id'], 'songId': p['songId']}};
+      case 'uploadRequestFile':
+        if (!(p['name'] ?? '').endsWith('.flac')) {
+          return http.Response(jsonEncode({'subsonic-response': {'status': 'failed', 'error': {'code': 0, 'message': 'that isn\'t a song\'s file'}}}), 200);
+        }
+        sent.add((p['name']!, req.bodyBytes.length));
+        arrives(p['id']!, 'tr-new');
+        body = {'request': done.first};
       case 'getOpenSubsonicExtensions':
         body = {
           'openSubsonicExtensions': [
@@ -178,6 +214,17 @@ void main() {
       expect((q['user'], q['file'], q['size']), ('peer', r'Music\Beta\Second\01 Looking.flac', '1000'));
       await c.cancelRequest('dz-t-1');
       expect(s.pending.map((r) => r['id']), isNot(contains('dz-t-1')));
+      // Conductor 1.12: "I already have it", and a file of one's own (the file is the body, the rest the address)
+      final later = FakeConductor(admin: true, settles: true);
+      final c2 = _client(later);
+      final nowhere = (await c2.requests(states: const [RequestState.notfound])).requests.single;
+      expect((nowhere.canMatch, nowhere.actions.contains('upload')), (true, true));
+      expect((await c.requests(states: const [RequestState.notfound])).requests.single.canMatch, isFalse); // an older server
+      final here = await c2.uploadRequestFile('dz-t-3', 'Nowhere.flac', [1, 2, 3]);
+      expect((here.state, here.songId, later.sent.single), (RequestState.done, 'tr-new', ('Nowhere.flac', 3)));
+      await c2.matchRequest('dz-t-1', 'tr-7');
+      final m = later.asked.last.queryParameters;
+      expect((m['id'], m['songId']), ('dz-t-1', 'tr-7'));
       final t = await c.trialsToday();
       expect((t?.today, t?.perDay, t?.hours), (31, 40, 24.0));
     });
@@ -334,6 +381,82 @@ void main() {
       expect((q['id'], q['user']), ('dz-t-1', 'peer'));
       expect(find.text('Getting your songs'), findsOneWidget); // back on the list
       expect(find.text('Getting "Looking" from peer'), findsOneWidget);
+    });
+
+    testWidgets('a song that wasn\'t found, by someone who isn\'t an admin: "I already have it"', (tester) async {
+      final s = FakeConductor(settles: true);
+      await tester.pumpWidget(app(s, const GettingScreen()));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Have one already?'), findsOneWidget);
+      expect(find.byTooltip('What to do with it'), findsOneWidget); // only the one that wasn't found
+      await tester.tap(find.text('Nowhere'));
+      await tester.pumpAndSettle();
+      expect(find.text('I already have it'), findsOneWidget);
+      expect(find.text('Send a file of mine'), findsNothing); // an admin's
+      expect(find.text('Look again'), findsNothing);
+      await tester.tap(find.text('I already have it'));
+      await tester.pumpAndSettle();
+      expect(find.text('Which song is "Nowhere"?'), findsOneWidget);
+      // searched for by what was asked for; only songs that are here are offered
+      expect(s.asked.lastWhere((u) => u.path.endsWith('search3')).queryParameters['query'], 'Beta Nowhere');
+      expect(find.text('Nowhere (Remastered)'), findsOneWidget);
+      expect(find.text('Nowhere'), findsNothing);
+      await tester.tap(find.text('Nowhere (Remastered)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Is this the song?'), findsOneWidget);
+      expect(s.calls('matchRequest'), 0); // not before it's confirmed
+      await tester.tap(find.text('Yes, this one'));
+      await tester.pumpAndSettle();
+      final q = s.asked.lastWhere((u) => u.path.endsWith('matchRequest')).queryParameters;
+      expect((q['id'], q['songId']), ('dz-t-3', 'tr-7'));
+      expect(find.text('Getting your songs'), findsOneWidget); // back on the list
+      expect(find.text('"Nowhere" is the song you have'), findsOneWidget);
+      expect(find.text('Not found'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an admin sends a file of their own', (tester) async {
+      final s = FakeConductor(admin: true, settles: true);
+      final real = pickAudioFile;
+      addTearDown(() => pickAudioFile = real);
+      await tester.pumpWidget(app(s, const GettingScreen()));
+      await tester.pumpAndSettle();
+
+      // no file chosen: nothing happens
+      pickAudioFile = () async => null;
+      await tester.tap(find.byTooltip('What to do with it').last); // Nowhere
+      await tester.pumpAndSettle();
+      expect(find.text('I already have it'), findsOneWidget);
+      await tester.tap(find.text('Send a file of mine'));
+      await tester.pumpAndSettle();
+      expect(find.text('Send this file?'), findsNothing);
+
+      // a file the server doesn't take: said, and the song still waits
+      pickAudioFile = () async => (name: 'notes.txt', bytes: List.filled(10, 1));
+      await tester.tap(find.byTooltip('What to do with it').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send a file of mine'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Your server didn\'t take it: that isn\'t a song\'s file'), findsOneWidget);
+      expect(find.text('Not found'), findsOneWidget);
+
+      // a song's file: shown first, then sent as it is
+      pickAudioFile = () async => (name: 'Nowhere.flac', bytes: List.filled(2 * 1048576, 7));
+      await tester.tap(find.byTooltip('What to do with it').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send a file of mine'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Nowhere.flac (2.0 MB)'), findsOneWidget);
+      expect(s.sent, isEmpty);
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+      expect(s.sent, [('Nowhere.flac', 2 * 1048576)]);
+      expect(s.asked.lastWhere((u) => u.path.endsWith('uploadRequestFile')).queryParameters['id'], 'dz-t-3');
+      expect(find.text('"Nowhere" is in your library'), findsOneWidget);
+      expect(find.text('Not found'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('nothing asked for: says how songs get here', (tester) async {
