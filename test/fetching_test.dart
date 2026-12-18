@@ -13,16 +13,27 @@ class FakeServer {
   final List<List<String>> asked = [];
   Object? fail;
 
+  /// It plays songs you don't have at once while it downloads them, and how that's going for each song.
+  bool instant = false;
+  final Map<String, String> playing = {};
+
   Future<LookupReport> call(List<String> ids) async {
     asked.add(ids);
     if (fail != null) throw fail!;
     return LookupReport.fromJson({
       'song': [
         for (final id in ids)
-          {'id': id, 'status': status[id]?.$1 ?? 'searching', 'songId': status[id]?.$2, 'temporary': true},
+          {
+            'id': id,
+            'status': status[id]?.$1 ?? 'searching',
+            'songId': status[id]?.$2,
+            'temporary': true,
+            if (playing[id] != null) 'instant': playing[id],
+          },
       ],
       'trialHours': 12,
       'perDay': 20,
+      'instant': instant,
     });
   }
 }
@@ -113,6 +124,69 @@ void main() {
       expect(r.songs[2].pending, isTrue);
       expect(r.trialHours, 24);
       expect(r.perDay, 40);
+    });
+
+    test('a server that plays songs at once: nothing is waited for, unless it says it couldn\'t', () async {
+      final cant = <String>[];
+      f.onCantPlayAtOnce = cant.add;
+      expect(f.playsAtOnce('dz-t-1'), isFalse, reason: 'the server hasn\'t said yet');
+      server.instant = true;
+      await f.want(['dz-t-1', 'dz-t-2']);
+      expect(f.playsAtOnce('dz-t-1'), isTrue);
+      expect(f.playsAtOnce('dz-t-3'), isTrue, reason: 'a song it wasn\'t asked about yet plays at once too');
+      // how it's going is a change like any other
+      server.playing['dz-t-1'] = 'finding';
+      await f.check();
+      server.playing['dz-t-1'] = 'playing';
+      server.playing['dz-t-2'] = 'failed';
+      await f.check();
+      await f.check();
+      expect(
+        [for (final c in changes) '${c.id} ${c.instant.name}'],
+        ['dz-t-1 none', 'dz-t-2 none', 'dz-t-1 finding', 'dz-t-1 playing', 'dz-t-2 failed'],
+      );
+      expect(cant, ['dz-t-2'], reason: 'said once');
+      expect(f.playsAtOnce('dz-t-1'), isTrue);
+      expect(f.playsAtOnce('dz-t-2'), isFalse);
+      // it stays waited for (what was loaded for it is the silence) while the server says nothing else about it
+      final now = <String>[];
+      f.onPlaysNow = now.add;
+      server.playing.remove('dz-t-2');
+      await f.check();
+      expect(f.playsAtOnce('dz-t-2'), isFalse);
+      expect(cant, ['dz-t-2']);
+      // its download began, and the server plays it as it arrives: said once, and it isn't waited for any more
+      server.playing['dz-t-2'] = 'playing';
+      await f.check();
+      await f.check();
+      expect(now, ['dz-t-2']);
+      expect(f.playsAtOnce('dz-t-2'), isTrue);
+      // a server that stops playing at once (its VPN went down): songs are waited for again
+      server.instant = false;
+      await f.check();
+      expect(f.playsAtOnce('dz-t-1'), isFalse);
+      f.reset();
+      expect(f.playsAtOnce('dz-t-2'), isFalse, reason: 'another server: nothing is known');
+    });
+
+    test('a server that doesn\'t say (music-lookup, an older Conductor) plays nothing at once', () {
+      final r = LookupReport.fromJson({
+        'song': [
+          {'id': 'dz-t-1', 'status': 'searching'},
+          {'id': 'dz-t-2', 'status': 'searching', 'instant': 'something new'},
+        ],
+      });
+      expect(r.instant, isFalse);
+      expect(r.songs.map((s) => s.instant), [InstantState.none, InstantState.none]);
+    });
+
+    test('the stream of a song you don\'t have asks for it at once, else for silence', () {
+      final c = SubsonicClient(const Credentials('https://music.test', 'me', 'pw'));
+      final q = c.streamUrl('dz-t-1', hold: true, instant: true).queryParametersAll;
+      expect(q['id'], ['dz-t-1']);
+      expect(q['hold'], ['true']);
+      expect(q['instant'], ['true']);
+      expect(c.streamUrl('s1').queryParameters.containsKey('instant'), isFalse);
     });
 
     test('the rules in plain words', () {

@@ -880,9 +880,12 @@ class SubsonicClient {
   }
 
   /// [hold]: a song you don't have that's on its way: silence until it arrives (music-lookup), not the preview.
-  Uri streamUrl(String id, {String? format, int? maxBitRate, bool hold = false}) => url('stream', {
+  /// [instant] with it: the song itself at once where the server can play it while it downloads it (Conductor's
+  /// instant play), else that silence. A server that doesn't know it gives the silence.
+  Uri streamUrl(String id, {String? format, int? maxBitRate, bool hold = false, bool instant = false}) => url('stream', {
     'id': id,
     if (hold) 'hold': true,
+    if (instant) 'instant': true,
     if (format != null && format != 'raw') 'format': format,
     if (maxBitRate != null && maxBitRate > 0) 'maxBitRate': maxBitRate,
   });
