@@ -70,7 +70,7 @@ void main() {
       songs: 3,
       albums: 2,
       playlists: 2,
-      gone: [Song(id: 'a', title: 'A'), Song(id: 'b', title: 'B')],
+      gone: [Song(id: 'a', title: 'A', artist: 'Abba'), Song(id: 'b', title: 'B')],
       left: [Song(id: 'c', title: 'C')],
     );
     await tester.pumpWidget(_app());
@@ -79,6 +79,8 @@ void main() {
     expect(find.text('Remove 3 songs from the computer?'), findsOneWidget);
     expect(find.textContaining("2 songs downloaded here aren't on the server any more"), findsOneWidget);
     expect(find.textContaining('1 song is no longer in a playlist or album you keep downloaded'), findsOneWidget);
+    expect(find.textContaining('• A · Abba\n• B'), findsOneWidget); // by name, so it's plain which songs
+    expect(find.textContaining('• C'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(FakeResync.removals, 0);

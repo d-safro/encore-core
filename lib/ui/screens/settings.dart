@@ -940,19 +940,36 @@ class ResyncTile extends ConsumerWidget {
     final r = await n.run();
     if (r == null || r.extras == 0 || !context.mounted) return;
     final gone = r.gone.length, left = r.left.length;
-    final yes = await confirm(
-      context,
-      'Remove ${nSongs(r.extras)} from the $deviceWord?',
-      [
-        'Everything else matches the server now.',
-        if (gone > 0)
-          '${nSongs(gone)} downloaded here ${gone == 1 ? "isn't" : "aren't"} on the server any more. '
-              "If the server's music is only away for a moment, keep ${gone == 1 ? 'it' : 'them'}.",
-        if (left > 0)
-          '${nSongs(left)} ${left == 1 ? 'is' : 'are'} no longer in a playlist or album you keep downloaded.',
-      ].join('\n\n'),
-      ok: 'Remove',
-    );
+    // (the first few by name, so it's plain which songs are meant)
+    String names(List<Song> l) => [
+      for (final s in l.take(5)) '• ${s.title}${s.artist.isEmpty ? '' : ' · ${s.artist}'}',
+      if (l.length > 5) '• and ${l.length - 5} more',
+    ].join('\n');
+    final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Remove ${nSongs(r.extras)} from the $deviceWord?'),
+            content: SingleChildScrollView(
+              child: Text(
+                [
+                  'Everything else matches the server now.',
+                  if (gone > 0)
+                    '${nSongs(gone)} downloaded here ${gone == 1 ? "isn't" : "aren't"} on the server any more. '
+                        "If the server's music is only away for a moment, keep ${gone == 1 ? 'it' : 'them'}.\n"
+                        '${names(r.gone)}',
+                  if (left > 0)
+                    '${nSongs(left)} ${left == 1 ? 'is' : 'are'} no longer in a playlist or album you keep '
+                        'downloaded.\n${names(r.left)}',
+                ].join('\n\n'),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+            ],
+          ),
+        ) ??
+        false;
     if (!yes) return;
     final went = await n.removeExtras();
     if (context.mounted) toast(context, 'Removed ${nSongs(went)} from the $deviceWord');

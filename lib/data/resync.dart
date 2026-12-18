@@ -109,6 +109,13 @@ class ResyncNotifier extends Notifier<ResyncState> {
     return const ResyncState();
   }
 
+  /// Every list on screen is asked for again: whatever reads through [repoProvider], and the pages that keep a
+  /// list of their own (they watch [resyncsProvider]).
+  void _again() {
+    ref.invalidate(repoProvider);
+    ref.read(resyncsProvider.notifier).bump();
+  }
+
   /// Makes this device match the server (see the top of this file). Returns what it found, or null when it
   /// couldn't ([ResyncState.error] says why): then nothing was changed.
   Future<ResyncReport?> run() async {
@@ -144,15 +151,23 @@ class ResyncNotifier extends Notifier<ResyncState> {
         for (final s in await dl.mine())
           if (!isPodcastId(s.id) && !isLocalFileId(s.id) && !now.containsKey(s.id) && seen.add(s.id)) s,
       ];
-      for (var i = 0; i < ask.length; i += 8) {
+      var away = false; // the server stopped answering: the rest aren't asked about, and stay as they are
+      for (var i = 0; i < ask.length && !away; i += 8) {
+        final batch = ask.skip(i).take(8).toList();
         await Future.wait([
-          for (final s in ask.skip(i).take(8))
+          for (final s in batch)
             c.song(s.id).then<void>((fresh) => now[s.id] = fresh, onError: (Object e) {
               // "not found" is the server saying it's gone; anything else (no answer) is no answer
-              e is SubsonicException && e.code == 70 ? gone.add(s) : unsure++;
+              if (e is SubsonicException && e.code == 70) {
+                gone.add(s);
+              } else {
+                unsure++;
+                if (e is! SubsonicException) away = true;
+              }
             }),
         ]);
         if (stale()) return null;
+        if (away) unsure += ask.length - i - batch.length;
       }
       final updated = await db.refreshDownloads(now);
 
@@ -164,7 +179,7 @@ class ResyncNotifier extends Notifier<ResyncState> {
       final left = [...?await dl.leftoverDownloads()]..removeWhere((s) => goneIds.contains(s.id));
       if (stale()) return null;
 
-      ref.read(resyncsProvider.notifier).bump(); // every list on screen: again
+      _again(); // every list on screen
       dl.resume(); // the covers and lyrics kept with the downloads follow
       final report = ResyncReport(
         songs: lib.songs.length,
@@ -186,7 +201,7 @@ class ResyncNotifier extends Notifier<ResyncState> {
               : "Couldn't resync, so nothing was changed: $e",
         ),
       );
-      if (saved) ref.read(resyncsProvider.notifier).bump();
+      if (saved && !stale()) _again();
       return null;
     } finally {
       if (!stale() && state.running) state = const ResyncState();

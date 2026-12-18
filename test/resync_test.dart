@@ -41,6 +41,7 @@ class Server {
   var playlists = <String, List<String>>{}; // id (its name too) -> song ids
   var liked = <String>[]; // song ids, the newest heart first
   final failing = <String>{}; // methods, or playlist ids, that answer with an error
+  final dropping = <String>{}; // methods that get no answer at all (the connection drops)
   final asked = <String>[];
 
   Map<String, Object?>? _song(String id) {
@@ -64,6 +65,7 @@ class Server {
     final u = req.method == 'POST' ? req.url.replace(query: req.body) : req.url;
     final m = u.pathSegments.last, q = u.queryParameters;
     asked.add(m);
+    if (dropping.contains(m)) throw http.ClientException('Connection closed');
     if (failing.contains(m) || (m == 'getPlaylist' && failing.contains(q['id']))) return _error(0, 'The server is busy');
     switch (m) {
       case 'getArtists':
@@ -356,6 +358,19 @@ void main() {
       final r = await c.read(resyncProvider.notifier).run();
       expect(r!.gone, isEmpty);
       expect((await libraryDb.downloads()).single.$1.title, 'Borrowed');
+    });
+
+    test('a server that stops answering is not asked about every download, and none is taken for gone', () async {
+      for (var i = 0; i < 30; i++) {
+        await downloaded(Song(id: 'q$i', title: 'Song $i'));
+      }
+      srv.dropping.add('getSong');
+      final c = container();
+      final r = await c.read(resyncProvider.notifier).run();
+      expect(r!.gone, isEmpty);
+      expect(r.unsure, 30);
+      expect(srv.asked.where((m) => m == 'getSong').length, 8); // the first few, then no more
+      expect((await libraryDb.downloads()).length, 30);
     });
 
     test('one the server gives no answer about is not taken for gone', () async {
