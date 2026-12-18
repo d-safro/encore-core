@@ -15,7 +15,7 @@ import '../widgets.dart';
 
 /// "Fix details": a song's title, artist, album and the rest changed by hand, with suggested fixes and undo
 /// ([FixDetailsScreen]), and the songs whose details look wrong, each with the fix your server would make
-/// ([SongsToFixScreen]). For the server's admins, with Conductor 1.12 or later (`encore.tags`).
+/// ([SongsToFixScreen]). For the server's admins, with Conductor 1.13 or later (`encore.tags`).
 
 String _why(Object e) => e is SubsonicException && e.code == 50
     ? 'Only an admin of your server can change songs\' details'

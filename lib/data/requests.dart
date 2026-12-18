@@ -60,7 +60,7 @@ class ServerRequest {
   final DateTime? asked, arrived;
   final String? songId; // the library song, once it's here
   final Set<String> actions; // what you may do with it now: retry, cancel, setAside, bringBack, search, pick, upload
-  final bool canMatch; // you may say which song in the library it is ("I already have it"; Conductor 1.12)
+  final bool canMatch; // you may say which song in the library it is ("I already have it"; Conductor 1.13)
   final String note, query, from, file; // (from, file: admins only)
 
   bool get isAlbum => type == 'album';
@@ -235,11 +235,11 @@ extension RequestCalls on SubsonicClient {
 
   /// "I already have it": the song [songId] in the library is the one asked for. It's hearted and added to the
   /// playlists it was asked for; nothing is downloaded. An admin settles it for everyone who asked, anyone else
-  /// for themselves (Conductor 1.12).
+  /// for themselves (Conductor 1.13).
   Future<void> matchRequest(String id, String songId) => call('matchRequest', {'id': id, 'songId': songId});
 
   /// Admins: a file of your own for it ([name]: the file's name, for its format). The server checks it's audio,
-  /// tags it as what was asked for and files it like a download (Conductor 1.12).
+  /// tags it as what was asked for and files it like a download (Conductor 1.13).
   Future<ServerRequest> uploadRequestFile(String id, String name, List<int> audio) async =>
       ServerRequest.fromJson(_m((await callUpload('uploadRequestFile', {'id': id, 'name': name}, audio))['request']));
 }

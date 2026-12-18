@@ -1,6 +1,6 @@
 // "Getting your songs" (Conductor's encore.requests): the client's calls, the list kept fresh (by the event stream's
 // `requests` event, else by asking every 30 s), hidden on servers without it, and the screen: its sections, and an
-// admin's actions (a user who isn't one sees none). With Conductor 1.12: "I already have it" for anyone whose song
+// admin's actions (a user who isn't one sees none). With Conductor 1.13: "I already have it" for anyone whose song
 // wasn't found, and an admin's own file sent for one.
 import 'dart:async';
 import 'dart:convert';
@@ -44,7 +44,7 @@ Map<String, dynamic> _song(
 class FakeConductor {
   FakeConductor({this.offers = true, this.admin = false, this.settles = false});
   bool offers, admin;
-  final bool settles; // Conductor 1.12: a song that wasn't found can be matched, and an admin can send a file
+  final bool settles; // Conductor 1.13: a song that wasn't found can be matched, and an admin can send a file
   final asked = <Uri>[];
   final sent = <(String name, int bytes)>[];
   Object? fail; // getRequests fails with this
@@ -214,7 +214,7 @@ void main() {
       expect((q['user'], q['file'], q['size']), ('peer', r'Music\Beta\Second\01 Looking.flac', '1000'));
       await c.cancelRequest('dz-t-1');
       expect(s.pending.map((r) => r['id']), isNot(contains('dz-t-1')));
-      // Conductor 1.12: "I already have it", and a file of one's own (the file is the body, the rest the address)
+      // Conductor 1.13: "I already have it", and a file of one's own (the file is the body, the rest the address)
       final later = FakeConductor(admin: true, settles: true);
       final c2 = _client(later);
       final nowhere = (await c2.requests(states: const [RequestState.notfound])).requests.single;
