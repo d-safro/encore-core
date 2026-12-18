@@ -983,6 +983,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (coverArt.startsWith('http')) return Uri.parse(coverArt); // an audiobook's cover
     if (coverArt.startsWith('file:')) return Uri.file(coverArt.substring(5)); // a file on this device: its picture
     if (c == null || coverArt.isEmpty) return null;
+    // A browser keeps no pictures, and there the address stays inside the page: the browser fetches the picture
+    // itself and hands the system's media controls the picture, never the address.
+    if (isWeb) return c.coverUrl(coverArt, size: 512);
     final kept = savedCovers?.file(c.creds.base, coverArt, SavedCovers.large);
     return kept != null ? Uri.file(kept.path) : null;
   }
