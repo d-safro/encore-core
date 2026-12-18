@@ -15,7 +15,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 /// No library sync in these tests (it would talk to the server).
 class _NoSync extends SyncNotifier {
   @override
-  Future<bool> sync() async => true;
+  Future<void> sync() async {}
 }
 
 void main() {

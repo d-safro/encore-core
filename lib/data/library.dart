@@ -391,10 +391,10 @@ class SyncNotifier extends Notifier<SyncState> {
   }
 
   /// Downloads the whole library index. Uses its own client name so music-lookup never mixes
-  /// songs you don't have into the offline copy. True once the copy on this device is the server's.
-  Future<bool> sync() async {
+  /// songs you don't have into the offline copy.
+  Future<void> sync() async {
     final c = ref.read(clientProvider);
-    if (c == null || state.running) return false;
+    if (c == null || state.running) return;
     const who = 'Encore-sync';
     final gen = _gen;
     // what this sync says goes to its own server's state only
@@ -434,7 +434,7 @@ class SyncNotifier extends Notifier<SyncState> {
         } catch (_) {} // one playlist that won't load shouldn't stop the whole sync
       }
       // switched to another server meanwhile: its library copy isn't this one (its own sync fills it)
-      if (!ref.mounted || gen != _gen) return false;
+      if (!ref.mounted || gen != _gen) return;
       await ref
           .read(dbProvider)
           .replaceLibrary(
@@ -447,10 +447,8 @@ class SyncNotifier extends Notifier<SyncState> {
           );
       set(SyncState(message: '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}, ${albums.length} ${albums.length == 1 ? 'album' : 'albums'} saved', last: DateTime.now()));
       ref.read(downloadsProvider.notifier).refreshPins();
-      return true;
     } catch (e) {
       set(SyncState(message: 'Sync failed: $e', last: state.last));
-      return false;
     }
   }
 }
@@ -1282,18 +1280,12 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   }
 
   /// Download what's new in every kept collection (songs added to a playlist, newly hearted songs...).
-  /// Returns how many songs that started.
-  Future<int> refreshPins() async {
-    if (!ref.read(repoProvider).online) return 0;
-    final started = <String>{};
+  Future<void> refreshPins() async {
+    if (!ref.read(repoProvider).online) return;
     for (final k in state.pins) {
       final l = await _pinSongs(k);
-      if (l == null) continue;
-      final fresh = l.where((s) => !s.isLookup && !has(s.id)).toList();
-      started.addAll(fresh.map((s) => s.id).where((id) => !_queue.containsKey(id)));
-      await download(fresh);
+      if (l != null) await download(l.where((s) => !s.isLookup && !has(s.id)).toList());
     }
-    return started.length;
   }
 }
 

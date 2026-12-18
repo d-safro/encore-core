@@ -22,7 +22,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _NoSync extends SyncNotifier {
   @override
-  Future<bool> sync() async => true;
+  Future<void> sync() async {}
 }
 
 /// A pretend server: what it says it is, the logins it takes and the songs it has.
