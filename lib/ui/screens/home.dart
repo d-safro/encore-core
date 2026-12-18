@@ -80,6 +80,7 @@ class HomeScreen extends ConsumerWidget {
                             child: Icon(Icons.cloud_off_rounded, color: cs.onSurfaceVariant, size: 20),
                           ),
                         ),
+                      if (can.downloads)
                       IconButton(
                         icon: const Icon(Icons.download_done_rounded),
                         tooltip: 'Downloads',

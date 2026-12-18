@@ -541,7 +541,8 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   DownloadsState build() {
     // Built again (the same notifier) when you switch servers: start clean for that server's downloads.
     // The updates stream can be listened to only once, so that subscription stays for the notifier's life.
-    _sub ??= FileDownloader().updates.listen(_onUpdate);
+    // (not in a browser: nothing is downloaded there, and the plugin has no web side)
+    if (!isWeb) _sub ??= FileDownloader().updates.listen(_onUpdate);
     _gen++;
     _disposed = false;
     _queue.clear();

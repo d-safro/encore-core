@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/appearance.dart';
+import '../../core/platform.dart';
 import '../../data/audiobooks.dart';
 import '../../data/book_downloads.dart';
 import '../../data/library.dart' show offlineProvider;
@@ -245,7 +246,9 @@ class _BookPage extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
         // keep it on this device for listening offline
-        if (going != null)
+        if (!can.downloads)
+          const SizedBox.shrink()
+        else if (going != null)
           OutlinedButton.icon(
             icon: SizedBox(
               width: 18,

@@ -433,7 +433,7 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
   // ── New podcast episode notifications ──
   Future<void> _startEpisodeAlerts() async {
     await initNotifications(onTap: _openFromNotification);
-    final launch = isDesktop ? null : await notifications.getNotificationAppLaunchDetails(); // Android only
+    final launch = isDesktop || isWeb ? null : await notifications.getNotificationAppLaunchDetails(); // Android only
     final payload = launch?.notificationResponse?.payload;
     if (launch?.didNotificationLaunchApp == true && payload != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _openFromNotification(payload));

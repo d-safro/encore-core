@@ -5,9 +5,9 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
-import 'package:http/io_client.dart';
 
 import '../core/platform.dart';
+import 'net.dart';
 import 'lyrics_translation.dart' show LyricsTranslation;
 import 'mixes.dart' show Mixes;
 import '../playback/automix.dart' show MixInfo;
@@ -75,14 +75,14 @@ class Credentials {
 }
 
 /// The name Encore gives the server: other apps' "now playing" and "continue from" show it.
-final String defaultClientName = isDesktop ? 'Encore Desktop' : 'Encore';
+final String defaultClientName = isWeb ? 'Encore Web' : (isDesktop ? 'Encore Desktop' : 'Encore');
 
 /// Subsonic / OpenSubsonic API client. Token auth (md5(password + salt)), JSON responses.
 class SubsonicClient {
   SubsonicClient(this.creds, {String? clientName, http.Client? httpClient, String? via})
     : clientName = clientName ?? defaultClientName,
       base = via ?? creds.base,
-      _http = httpClient ?? IOClient(HttpClient()..idleTimeout = const Duration(minutes: 2));
+      _http = httpClient ?? newHttpClient(idleTimeout: const Duration(minutes: 2));
 
   final Credentials creds;
 
@@ -178,6 +178,9 @@ class SubsonicClient {
         final s = e as SocketException; // (not its own text: http's has the address in it again)
         throw _NoConnection(SocketException(s.message, osError: s.osError, address: s.address, port: s.port), at);
       }
+      // A browser never says why a request got no answer (no connection, the server off, or a server that
+      // doesn't let pages from another address ask): to the app they're all "can't reach the server".
+      if (isWeb) throw _NoConnection(SocketException(e.message), at);
       throw http.ClientException(e.message, at);
     }
   }

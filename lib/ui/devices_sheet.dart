@@ -81,6 +81,7 @@ class _DevicesSheet extends ConsumerWidget {
                     : 'Open Encore on your computer (same server and account) and it shows up here.'),
               ),
             for (final d in online) _DeviceCard(d),
+            if (can.casting) ...[
             const Divider(height: 24),
             ListTile(
               leading: const Icon(Icons.cast_rounded),
@@ -91,6 +92,7 @@ class _DevicesSheet extends ConsumerWidget {
                 showCastSheet(context);
               },
             ),
+            ],
           ],
         ),
       ),

@@ -451,7 +451,7 @@ class _SongsTabState extends ConsumerState<_SongsTab> {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const LocalMusicTile(), // files on this device that aren't on the server (local_music.dart)
+              if (can.localFiles) const LocalMusicTile(), // files on this device that aren't on the server (local_music.dart)
               PlayButtons(
             source: 'songs',
             onPlay: () async =>

@@ -763,7 +763,7 @@ class _BottomRow extends ConsumerWidget {
               label: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 150),
                 child: Text(
-                  output?.$1 ?? (isDesktop ? 'This computer' : 'This phone'),
+                  output?.$1 ?? (isWeb ? 'This browser' : (isDesktop ? 'This computer' : 'This phone')),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
