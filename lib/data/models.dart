@@ -623,12 +623,18 @@ class ListeningStats {
 /// for, on its way, there ([FetchInfo.songId] is your copy), nobody has it, or today's limit is used up.
 enum FetchStatus { none, searching, downloading, ready, notFound, limit }
 
+/// How playing a song you don't have at once is going on the server (Conductor's `instant_play`: the song plays
+/// from YouTube Music while your copy is downloaded): nobody asked to hear it yet, it's being found, its stream
+/// has the song, or it can't be played at once (then it's waited for, as before).
+enum InstantState { none, finding, playing, failed }
+
 class FetchInfo {
-  const FetchInfo(this.id, this.status, {this.songId, this.temporary = false});
+  const FetchInfo(this.id, this.status, {this.songId, this.temporary = false, this.instant = InstantState.none});
   final String id; // the song you don't have (dz-t-…)
   final FetchStatus status;
   final String? songId; // your copy, once it's there
   final bool temporary; // on trial: deleted after a while unless you heart it
+  final InstantState instant;
 
   bool get pending => status == FetchStatus.searching || status == FetchStatus.downloading || status == FetchStatus.none;
   bool get failed => status == FetchStatus.notFound || status == FetchStatus.limit;
@@ -645,16 +651,29 @@ class FetchInfo {
     },
     songId: j['songId'] == null || _str(j['songId']).isEmpty ? null : _str(j['songId']),
     temporary: j['temporary'] == true,
+    instant: switch (_str(j['instant'])) {
+      'finding' => InstantState.finding,
+      'playing' => InstantState.playing,
+      'failed' => InstantState.failed,
+      _ => InstantState.none,
+    },
   );
 }
 
 /// music-lookup's answer about songs you don't have, with its rules for songs on trial.
 class LookupReport {
-  const LookupReport({this.songs = const [], this.trialHours = 24, this.perDay = 40, this.playlistId = ''});
+  const LookupReport({
+    this.songs = const [],
+    this.trialHours = 24,
+    this.perDay = 40,
+    this.playlistId = '',
+    this.instant = false,
+  });
   final List<FetchInfo> songs;
   final double trialHours; // songs on trial are deleted this long after they arrive, unless hearted
   final int perDay; // at most this many new songs on trial a day
   final String playlistId; // the "On trial" playlist
+  final bool instant; // the server plays a song you don't have at once, while it downloads your copy
 
   factory LookupReport.fromJson(Map<String, dynamic> j) => LookupReport(
     songs: [
@@ -664,5 +683,6 @@ class LookupReport {
     trialHours: (j['trialHours'] as num?)?.toDouble() ?? 24,
     perDay: (j['perDay'] as num?)?.toInt() ?? 40,
     playlistId: _str(j['playlistId']),
+    instant: j['instant'] == true,
   );
 }

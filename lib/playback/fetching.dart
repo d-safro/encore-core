@@ -9,6 +9,9 @@ import '../data/subsonic.dart';
 /// or autoplay / a radio picked them. Each one is asked for once; then how they're going is checked every few
 /// seconds until each is there, can't be had, or has taken too long to keep checking (the server carries on,
 /// and it turns up in the "On trial" playlist if it comes).
+///
+/// A server that plays such a song at once while it downloads it (Conductor's instant play) says so in the same
+/// answer: then the song isn't waited for at all ([playsAtOnce]), unless the server couldn't find it to play.
 class SongFetcher {
   SongFetcher({
     required this.ask,
@@ -30,8 +33,12 @@ class SongFetcher {
   /// The server's song finder can't be reached (said once until it answers again).
   void Function()? onUnreachable;
 
+  /// The server couldn't play this song at once after all (said once for each song): it's waited for.
+  void Function(String id)? onCantPlayAtOnce;
+
   final Map<String, FetchInfo> _info = {};
   final Map<String, DateTime> _since = {}; // when each was first asked for
+  final Set<String> _notAtOnce = {}; // songs the server couldn't play at once (it doesn't try again for a while)
   /// The server's last answer: how long songs stay on trial, the daily limit (null until it has answered).
   final ValueNotifier<LookupReport?> rulesNow = ValueNotifier(null);
   LookupReport? get rules => rulesNow.value;
@@ -41,6 +48,10 @@ class SongFetcher {
   bool _busy = false;
 
   FetchInfo? operator [](String id) => _info[id];
+
+  /// Whether this song you don't have plays straight away: the server plays such songs at once while it downloads
+  /// them, and hasn't said it couldn't for this one. (False until the server has answered once.)
+  bool playsAtOnce(String id) => (rules?.instant ?? false) && !_notAtOnce.contains(id);
 
   /// Still checking on these (asked for, not there yet, not given up on).
   List<String> get watching => [
@@ -81,7 +92,9 @@ class SongFetcher {
       for (final f in r.songs) {
         final was = _info[f.id];
         _info[f.id] = f;
-        if (was == null || was.status != f.status || was.songId != f.songId) onChange?.call(f);
+        final cant = f.instant == InstantState.failed && _notAtOnce.add(f.id);
+        if (was == null || was.status != f.status || was.songId != f.songId || was.instant != f.instant) onChange?.call(f);
+        if (cant) onCantPlayAtOnce?.call(f.id);
       }
     } catch (e) {
       _failures++;
@@ -121,6 +134,8 @@ class SongFetcher {
     _timer = null;
     _info.clear();
     _since.clear();
+    _notAtOnce.clear();
+    rulesNow.value = null; // another server's rules: this one may not play songs at once
     _failures = 0;
     unreachable = false;
   }
