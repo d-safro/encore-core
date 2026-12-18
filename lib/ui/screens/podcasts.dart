@@ -719,6 +719,7 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
                     e.downloaded ? 'Removed from your server' : 'Saving on your server',
                   ),
                 ),
+              if (can.downloads)
               MenuTile(
                 leading: Icon(onPhone ? Icons.delete_outline : Icons.download_rounded),
                 title: Text(onPhone ? 'Remove from $deviceWord' : 'Download to $deviceWord'),

@@ -80,7 +80,7 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: Text('Signed in as ${creds?.username ?? ''}'),
             trailing: TextButton(
               onPressed: () async {
-                if (await confirm(context, 'Sign out?', 'Downloads stay on the $deviceWord.', ok: 'Sign out')) {
+                if (await confirm(context, 'Sign out?', can.downloads ? 'Downloads stay on the $deviceWord.' : 'Your music stays on your server.', ok: 'Sign out')) {
                   await ref.read(accountProvider.notifier).signOut(beforeSwitch: audioHandler.leaveServer);
                   await audioHandler.enterServer();
                 }
@@ -90,8 +90,9 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const LibraryTiles(),
           const _ServerAddress(),
-          const _HomeAddress(),
+          if (can.homeAddress) const _HomeAddress(),
           const _OtherServers(),
+          if (can.downloads)
           SwitchListTile(
             secondary: const Icon(Icons.cloud_off_outlined),
             title: const Text('Offline mode'),
@@ -108,7 +109,7 @@ class SettingsScreen extends ConsumerWidget {
                   : [
                       if (sync.message.isNotEmpty) sync.message,
                       if (sync.last != null) 'Last: ${MaterialLocalizations.of(context).formatShortDate(sync.last!)}',
-                      'For browsing and searching offline',
+                      can.downloads ? 'For browsing and searching offline' : 'For searching',
                     ].join(' · '),
             ),
             trailing: sync.running
@@ -447,6 +448,7 @@ class SettingsScreen extends ConsumerWidget {
             onChanged: (f, b) => n.update({'mobileFormat': f, 'mobileBitrate': b}),
           ),
 
+          if (can.downloads) ...[
           _Section('Downloads'),
           ListTile(
             leading: const Icon(Icons.offline_pin_outlined),
@@ -469,6 +471,7 @@ class SettingsScreen extends ConsumerWidget {
             value: s.downloadWifiOnly,
             onChanged: (v) => set('downloadWifiOnly', v),
           ),
+          ],
 
           _Section('About'),
           ListTile(
@@ -476,8 +479,9 @@ class SettingsScreen extends ConsumerWidget {
             title: Text('Encore $appVersion'),
             subtitle: Text('A music player for Navidrome and other Subsonic servers'),
           ),
-          if (!isDesktop) const _AppIconPicker(),
+          if (!isDesktop && !isWeb) const _AppIconPicker(),
           const _CoverCacheTile(),
+          if (can.updates) ...[
           SwitchListTile(
             secondary: const Icon(Icons.system_update_rounded),
             title: const Text('Check for updates'),
@@ -493,6 +497,7 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('Check now'),
             onTap: () => checkForUpdatesNow(context),
           ),
+          ],
           const SizedBox(height: 32),
         ],
       ),
@@ -724,7 +729,7 @@ class _OtherServers extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.add_rounded),
               title: const Text('Add another server or account'),
-              subtitle: const Text('Each keeps its own downloads, queue and pins'),
+              subtitle: Text(can.downloads ? 'Each keeps its own downloads, queue and pins' : 'Each keeps its own queue and pins'),
               onTap: () => Navigator.of(context, rootNavigator: true).push(
                 MaterialPageRoute(builder: (_) => const LoginScreen(adding: true)),
               ),
@@ -1230,8 +1235,8 @@ class _ServerAddress extends ConsumerWidget {
     return ListTile(
       leading: const Icon(Icons.link_rounded),
       title: const Text('Server address'),
-      subtitle: const Text('Your server has another address now, e.g. a public one? Change it here and keep '
-          'your downloads'),
+      subtitle: Text('Your server has another address now, e.g. a public one? Change it here and keep '
+          '${can.downloads ? 'your downloads' : 'your queue and settings'}'),
       onTap: () async {
         final done = await showDialog<String>(
           context: context,

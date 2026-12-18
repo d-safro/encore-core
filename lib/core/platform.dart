@@ -21,7 +21,50 @@ String deviceKind() => isDesktop || isWeb ? 'computer' : 'phone';
 /// "phone", "computer" or "browser", for text about where things are kept ("Downloads stay on the phone").
 final String deviceWord = isWeb ? 'browser' : (isDesktop ? 'computer' : 'phone');
 
+/// What this kind of device can do. Screens ask this, not which platform they're on, so a button for something
+/// the device can't do isn't drawn at all. A browser has no files, folders or sockets: nothing is kept for
+/// offline, nothing is cast, there's no cable and no installer.
+class Capabilities {
+  const Capabilities({
+    this.downloads = true,
+    this.casting = true,
+    this.localFiles = true,
+    this.homeAddress = true,
+    this.updates = true,
+  });
+
+  /// Keeping songs, episodes and books on the device, and so offline mode.
+  final bool downloads;
+
+  /// Sending the music to a speaker or TV on the network.
+  final bool casting;
+
+  /// Music files on the device that aren't on the server.
+  final bool localFiles;
+
+  /// A second address for the home network, and the USB cable.
+  final bool homeAddress;
+
+  /// Looking for a newer version and installing it. (A web page is whatever the server serves.)
+  final bool updates;
+
+  static const everything = Capabilities();
+  static const browser = Capabilities(
+    downloads: false,
+    casting: false,
+    localFiles: false,
+    homeAddress: false,
+    updates: false,
+  );
+}
+
+/// Tests: what the device can do, whatever it is (null: what it really can).
+Capabilities? debugCapabilities;
+
+/// What this device can do.
+Capabilities get can => debugCapabilities ?? (isWeb ? Capabilities.browser : Capabilities.everything);
+
 /// "Click" with a mouse, "Tap" on a touch screen, for hints about what to press ("Click Follow on an artist's
 /// page"); [tapWordLower] inside a sentence ("click to switch").
-final String tapWord = isDesktop ? 'Click' : 'Tap';
+final String tapWord = isDesktop || isWeb ? 'Click' : 'Tap';
 final String tapWordLower = tapWord.toLowerCase();

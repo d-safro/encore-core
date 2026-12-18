@@ -1424,6 +1424,7 @@ class DownloadToggle extends ConsumerWidget {
   final Future<List<Song>> Function() songs;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!can.downloads) return const SizedBox.shrink(); // a browser keeps nothing
     final dl = ref.watch(downloadsProvider);
     final on = dl.pins.contains(pinKey);
     final cs = Theme.of(context).colorScheme;

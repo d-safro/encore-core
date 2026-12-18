@@ -655,7 +655,7 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
-              if (!song.isLookup)
+              if (!song.isLookup && can.downloads)
                 MenuTile(
                   leading: Icon(have ? Icons.delete_outline : Icons.offline_pin_outlined),
                   title: Text(have ? 'Remove download' : 'Download for offline'),
@@ -1032,6 +1032,7 @@ Future<void> showCollectionMenu(
                   trailing: isDesktop ? const Icon(Icons.chevron_right_rounded, size: 18) : null,
                   onTap: () => run((s) => addToPlaylist(context, ref, s)),
                 ),
+              if (can.downloads)
               MenuTile(
                 leading: const Icon(Icons.offline_pin_outlined),
                 title: const Text('Download for offline'),
