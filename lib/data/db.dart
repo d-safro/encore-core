@@ -424,6 +424,80 @@ class LibraryDb {
     return false;
   }
 
+  /// The details kept with each download (title, artist, album, track, cover) become the library copy's: after a
+  /// sync, the Downloads list and albums offline say what the server says. Returns how many read differently now
+  /// (a play count or a heart alone isn't counted).
+  Future<int> downloadsFollowLibrary() async {
+    final rows = await db.rawQuery(
+      'SELECT d.song_id AS id, d.json AS old, COALESCE(s.json, x.json) AS new FROM downloads d '
+      'LEFT JOIN songs s ON s.id = d.song_id LEFT JOIN extra_songs x ON x.id = d.song_id '
+      'WHERE COALESCE(s.json, x.json) IS NOT NULL AND COALESCE(s.json, x.json) != d.json',
+    );
+    if (rows.isEmpty) return 0;
+    Song song(Object? json) => Song.fromJson(jsonDecode(json as String) as Map<String, dynamic>);
+    var changed = 0;
+    final b = db.batch();
+    for (final r in rows) {
+      final was = song(r['old']), now = song(r['new']);
+      if (was.title != now.title ||
+          was.artist != now.artist ||
+          was.album != now.album ||
+          was.albumId != now.albumId ||
+          was.track != now.track ||
+          was.disc != now.disc ||
+          was.coverArt != now.coverArt) {
+        changed++;
+      }
+      b.update('downloads', {'json': r['new']}, where: 'song_id = ?', whereArgs: [r['id']]);
+    }
+    await b.commit(noResult: true);
+    return changed;
+  }
+
+  /// The details of one download, as the server has them now.
+  Future<void> updateDownload(Song s) =>
+      db.update('downloads', {'json': jsonEncode(s.toJson())}, where: 'song_id = ?', whereArgs: [s.id]);
+
+  /// Downloaded songs that the library copy doesn't have (neither your library nor your playlists).
+  Future<List<Song>> downloadsNotInLibrary() async => _songs(
+    await db.rawQuery(
+      'SELECT json FROM downloads WHERE song_id NOT IN (SELECT id FROM songs) '
+      'AND song_id NOT IN (SELECT id FROM extra_songs)',
+    ),
+  );
+
+  /// The ids of every song the library copy has: your library's and your playlists'.
+  Future<Set<String>> knownSongIds() async => {
+    for (final r in await db.rawQuery('SELECT id FROM songs UNION SELECT id FROM extra_songs')) r['id'] as String,
+  };
+
+  /// What each collection kept downloaded holds, by the library copy: `library`, `starred`, `album:<id>`,
+  /// `playlist:<id>` -> song ids. Null for an album or playlist the copy doesn't have (it can't say what was in it).
+  Future<Map<String, Set<String>?>> keptSongIds(Iterable<String> pins) async {
+    Future<Set<String>> ids(String sql, [List<Object?> args = const []]) async => {
+      for (final r in await db.rawQuery(sql, args)) r['id'] as String,
+    };
+    Future<bool> has(String table, String id) async =>
+        (await db.rawQuery('SELECT 1 FROM $table WHERE id = ? LIMIT 1', [id])).isNotEmpty;
+    final out = <String, Set<String>?>{};
+    for (final k in pins) {
+      if (k == 'library') {
+        out[k] = await ids('SELECT id FROM songs');
+      } else if (k == 'starred') {
+        out[k] = await ids('SELECT id FROM songs WHERE starred = 1');
+      } else if (k.startsWith('album:')) {
+        final id = k.substring(6);
+        out[k] = await has('albums', id) ? await ids('SELECT id FROM songs WHERE album_id = ?', [id]) : null;
+      } else if (k.startsWith('playlist:')) {
+        final id = k.substring(9);
+        out[k] = await has('playlists', id)
+            ? await ids('SELECT song_id AS id FROM playlist_songs WHERE playlist_id = ?', [id])
+            : null;
+      }
+    }
+    return out;
+  }
+
   Future<Map<String, String>> downloadPaths() async => {
     for (final r in await db.query('downloads', columns: ['song_id', 'path']))
       r['song_id'] as String: r['path'] as String,

@@ -22,6 +22,7 @@ import '../../data/saved_lyrics.dart';
 import '../../data/episode_alerts.dart';
 import '../../data/updates.dart';
 import '../../data/library.dart';
+import '../../data/resync.dart';
 import '../../data/models.dart';
 import '../../data/online_lyrics.dart';
 import '../../playback/sound.dart';
@@ -118,6 +119,7 @@ class SettingsScreen extends ConsumerWidget {
                     child: const Text('Sync now'),
                   ),
           ),
+          const ResyncTile(),
           SwitchListTile(
             secondary: const Icon(Icons.cloud_download_outlined),
             title: const Text('Show music you don\'t have'),
@@ -1955,4 +1957,75 @@ Future<void> _skipSeconds(BuildContext context, String title, int now, void Func
     ),
   );
   if (v != null) set(v);
+}
+
+/// Settings › Server: makes this device say exactly what the server says (data/resync.dart), then says what that
+/// changed. Downloads of songs the server no longer has are only removed when the person says so.
+class ResyncTile extends ConsumerWidget {
+  const ResyncTile({super.key});
+
+  Future<void> _run(BuildContext context, WidgetRef ref) async {
+    final n = ref.read(resyncProvider.notifier);
+    final r = await n.run();
+    if (!context.mounted) return;
+    if (r.error != null) {
+      toast(context, r.error!);
+      return;
+    }
+    final gone = r.gone;
+    final names = [
+      for (final s in gone.take(5)) '• ${s.title}${s.artist.isEmpty ? '' : ' · ${s.artist}'}',
+      if (gone.length > 5) '• and ${gone.length - 5} more',
+    ];
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('In step with the server'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              ...r.lines,
+              if (gone.isNotEmpty) ...[
+                '',
+                '${gone.length == 1 ? 'One downloaded song isn\'t' : '${gone.length} downloaded songs aren\'t'} '
+                    'on the server any more. ${gone.length == 1 ? 'It is' : 'They are'} still on the $deviceWord:',
+                ...names,
+              ],
+            ].join('\n'),
+          ),
+        ),
+        actions: [
+          if (gone.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('Remove ${gone.length == 1 ? 'it' : 'them'} from the $deviceWord'),
+            ),
+          FilledButton(onPressed: () => Navigator.pop(ctx, false), child: Text(gone.isEmpty ? 'OK' : 'Keep')),
+        ],
+      ),
+    );
+    if (remove == true) {
+      await n.removeGone(gone);
+      if (context.mounted) toast(context, 'Removed ${nSongs(gone.length)} from the $deviceWord');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final st = ref.watch(resyncProvider);
+    final sync = ref.watch(syncProvider);
+    final online = ref.watch(repoProvider.select((r) => r.online));
+    return ListTile(
+      leading: const Icon(Icons.published_with_changes_rounded),
+      title: const Text('Resync with the server'),
+      subtitle: Text(
+        st.running
+            ? (sync.running && sync.message.isNotEmpty ? sync.message : st.step)
+            : 'Songs, their order, playlists and downloads: exactly as the server has them',
+      ),
+      trailing: st.running
+          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+          : FilledButton.tonal(onPressed: online && !sync.running ? () => _run(context, ref) : null, child: const Text('Resync')),
+    );
+  }
 }

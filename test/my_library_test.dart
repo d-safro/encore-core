@@ -133,7 +133,10 @@ const _theirs = Song(id: 'tr-2', title: 'Two', artist: 'Alpha', inLibrary: false
 class CountedSync extends SyncNotifier {
   static int made = 0;
   @override
-  Future<void> sync() async => made++;
+  Future<bool> sync() async {
+    made++;
+    return true;
+  }
 }
 
 /// The page [body], signed in to [s].
