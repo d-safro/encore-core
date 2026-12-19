@@ -2,11 +2,13 @@
 // Save keeps a song someone added meanwhile and never rewrites the whole list, Cancel and Back ask first when
 // something changed, a smart playlist edits its rules, someone else's playlist has no Edit, and a song's menu
 // takes it out of the playlist with Undo.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:encore_core/core/platform.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/semantics.dart';
 import 'package:encore_core/data/account.dart';
 import 'package:encore_core/data/db.dart';
 import 'package:encore_core/data/library.dart';
@@ -30,6 +32,12 @@ class _Account extends AccountNotifier {
   Future<Credentials?> build() async => _creds;
 }
 
+/// An account that hasn't loaded yet (the app just started).
+class _Loading extends AccountNotifier {
+  @override
+  Future<Credentials?> build() => Completer<Credentials?>().future;
+}
+
 class _NoDownloads extends DownloadsNotifier {
   @override
   DownloadsState build() => const DownloadsState();
@@ -37,13 +45,13 @@ class _NoDownloads extends DownloadsNotifier {
 
 late FakePlaylists store;
 
-Future<ProviderContainer> _pump(WidgetTester t, Widget page) async {
+Future<ProviderContainer> _pump(WidgetTester t, Widget page, {bool accountLoading = false}) async {
   t.view.physicalSize = const Size(1200, 900);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   final container = ProviderContainer(
     overrides: [
-      accountProvider.overrideWith(_Account.new),
+      accountProvider.overrideWith(accountLoading ? _Loading.new : _Account.new),
       clientProvider.overrideWithValue(SubsonicClient(_creds, httpClient: fakeServer())),
       offlineProvider.overrideWithValue(false),
       downloadsProvider.overrideWith(_NoDownloads.new),
@@ -79,6 +87,26 @@ class _Opener extends ConsumerWidget {
   );
 }
 
+/// The song's row in the editor, moved one place down the way a screen reader does it (the row's own action).
+void _moveDown(WidgetTester t, String title) {
+  t.semantics.customAction(
+    find.semantics.byPredicate(
+      (n) =>
+          (n.label.contains(title) || n.getSemanticsData().label.contains(title)) &&
+          (n.getSemanticsData().customSemanticsActionIds?.isNotEmpty ?? false),
+    ),
+    const CustomSemanticsAction(label: 'Move down'),
+  );
+}
+
+String _title(String id) => FakePlaylists.song(id)['title'] as String;
+
+Future<void> _openEditor(WidgetTester t, String id) async {
+  await _pump(t, _Opener(_read(id)));
+  await t.tap(find.text('open'));
+  await _settle(t);
+}
+
 Playlist _read(String id) => Playlist.fromJson(store.json(store.lists[id]!, songs: true));
 
 void main() {
@@ -97,7 +125,10 @@ void main() {
     ]);
     playlistStore = store;
   });
-  tearDown(() => playlistStore = null);
+  tearDown(() {
+    playlistStore = null;
+    fakeAdmin = false;
+  });
 
   testWidgets('Save: your changes, plus the song a friend added meanwhile, without rewriting the list', (t) async {
     await _pump(t, _Opener(_read('pl1')));
@@ -255,6 +286,151 @@ void main() {
       await _settle(t);
       expect(store.lists['pl1']!.songs, hasLength(1), reason: 'saved as soon as it is added');
       expect(find.byTooltip('In the playlist'), findsWidgets, reason: 'and ticked');
+    });
+  });
+
+  group('what the server ends up with (it applies each call as Conductor does)', () {
+    testWidgets('Undo puts the song back; a song whose file is missing and a ⬇ song are still there, nothing is '
+        'asked for again', (t) async {
+      store.lists['pl1'] = FakePlaylist(
+        'pl1',
+        'Road trip',
+        ['s0-0', 's1-1', 's5-5', 's2-2', 's3-3'],
+        missing: {'s5-5'},
+        pending: ['dz-t-9'],
+      );
+      await _pump(t, const PlaylistScreen(id: 'pl1'));
+      await t.tap(find.text(_title('s0-0')).first, buttons: kSecondaryButton);
+      await _settle(t);
+      await t.tap(find.text('Remove from this playlist'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s1-1', 's5-5', 's2-2', 's3-3']);
+      await t.tap(find.text('Undo'));
+      await _settle(t);
+      final p = store.lists['pl1']!;
+      expect(p.shown, ['s0-0', 's1-1', 's2-2', 's3-3'], reason: 'back first');
+      expect(p.songs, contains('s5-5'), reason: 'the song whose file is missing stays');
+      expect(p.pending, ['dz-t-9']);
+      expect(store.writes.where((w) => w.startsWith('replace') || w.startsWith('request')), isEmpty);
+      expect(store.writes, hasLength(2), reason: 'one call to remove, one to put back');
+    });
+
+    testWidgets('Undo of the last song is a plain add', (t) async {
+      await _pump(t, const PlaylistScreen(id: 'pl1'));
+      await t.tap(find.text(_title('s3-3')).first, buttons: kSecondaryButton);
+      await _settle(t);
+      await t.tap(find.text('Remove from this playlist'));
+      await _settle(t);
+      await t.tap(find.text('Undo'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s0-0', 's1-1', 's2-2', 's3-3']);
+      expect(store.writes.last, 'update pl1 +[s3-3]');
+    });
+
+    testWidgets('Save with ⬇ songs at the end: they stay, are not asked for again, and nothing is miscounted',
+        (t) async {
+      store.lists['pl1']!.pending.add('dz-t-9');
+      store.lists['pl1']!.missing.add('s9-9');
+      store.lists['pl1']!.songs.insert(2, 's9-9');
+      await _openEditor(t, 'pl1');
+      expect(find.textContaining('1 song is still downloading'), findsOneWidget);
+      await t.tap(find.byTooltip('Take out "${_title('s1-1')}"'));
+      await t.pump();
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      final p = store.lists['pl1']!;
+      expect(p.shown, ['s0-0', 's2-2', 's3-3']);
+      expect(p.songs, contains('s9-9'));
+      expect(p.pending, ['dz-t-9']);
+      expect(store.writes, ['update pl1 -[1]'], reason: 'one call, no ⬇ song sent');
+    });
+
+    testWidgets('a reorder: the new order, in one call', (t) async {
+      final handle = t.ensureSemantics();
+      await _openEditor(t, 'pl1');
+      _moveDown(t, _title('s0-0'));
+      await t.pump();
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s1-1', 's0-0', 's2-2', 's3-3']);
+      expect(store.writes, hasLength(1));
+      expect(find.text('Saved'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets("the save fails: the playlist is as it was, the editor stays open with what you did", (t) async {
+      final handle = t.ensureSemantics();
+      await _openEditor(t, 'pl1');
+      _moveDown(t, _title('s0-0'));
+      await t.pump();
+      store.failWrites = true;
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s0-0', 's1-1', 's2-2', 's3-3']);
+      expect(find.textContaining("Couldn't save"), findsOneWidget);
+      expect(find.text('Edit playlist'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('the name saved but not the songs: says so plainly', (t) async {
+      await _openEditor(t, 'pl1');
+      await t.enterText(find.widgetWithText(TextField, 'Name'), 'Road trip 2027');
+      await t.tap(find.byTooltip('Take out "${_title('s1-1')}"'));
+      await t.pump();
+      store.beforeNextRead = () => store.failWrites = true; // after the name, before the songs
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      expect(store.lists['pl1']!.name, 'Road trip 2027');
+      expect(store.lists['pl1']!.songs, hasLength(4));
+      expect(find.text("Name saved; the songs couldn't be saved. Try again."), findsOneWidget);
+      // a second try sends only the songs
+      store.failWrites = false;
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s0-0', 's2-2', 's3-3']);
+      expect(store.writes.last, 'update pl1 -[1]');
+    });
+
+    testWidgets('someone changes it right before Save: your order, their removal and their song at the end',
+        (t) async {
+      final handle = t.ensureSemantics();
+      await _openEditor(t, 'pl1');
+      _moveDown(t, _title('s0-0')); // s1-1, s0-0, s2-2, s3-3
+      await t.pump();
+      store.beforeNextRead = () {
+        store.lists['pl1']!.songs
+          ..remove('s2-2')
+          ..add('s9-4');
+      };
+      await t.tap(find.text('Save'));
+      await _settle(t);
+      expect(store.lists['pl1']!.songs, ['s1-1', 's0-0', 's3-3', 's9-4']);
+      expect(store.writes, hasLength(1));
+      expect(find.textContaining('1 song someone added while you were editing is kept at the end'), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  group('who can change a playlist (the server lets its owner and admins)', () {
+    testWidgets("an admin can edit someone else's playlist", (t) async {
+      store.lists['pl1']!.owner = 'someone';
+      fakeAdmin = true;
+      await _pump(t, const PlaylistScreen(id: 'pl1'));
+      expect(find.byTooltip('Edit'), findsOneWidget);
+      expect(find.byTooltip('Add songs'), findsOneWidget);
+    });
+
+    testWidgets('while the account is still loading: no Edit (it would flash up on a friend\'s playlist)',
+        (t) async {
+      await _pump(t, const PlaylistScreen(id: 'pl1'), accountLoading: true);
+      expect(find.byTooltip('Edit'), findsNothing);
+      expect(find.byTooltip('Add songs'), findsNothing);
+    });
+
+    testWidgets('your own playlist on a server that names no owner: Edit', (t) async {
+      store.lists['pl1']!.owner = '';
+      await _pump(t, const PlaylistScreen(id: 'pl1'));
+      expect(find.byTooltip('Edit'), findsOneWidget);
     });
   });
 }

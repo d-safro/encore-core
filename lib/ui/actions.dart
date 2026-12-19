@@ -328,11 +328,15 @@ class PlaylistSpot {
   final int index;
 }
 
-/// Whether you can change this playlist: yours (or the server doesn't say whose it is). Someone else's public
-/// playlist is only for listening.
+/// Whether you can change this playlist, as the server decides (Conductor's and Navidrome's rule): yours, or any
+/// when you're an admin. Someone else's public playlist is only for listening. Friends invited through Chorus add
+/// songs on its web page, not with an account, so they don't come into it. While your account (or whether it's an
+/// admin) is still loading: no, so Edit doesn't flash up on someone else's playlist. Watches: call it from build.
 bool canEditPlaylist(WidgetRef ref, Playlist p) {
-  final me = ref.read(accountProvider).value?.username ?? '';
-  return p.owner.isEmpty || me.isEmpty || p.owner.toLowerCase() == me.toLowerCase();
+  final me = ref.watch(accountProvider).value?.username ?? '';
+  if (me.isEmpty) return false;
+  if (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase()) return true;
+  return ref.watch(meProvider).value?.admin ?? false;
 }
 
 /// Takes one song out of a playlist, with Undo. The playlist is read again first: if it changed since the page
@@ -348,7 +352,8 @@ Future<void> removeFromPlaylist(BuildContext context, WidgetRef ref, PlaylistSpo
   }
 
   try {
-    final now = [for (final s in (await c.playlist(spot.id)).songs) s.id];
+    // positions as updatePlaylist counts them: the playlist's own songs, not ⬇ ones still on their way
+    final now = await playlistEntryIds(c, spot.id);
     final at = nearestIndex(now, song.id, spot.index);
     if (at < 0) {
       refresh();
@@ -360,12 +365,9 @@ Future<void> removeFromPlaylist(BuildContext context, WidgetRef ref, PlaylistSpo
     await c.updatePlaylist(spot.id, removeIndexes: [at]);
     refresh();
     undoSnack(messenger, 'Removed "${song.title}" from ${spot.name}', () async {
-      final ids = [for (final s in (await c.playlist(spot.id)).songs) s.id];
-      if (at >= ids.length) {
-        await c.updatePlaylist(spot.id, add: [song.id]);
-      } else {
-        await c.setPlaylistSongs(spot.id, [...ids.take(at), song.id, ...ids.skip(at)]);
-      }
+      // back where it was, with adds and removes only (replacing the list would lose songs whose file is
+      // missing and ask for the ⬇ ones again)
+      await insertIntoPlaylist(c, spot.id, song.id, at);
       refresh();
     });
   } catch (e) {

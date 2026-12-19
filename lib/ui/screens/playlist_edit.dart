@@ -15,7 +15,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import '../../data/account.dart';
 import '../../data/library.dart';
 import '../../data/playlist_add.dart';
-import '../../data/subsonic.dart' show SubsonicClient, friendlyError;
+import '../../data/subsonic.dart' show friendlyError;
 import '../../data/cover_cache.dart';
 import '../../data/cover_crop.dart';
 import '../../data/models.dart';
@@ -356,7 +356,7 @@ class _CropScreenState extends State<CropScreen> {
 
 // ── One screen to change a playlist ──
 
-bool _pending(Song s) => s.isLookup || s.id.startsWith('dz-');
+bool _pending(Song s) => isPendingSong(s);
 
 /// Opens the one screen for changing a playlist: its name, description, picture, who can see it, and its songs
 /// (or, for a smart playlist, its rules). What it says when it's saved shows on the page it was opened from.
@@ -380,15 +380,15 @@ Future<void> openPlaylistEditor(
   if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said), behavior: SnackBarBehavior.floating));
 }
 
-/// Saves [edited] (the songs as you left them, from [before]) after reading the playlist again, so a song someone
-/// added meanwhile stays (see planPlaylistSave).
-Future<PlaylistSave> savePlaylistSongs(SubsonicClient c, String id, List<String> before, List<String> edited) async {
-  final now = [for (final s in (await c.playlist(id)).songs) if (!_pending(s)) s.id];
-  final plan = planPlaylistSave(before: before, edited: edited, now: now);
-  // added first: positions to take out are counted from the start, so the songs added at the end don't move them
-  if (plan.append.isNotEmpty) await c.updatePlaylist(id, add: plan.append);
-  if (plan.removeIndexes.isNotEmpty) await c.updatePlaylist(id, removeIndexes: plan.removeIndexes);
-  return plan;
+/// What the toast says after saving: plain "Saved", or what happened to changes someone else made meanwhile.
+String savedMessage(PlaylistSave? plan) {
+  if (plan == null || !plan.othersChanged) return 'Saved';
+  final kept = plan.keptAdded;
+  if (kept > 0) {
+    return 'Saved your changes. ${kept == 1 ? '1 song someone added' : '$kept songs someone added'} while you were '
+        'editing ${kept == 1 ? 'is' : 'are'} kept at the end';
+  }
+  return 'Saved your changes. Someone else changed this playlist while you were editing: their changes are kept too';
 }
 
 class PlaylistEditScreen extends ConsumerStatefulWidget {
@@ -451,36 +451,54 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
       return;
     }
     setState(() => _saving = true);
+    final notes = _notes.text.trim();
+    final details = name != _p.name || notes != _p.comment || _public != _p.public;
+    var detailsSaved = false;
     try {
-      final notes = _notes.text.trim();
-      if (name != _p.name || notes != _p.comment || _public != _p.public) {
+      if (details) {
         await c.updatePlaylist(
           _p.id,
           name: name == _p.name ? null : name,
           comment: notes == _p.comment ? null : notes,
           public: _public == _p.public ? null : _public,
         );
+        detailsSaved = true;
+        // saved: a second try (the songs failed) doesn't send them again, and they no longer count as changes
+        _p = Playlist(
+          id: _p.id,
+          name: name,
+          comment: notes,
+          owner: _p.owner,
+          coverArt: _p.coverArt,
+          songCount: _p.songCount,
+          duration: _p.duration,
+          public: _public,
+          songs: _p.songs,
+          changed: _p.changed,
+        );
       }
-      var kept = 0;
+      PlaylistSave? plan;
       if (!_smart && _songsChanged) {
-        kept = (await savePlaylistSongs(c, _p.id, [for (final s in _before) s.id], [for (final s in _songs) s.id]))
-            .keptAdded;
+        plan = await savePlaylistSongs(c, _p.id, [for (final s in _before) s.id], [for (final s in _songs) s.id]);
       }
       ref.invalidate(playlistProvider(_p.id));
       ref.invalidate(playlistsProvider);
       if (!mounted) return;
       _leaving = true;
-      Navigator.pop(
-        context,
-        kept == 0
-            ? 'Saved'
-            : 'Saved. ${kept == 1 ? '1 song someone added' : '$kept songs someone added'} while you were editing '
-                  '${kept == 1 ? 'is' : 'are'} kept at the end',
-      );
+      Navigator.pop(context, savedMessage(plan));
     } catch (e) {
+      if (detailsSaved) {
+        ref.invalidate(playlistProvider(_p.id));
+        ref.invalidate(playlistsProvider);
+      }
       if (mounted) {
         setState(() => _saving = false);
-        toast(context, "Couldn't save: ${friendlyError(e)}");
+        toast(
+          context,
+          detailsSaved
+              ? "Name saved; the songs couldn't be saved. Try again."
+              : "Couldn't save: ${friendlyError(e)}",
+        );
       }
     }
   }

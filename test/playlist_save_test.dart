@@ -76,4 +76,10 @@ void main() {
     expect(nearestIndex(['b', 'a', 'a', 'a', 'b'], 'b', 3), 4);
     expect(nearestIndex(['a', 'c'], 'b', 1), -1);
   });
+
+  test('othersChanged: only when the playlist on the server differs from where you started', () {
+    expect(plan(['a', 'b'], ['b', 'a'], ['a', 'b']).othersChanged, isFalse);
+    expect(plan(['a', 'b'], ['b', 'a'], ['a', 'b', 'c']).othersChanged, isTrue);
+    expect(plan(['a', 'b'], ['b', 'a'], ['a']).othersChanged, isTrue);
+  });
 }
