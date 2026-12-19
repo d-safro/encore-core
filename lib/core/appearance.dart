@@ -199,32 +199,49 @@ class AppLook extends ThemeExtension<AppLook> {
   }
 }
 
+/// What a bottom tab's icon does when it's tapped: each has its own (ui/tab_icons.dart draws them, in parts).
+enum TabMotion {
+  /// The house: it jumps, and its roof flies off and lands after it.
+  hop,
+
+  /// The sparkles: the big star turns and swells, the small ones go out and flare back one after the other.
+  twinkle,
+
+  /// The library: a record slides out of its sleeve and back, and the note on the sleeve jumps and leans.
+  sway,
+
+  /// The magnifying glass: it swings from its handle, its lens swells, and a glint runs round inside the lens.
+  orbit,
+}
+
 /// The bottom tabs (also listed in Settings → Appearance to pick and reorder).
 const navDestinations = {
-  'home': (path: '/home', icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
+  'home': (
+    path: '/home',
+    icon: Icon(Icons.home_outlined),
+    selectedIcon: Icon(Icons.home_rounded),
+    label: 'Home',
+    motion: TabMotion.hop,
+  ),
   'discover': (
     path: '/discover',
     icon: Icon(Icons.auto_awesome_outlined),
     selectedIcon: Icon(Icons.auto_awesome),
     label: 'Discover',
+    motion: TabMotion.twinkle,
   ),
   'library': (
     path: '/library',
     icon: Icon(Icons.library_music_outlined),
     selectedIcon: Icon(Icons.library_music_rounded),
     label: 'Library',
+    motion: TabMotion.sway,
   ),
   'search': (
     path: '/search',
     icon: Icon(Icons.search_rounded),
     selectedIcon: Icon(Icons.search_rounded),
     label: 'Search',
-  ),
-  // added when you sign in to Audiobookshelf (data/audiobooks.dart)
-  'audiobooks': (
-    path: '/audiobooks',
-    icon: Icon(Icons.headphones_outlined),
-    selectedIcon: Icon(Icons.headphones_rounded),
-    label: 'Audiobooks',
+    motion: TabMotion.orbit,
   ),
 };

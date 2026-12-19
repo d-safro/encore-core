@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:encore_core/core/appearance.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/models.dart';
@@ -100,15 +101,26 @@ void main() {
     expect(sent['/api/session/sess1/sync'], {'currentTime': 4100, 'timeListened': 15, 'duration': 7200});
   });
 
-  test('signing in adds the tab, signing out takes it away', () async {
+  test('signing in and out leaves the bottom tabs alone: audiobooks have no tab', () async {
     final c = ProviderContainer();
     addTearDown(c.dispose);
+    final tabs = c.read(settingsProvider).navTabs;
     await c.read(absAccountProvider.notifier).signIn(_a);
-    expect(c.read(settingsProvider).navTabs, contains('audiobooks'));
-    expect(c.read(settingsProvider).navTabs.last, 'search');
+    expect(c.read(absAccountProvider), isNotNull);
+    expect(c.read(settingsProvider).navTabs, tabs);
     await c.read(absAccountProvider.notifier).signOut();
-    expect(c.read(settingsProvider).navTabs, isNot(contains('audiobooks')));
+    expect(c.read(settingsProvider).navTabs, tabs);
     expect(c.read(absAccountProvider), isNull);
+  });
+
+  test('an Audiobooks tab saved by an older version is dropped', () {
+    final old = Settings.fromJson({
+      ...const Settings().toJson(),
+      'navTabs': ['home', 'discover', 'library', 'audiobooks', 'search'],
+    });
+    expect(old.navTabs, ['home', 'discover', 'library', 'search']);
+    expect(navDestinations.keys, isNot(contains('audiobooks')));
+    expect(navDestinations.keys, unorderedEquals(Settings.defaultNavTabs));
   });
 
   test("after a restart, opening the book again doesn't send your place back to the start", () async {

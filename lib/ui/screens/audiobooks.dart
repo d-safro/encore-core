@@ -31,7 +31,7 @@ Future<void> _listen(BuildContext context, WidgetRef ref, Book b, {double? at}) 
   }
 }
 
-/// The Audiobooks tab: what you're listening to, then every book.
+/// Audiobooks (Settings › Audiobooks › Your audiobooks): what you're listening to, then every book.
 class AudiobooksScreen extends ConsumerStatefulWidget {
   const AudiobooksScreen({super.key});
   @override
