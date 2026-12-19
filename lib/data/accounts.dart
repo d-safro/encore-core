@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/settings.dart';
@@ -13,7 +15,7 @@ import 'subsonic.dart';
 
 /// What's shown about a saved account. Not secret: kept in the settings as `accountCard:<account id>`.
 class AccountCard {
-  const AccountCard({this.displayName = '', this.kind = ''});
+  const AccountCard({this.displayName = '', this.kind = '', this.avatar = ''});
 
   /// The name the person chose on the server (Conductor's `encore.account`); '' when none: the username shows.
   final String displayName;
@@ -21,8 +23,18 @@ class AccountCard {
   /// What answers at the address: the ping's `type` ('conductor', 'navidrome', ...); '' when not known yet.
   final String kind;
 
-  Map<String, String> toJson() => {'displayName': displayName, 'kind': kind};
-  static AccountCard fromJson(Map j) => AccountCard(displayName: '${j['displayName'] ?? ''}', kind: '${j['kind'] ?? ''}');
+  /// The token of their chosen picture (`encore.account`), '' for none: their letter shows.
+  final String avatar;
+
+  AccountCard copyWith({String? displayName, String? kind, String? avatar}) =>
+      AccountCard(displayName: displayName ?? this.displayName, kind: kind ?? this.kind, avatar: avatar ?? this.avatar);
+
+  Map<String, String> toJson() => {'displayName': displayName, 'kind': kind, 'avatar': avatar};
+  static AccountCard fromJson(Map j) => AccountCard(
+    displayName: '${j['displayName'] ?? ''}',
+    kind: '${j['kind'] ?? ''}',
+    avatar: '${j['avatar'] ?? ''}',
+  );
 
   static AccountCard of(String id) {
     final raw = prefs.getString('$accountCardKey$id');
@@ -48,6 +60,9 @@ class AccountEntry {
 
   String get id => account.id;
   String get user => account.user;
+
+  /// Their chosen picture's token, '' for none.
+  String get avatar => card.avatar;
 
   /// The person's chosen name, else the username.
   String get name => card.displayName.trim().isNotEmpty ? card.displayName.trim() : account.user;
@@ -86,7 +101,7 @@ final serverKindProvider = FutureProvider<String>((ref) async {
   final had = AccountCard.of(id);
   try {
     final kind = '${(await c.ping())['type'] ?? ''}'.toLowerCase();
-    if (kind != had.kind) await AccountCard.save(id, AccountCard(displayName: had.displayName, kind: kind));
+    if (kind != had.kind) await AccountCard.save(id, had.copyWith(kind: kind));
     return kind;
   } catch (_) {
     return had.kind; // offline: what it was last time
@@ -102,9 +117,11 @@ final accountsProvider = FutureProvider<List<AccountEntry>>((ref) async {
   bool isCur(SavedAccount a) => cur != null && a.server == cur.base && a.user == cur.username;
   final current = all.where(isCur).firstOrNull ??
       (cur == null ? null : SavedAccount(cur.base, cur.username, cur.password, ''));
-  if (current != null && me != null && me.displayName != AccountCard.of(current.id).displayName) {
+  if (current != null && me != null) {
     final had = AccountCard.of(current.id);
-    await AccountCard.save(current.id, AccountCard(displayName: me.displayName, kind: had.kind));
+    if (me.displayName != had.displayName || me.avatar != had.avatar) {
+      await AccountCard.save(current.id, had.copyWith(displayName: me.displayName, avatar: me.avatar));
+    }
   }
   return [
     if (current != null) AccountEntry(current, AccountCard.of(current.id), current: true),
@@ -114,6 +131,10 @@ final accountsProvider = FutureProvider<List<AccountEntry>>((ref) async {
 });
 
 /// The account in use, as the switcher shows it (null when signed out).
+/// Builds picture addresses for an account that isn't the one in use (no request goes through it).
+final http.Client _noRequests = http.Client();
+SubsonicClient addressesFor(Credentials c) => SubsonicClient(c, httpClient: _noRequests);
+
 final currentAccountProvider = Provider<AccountEntry?>((ref) {
   final cur = ref.watch(accountProvider).value;
   if (cur == null) return null;
@@ -131,6 +152,46 @@ final accountExtensionProvider = FutureProvider<bool>((ref) async {
   if (c == null) return false;
   return c.offers('encore.account');
 });
+
+/// What a server said when a picture or a name wasn't taken, as a person reads it.
+String profileError(Object e) {
+  if (e is SubsonicException) {
+    if (e.message.contains('answered 413')) return 'The picture is too large (8 MB at most)';
+    return switch (e.code) {
+      10 => e.message, // why: not JPEG, PNG or WebP, too small, too many pixels, a name too long
+      50 => "You can't change that: an admin can take away someone's picture or change their name, and only "
+          'they can choose their own picture',
+      70 => "There's no such account on the server",
+      _ => friendlyError(e),
+    };
+  }
+  return friendlyError(e);
+}
+
+/// Conductor's `encore.account` calls: your picture and the name you show, and an admin's for someone else.
+extension ProfileCalls on SubsonicClient {
+  Person _user(Map<String, dynamic> r) => Person.fromJson(((r['user'] as Map?) ?? const {}).cast<String, dynamic>());
+
+  /// Your picture: a JPEG, PNG or WebP of at most 8 MB (Encore sends a JPEG square: see ui/screens/account.dart).
+  /// Only for yourself. Answers you, with the new `avatar` token.
+  Future<Person> setAvatar(List<int> picture) async => _user(await callUpload('setAvatar', const {}, picture));
+
+  /// Back to the drawn picture: yours, or [username]'s (admins).
+  Future<Person> deleteAvatar({String? username}) async =>
+      _user(await call('deleteAvatar', {'username': ?username}));
+
+  /// The name shown ('' takes it away: the username shows): yours, or [username]'s (admins).
+  Future<Person> setProfile(String displayName, {String? username}) async =>
+      _user(await callPost('setProfile', {'displayName': displayName.trim(), 'username': ?username}));
+
+  /// The address of [username]'s picture at [size] pixels (32 to 512), with its [token] so a new picture isn't
+  /// hidden by a cache.
+  Uri avatarUri(String username, String token, int size) =>
+      url('getAvatar', {'username': username, 'size': size.clamp(32, 512), 'v': token});
+}
+
+/// The longest name a server keeps (Conductor's setProfile).
+const maxDisplayName = 64;
 
 /// Servers known not to let an app change a password (Navidrome answers 501), and those that said so when asked
 /// (noted per account, as `noPasswordChange:<account id>`).

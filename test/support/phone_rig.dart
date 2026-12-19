@@ -36,7 +36,9 @@ import 'package:encore_core/data/shows.dart';
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/playback/handler.dart';
 import 'package:encore_core/ui/screens/player.dart';
+import 'package:encore_core/ui/account_switcher.dart' show avatarCache;
 
+import 'avatar_cache.dart';
 import 'fake_server.dart';
 
 export 'fake_server.dart';
@@ -157,6 +159,7 @@ Future<void> setUpPhoneRig() async {
   databaseFactory = databaseFactoryFfiNoIsolate;
   await databaseFactory.setDatabasesPath(tmp.path);
   libraryDb = await LibraryDb.open(file: 'phone-test.db');
+  avatarCache = FakeAvatarCache(Directory('${tmp.path}/avatars')..createSync());
   if (shotsFolder != null) {
     coverFolder = '${tmp.path}/covers';
     _makeCovers(coverFolder);
@@ -207,6 +210,7 @@ Future<GoRouter> pumpPhone(
   String theme = 'dark',
   String server = 'normal',
   String serverKind = 'navidrome',
+  Map<String, Map<String, String>>? profiles,
   bool playing = true,
   bool signedIn = true,
   double textScale = 1,
@@ -226,6 +230,7 @@ Future<GoRouter> pumpPhone(
   prefs = await SharedPreferences.getInstance();
   serverMode = server;
   serverType = serverKind;
+  resetProfiles(on: profiles != null, start: profiles ?? const {});
   t.view.physicalSize = size * _ratio;
   t.view.devicePixelRatio = _ratio;
   // the status bar and the gesture bar: screens keep clear of both

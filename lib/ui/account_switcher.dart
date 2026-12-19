@@ -1,3 +1,5 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart' show BaseCacheManager;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +8,8 @@ import '../core/platform.dart';
 import '../data/account.dart';
 import '../data/accounts.dart';
 import '../data/jam.dart';
+import '../data/my_library.dart';
+import '../data/subsonic.dart';
 import '../playback/handler.dart';
 import 'actions.dart';
 import 'screens/login.dart';
@@ -14,12 +18,19 @@ import 'screens/login.dart';
 /// top bar too: [AccountButton] is the button, [showAccountSwitcher] what it opens, [AccountSwitcherPanel] the
 /// list itself (for a menu of another shape), [switchAccount] the switch.
 
-/// Someone's picture. Until a server keeps pictures (Conductor's `encore.account`) it's their first letter, on a
-/// colour taken from their username: the same on every device.
+/// Where people's pictures are kept on the device (null: the usual picture cache). Tests put their own here.
+BaseCacheManager? avatarCache;
+
+/// Someone's picture: the one they chose ([token], Conductor's `encore.account`, from [client]'s server), else
+/// their first letter on a colour taken from their username, the same on every device. The letter also shows
+/// while the picture loads and when it can't be fetched (offline, say).
 class AccountAvatar extends StatelessWidget {
-  const AccountAvatar({super.key, required this.name, required this.user, this.size = 40});
-  final String name, user;
+  const AccountAvatar({super.key, required this.name, required this.user, this.size = 40, this.token = '', this.client});
+  final String name, user, token;
   final double size;
+
+  /// Where the picture comes from (null: the letter only).
+  final SubsonicClient? client;
 
   static int _hash(String s) {
     var h = 0;
@@ -29,6 +40,9 @@ class AccountAvatar extends StatelessWidget {
     return h;
   }
 
+  /// The picture's size asked for: a few sizes only, so one picture isn't fetched at every size.
+  static int bucket(int px) => px <= 64 ? 64 : (px <= 128 ? 128 : (px <= 256 ? 256 : 512));
+
   @override
   Widget build(BuildContext context) {
     final hue = (_hash(user) % 360).toDouble();
@@ -36,21 +50,69 @@ class AccountAvatar extends StatelessWidget {
     final bg = HSLColor.fromAHSL(1, hue, 0.42, light ? 0.78 : 0.32).toColor();
     final fg = HSLColor.fromAHSL(1, hue, 0.55, light ? 0.25 : 0.82).toColor();
     final n = name.trim().isEmpty ? user.trim() : name.trim();
-    final letter = n.isEmpty ? '?' : String.fromCharCode(n.runes.first).toUpperCase();
+    final letter = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      child: Text(
+        n.isEmpty ? '?' : String.fromCharCode(n.runes.first).toUpperCase(),
+        textScaler: TextScaler.noScaling, // it's a picture: it keeps its size
+        style: TextStyle(color: fg, fontSize: size * 0.44, fontWeight: FontWeight.w600, height: 1),
+      ),
+    );
+    final c = client;
+    if (token.isEmpty || c == null) return ExcludeSemantics(child: letter);
+    final px = bucket((size * MediaQuery.devicePixelRatioOf(context)).round());
     return ExcludeSemantics(
-      child: Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-        child: Text(
-          letter,
-          textScaler: TextScaler.noScaling, // it's a picture: it keeps its size
-          style: TextStyle(color: fg, fontSize: size * 0.44, fontWeight: FontWeight.w600, height: 1),
+      child: ClipOval(
+        child: CachedNetworkImage(
+          key: ValueKey('avatar|$user|$token'),
+          imageUrl: '${c.avatarUri(user, token, px)}',
+          // the address changes with every login token: the picture is known by its own token instead
+          cacheKey: '${c.creds.base}|avatar|${user.toLowerCase()}|$token|$px',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          cacheManager: avatarCache,
+          fadeInDuration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 200),
+          placeholder: (_, _) => letter,
+          errorWidget: (_, _, _) => letter,
         ),
       ),
     );
   }
+}
+
+/// A saved account's picture: from the address in use for the account in use (its home network or USB cable, as
+/// everything else), from its saved address for the others.
+class EntryAvatar extends ConsumerWidget {
+  const EntryAvatar(this.entry, {super.key, this.size = 40});
+  final AccountEntry entry;
+  final double size;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => AccountAvatar(
+    name: entry.name,
+    user: entry.user,
+    size: size,
+    token: entry.avatar,
+    client: entry.current ? ref.watch(clientProvider) : addressesFor(entry.account.creds),
+  );
+}
+
+/// Someone with an account on the server in use (People), with their picture.
+class PersonAvatar extends ConsumerWidget {
+  const PersonAvatar(this.person, {super.key, this.size = 40});
+  final Person person;
+  final double size;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => AccountAvatar(
+    name: person.shownName,
+    user: person.name,
+    size: size,
+    token: person.avatar,
+    client: ref.watch(clientProvider),
+  );
 }
 
 /// Your picture as a button: opens the switcher.
@@ -68,7 +130,7 @@ class AccountButton extends ConsumerWidget {
       child: IconButton(
         tooltip: 'Your account',
         onPressed: () => showAccountSwitcher(context),
-        icon: AccountAvatar(name: me.name, user: me.user, size: size),
+        icon: EntryAvatar(me, size: size),
       ),
     );
   }
@@ -123,7 +185,7 @@ class AccountSwitcherPanel extends ConsumerWidget {
         if (me != null) ...[
           ListTile(
             contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-            leading: AccountAvatar(name: me.name, user: me.user, size: 52),
+            leading: EntryAvatar(me, size: 52),
             title: Text(me.name, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(me.line, maxLines: 2, overflow: TextOverflow.ellipsis),
             trailing: Icon(Icons.check_rounded, color: cs.primary, semanticLabel: 'In use'),
@@ -143,7 +205,7 @@ class AccountSwitcherPanel extends ConsumerWidget {
         for (final e in others)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-            leading: AccountAvatar(name: e.name, user: e.user),
+            leading: EntryAvatar(e),
             title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Text(e.line, maxLines: 2, overflow: TextOverflow.ellipsis),
             onTap: () async {

@@ -660,6 +660,7 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     ref.watch(songsChangedProvider); // songs' details fixed (here or elsewhere): this device's copy follows
     ref.listen(canFixDetailsProvider, (_, _) {}); // whether "Fix details" is offered, before the first song menu
     ref.watch(libraryChangesProvider); // your library changed (here or elsewhere): this device's copy follows
+    ref.watch(profileChangesProvider); // someone's picture or name changed: shown again
     ref.listen(myLibraryProvider, (_, _) {}); // whether your library is your own, before the first song menu
     final art = s.themeSource == ThemeSource.albumArt ? ref.watch(artSchemeProvider(song?.coverArt ?? '')).value : null;
     return DynamicColorBuilder(
