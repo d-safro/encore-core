@@ -39,6 +39,7 @@ import 'ui/screens/search.dart';
 import 'ui/screens/settings.dart';
 import 'ui/screens/fix_details.dart';
 import 'ui/screens/people.dart';
+import 'ui/screens/account.dart';
 import 'ui/tab_bar.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
@@ -204,6 +205,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/settings', pageBuilder: (_, s) => _page(s, const SettingsScreen())),
           GoRoute(path: '/people', pageBuilder: (_, s) => _page(s, const PeopleScreen())),
+          GoRoute(path: '/account', pageBuilder: (_, s) => _page(s, const AccountScreen())),
           GoRoute(path: '/fix', pageBuilder: (_, s) => _page(s, const SongsToFixScreen())),
           GoRoute(path: '/appearance', pageBuilder: (_, s) => _page(s, const AppearanceScreen())),
           GoRoute(path: '/equalizer', pageBuilder: (_, s) => _page(s, const EqualizerScreen())),

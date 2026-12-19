@@ -13,6 +13,7 @@ import '../../data/library.dart';
 import '../../data/models.dart';
 import '../../data/playlist_covers.dart';
 import '../../playback/handler.dart';
+import '../account_switcher.dart';
 import '../actions.dart';
 import '../state.dart';
 import '../../data/concerts.dart';
@@ -91,6 +92,7 @@ class HomeScreen extends ConsumerWidget {
                         tooltip: 'Settings',
                         onPressed: () => context.push('/settings'),
                       ),
+                      const AccountButton(),
                     ],
                   ),
                 ),

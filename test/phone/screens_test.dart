@@ -36,6 +36,7 @@ const _pages = {
   'podcast': '/podcast/pc0',
   'settings': '/settings',
   'people': '/people',
+  'account': '/account',
   'appearance': '/appearance',
   'equalizer': '/equalizer',
   'downloads': '/downloads',

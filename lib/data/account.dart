@@ -287,6 +287,20 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     await savedLyrics?.moveServer(from.server, to.server);
   }
 
+  /// The account in use has a new password (the server took it: see ui/screens/account.dart): saved here too, so
+  /// this device signs in with it from now on. Its library, queue and downloads carry on as they are. Throws
+  /// [KeyringUnavailable] with nothing changed when the password store can't be used.
+  Future<void> passwordChanged(String pass) async {
+    final cur = state.value;
+    if (cur == null) return;
+    final all = await savedAccounts();
+    final old = all.where((a) => a.server == cur.base && a.user == cur.username).firstOrNull;
+    final acct = SavedAccount(cur.base, cur.username, pass, old?.db ?? await currentDbFile());
+    await _remember(acct);
+    await _saveAccounts([for (final a in all) a.id == acct.id ? acct : a, if (old == null) acct]);
+    state = AsyncData(acct.creds);
+  }
+
   /// Saves [a] as the server in use (throws [KeyringUnavailable] when the password store can't be used).
   Future<void> _remember(SavedAccount a) => _secure(() async {
     await _storage.write(key: 'server', value: a.server);
@@ -328,6 +342,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     final rest = all.where((a) => cur == null || !(a.server == cur.base && a.user == cur.username)).toList();
     final leaving = all.where((a) => !rest.contains(a)).firstOrNull;
     if (leaving?.db == _mainDb) await prefs.setString(_mainDbOwner, leaving!.id);
+    if (leaving != null) await prefs.remove('$accountCardKey${leaving.id}'); // what was shown about it (accounts.dart)
     await _saveAccounts(rest);
     if (rest.isNotEmpty) {
       await _switch(rest.first, null, beforeSwitch);
@@ -360,6 +375,9 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 }
 
 const _mainDb = 'encore.db';
+
+/// `accountCard:<account id>`: what the account switcher shows about a saved account (data/accounts.dart).
+const accountCardKey = 'accountCard:';
 
 /// Which server the original library file (encore.db) belongs to: the file and its downloads stay its own,
 /// also after it signs out, and another server gets a library file of its own (see _newDbFile).

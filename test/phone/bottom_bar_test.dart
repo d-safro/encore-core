@@ -90,6 +90,9 @@ void main() {
     final router = await pumpPhone(t, '/settings', overrides: [absAccountProvider.overrideWith(_SignedInToAbs.new)]);
     final tile = find.text('Your audiobooks');
     await t.scrollUntilVisible(tile, 300, scrollable: find.byType(Scrollable).first);
+    // clear of the song playing at the bottom, wherever the page's length left it
+    await Scrollable.ensureVisible(t.element(tile), alignment: 0.5);
+    await settle(t);
     await t.tap(tile);
     await settle(t);
     expect(router.state.uri.path, '/audiobooks');

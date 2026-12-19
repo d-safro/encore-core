@@ -110,6 +110,9 @@ class _Handler extends EncoreAudioHandler {
 }
 
 bool _ready = false;
+
+/// What the phone's keystore holds (key -> value), e.g. `accounts` for more saved accounts. Emptied by [pumpPhone].
+final phoneKeyring = <String, String>{};
 final _boundary = GlobalKey();
 
 /// The apps' own typeface and icons live in the apps: the phone app is expected next to this folder (../encore),
@@ -144,10 +147,11 @@ Future<void> setUpPhoneRig() async {
     const MethodChannel('plugins.flutter.io/path_provider'),
     (call) async => tmp.path,
   );
-  // nothing kept in the phone's keystore (the audiobooks sign-in looks there)
+  // the phone's keystore: nothing in it unless a test puts it in [phoneKeyring] (the audiobooks sign-in and the
+  // saved accounts look there)
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
     const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
-    (call) async => null,
+    (call) async => call.method == 'read' ? phoneKeyring[(call.arguments as Map?)?['key']] : null,
   );
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfiNoIsolate;
@@ -202,13 +206,18 @@ Future<GoRouter> pumpPhone(
   Size size = phoneSize,
   String theme = 'dark',
   String server = 'normal',
+  String serverKind = 'navidrome',
   bool playing = true,
   bool signedIn = true,
   double textScale = 1,
   Map<String, Object?> settings = const {},
   Map<String, Object> extraPrefs = const {},
+  Map<String, String> keyring = const {},
   List<Override> overrides = const [],
 }) async {
+  phoneKeyring
+    ..clear()
+    ..addAll(keyring);
   SharedPreferences.setMockInitialValues({
     'connectDevices': false,
     'settings': jsonEncode({...const Settings().toJson(), 'appTheme': theme, ...settings}),
@@ -216,6 +225,7 @@ Future<GoRouter> pumpPhone(
   });
   prefs = await SharedPreferences.getInstance();
   serverMode = server;
+  serverType = serverKind;
   t.view.physicalSize = size * _ratio;
   t.view.devicePixelRatio = _ratio;
   // the status bar and the gesture bar: screens keep clear of both
