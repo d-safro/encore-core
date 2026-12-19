@@ -199,26 +199,53 @@ class AppLook extends ThemeExtension<AppLook> {
   }
 }
 
+/// How a bottom tab's icon moves when it's tapped: each has its own (ui/tab_bar.dart draws them).
+enum TabMotion {
+  /// The house hops, and lands with a little bounce.
+  hop,
+
+  /// The sparkles shrink, flare and settle, turning a little as they do.
+  twinkle,
+
+  /// The stack of records rocks from side to side.
+  sway,
+
+  /// The magnifying glass goes once round, as if looking over the page.
+  orbit,
+
+  /// The headphones throb twice, like a beat.
+  beat,
+}
+
 /// The bottom tabs (also listed in Settings → Appearance to pick and reorder).
 const navDestinations = {
-  'home': (path: '/home', icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Home'),
+  'home': (
+    path: '/home',
+    icon: Icon(Icons.home_outlined),
+    selectedIcon: Icon(Icons.home_rounded),
+    label: 'Home',
+    motion: TabMotion.hop,
+  ),
   'discover': (
     path: '/discover',
     icon: Icon(Icons.auto_awesome_outlined),
     selectedIcon: Icon(Icons.auto_awesome),
     label: 'Discover',
+    motion: TabMotion.twinkle,
   ),
   'library': (
     path: '/library',
     icon: Icon(Icons.library_music_outlined),
     selectedIcon: Icon(Icons.library_music_rounded),
     label: 'Library',
+    motion: TabMotion.sway,
   ),
   'search': (
     path: '/search',
     icon: Icon(Icons.search_rounded),
     selectedIcon: Icon(Icons.search_rounded),
     label: 'Search',
+    motion: TabMotion.orbit,
   ),
   // added when you sign in to Audiobookshelf (data/audiobooks.dart)
   'audiobooks': (
@@ -226,5 +253,6 @@ const navDestinations = {
     icon: Icon(Icons.headphones_outlined),
     selectedIcon: Icon(Icons.headphones_rounded),
     label: 'Audiobooks',
+    motion: TabMotion.beat,
   ),
 };

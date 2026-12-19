@@ -1,8 +1,11 @@
 // The phone's bottom tabs.
 //
 // Encore's own bar rather than Material's NavigationBar, whose "name of the open tab only" setting lifts that one
-// icon above its neighbours and whose highlight is a fixed 64 x 32 block: here every icon sits on one line in
-// every setting, the highlight is a small tile sized to the icon, and the bar is as low as its contents allow.
+// icon above its neighbours and which marks the open tab with a block behind its icon: here every icon sits on one
+// line in every setting, the open tab's icon is simply coloured in (no block behind it), each icon has a move of
+// its own when it's tapped, and the bar is as low as its contents allow.
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +13,7 @@ import '../core/appearance.dart';
 import '../core/settings.dart';
 
 /// One of the bottom tabs, as core/appearance.dart lists them (navDestinations).
-typedef TabDestination = ({Icon icon, String label, String path, Icon selectedIcon});
+typedef TabDestination = ({Icon icon, String label, TabMotion motion, String path, Icon selectedIcon});
 
 class EncoreTabBar extends StatelessWidget {
   const EncoreTabBar({
@@ -32,10 +35,65 @@ class EncoreTabBar extends StatelessWidget {
   /// What the bar is drawn on: the page's colour unless given.
   final Color? color;
 
-  /// The tile behind the open tab's icon.
+  /// The box a tab's icon sits in. Nothing is drawn in it but the icon, except the mark that shows where a
+  /// keyboard or a pointer is.
   static const tile = Size(56, 30);
-  static const _edge = 6.0; // above the tile and below the name
-  static const _gap = 2.0; // between the tile and the name
+  static const _edge = 6.0; // above the icon's box and below the name
+  static const _gap = 2.0; // between the icon's box and the name
+
+  /// How long a tapped icon's move takes.
+  static const moveTime = Duration(milliseconds: 520);
+
+  /// Where a tapped icon is, [t] of the way (0 to 1) through its move: how far it has shifted, how far it has
+  /// turned (radians), how much wider and taller it is, and the point all that happens about. Every move starts
+  /// and ends at rest.
+  static ({Alignment about, Offset shift, Offset size, double turn}) moveAt(TabMotion motion, double t) {
+    // 0 outside from..to, rising to 1 half way between them and falling back
+    double arc(double from, double to) => t <= from || t >= to ? 0 : math.sin(math.pi * (t - from) / (to - from));
+    switch (motion) {
+      case TabMotion.hop:
+        // crouch, jump, land with a squash, and a small second bounce
+        final crouch = arc(0, 0.16), land = arc(0.5, 0.72);
+        final squash = 0.14 * crouch + 0.1 * land;
+        return (
+          about: Alignment.bottomCenter,
+          shift: Offset(0, -7 * arc(0.1, 0.56) - 2.5 * arc(0.66, 0.94)),
+          size: Offset(1 + squash, 1 - squash + 0.06 * arc(0.12, 0.5)),
+          turn: 0,
+        );
+      case TabMotion.twinkle:
+        // in, then out past its size, turning one way and back
+        final scale = 1 - 0.3 * arc(0, 0.4) + 0.24 * arc(0.32, 1);
+        return (
+          about: Alignment.center,
+          shift: Offset.zero,
+          size: Offset(scale, scale),
+          turn: -0.5 * math.sin(2 * math.pi * t) * (1 - t),
+        );
+      case TabMotion.sway:
+        // rocks on its bottom edge: left, right, a little left, still
+        return (
+          about: Alignment.bottomCenter,
+          shift: Offset.zero,
+          size: const Offset(1, 1),
+          turn: -0.3 * math.sin(3 * math.pi * t) * (1 - t),
+        );
+      case TabMotion.orbit:
+        // once round a small circle (eased, so it sets off and arrives gently)
+        final a = 2 * math.pi * Curves.easeInOut.transform(t);
+        return (
+          about: Alignment.center,
+          shift: Offset(3.5 * math.sin(a), -3.5 * (1 - math.cos(a))),
+          size: const Offset(1, 1),
+          turn: 0,
+        );
+      case TabMotion.beat:
+        // two beats, the second softer
+        final scale = 1 + 0.22 * arc(0, 0.4) + 0.12 * arc(0.48, 0.9);
+        return (about: Alignment.center, shift: Offset.zero, size: Offset(scale, scale), turn: 0);
+    }
+  }
+
   static const _nameSize = 11.0;
   static const _nameLine = 14.0;
 
@@ -121,7 +179,7 @@ class EncoreTabBar extends StatelessWidget {
   }
 }
 
-class _Tab extends StatelessWidget {
+class _Tab extends StatefulWidget {
   const _Tab({
     required this.tab,
     required this.index,
@@ -140,7 +198,25 @@ class _Tab extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_Tab> createState() => _TabState();
+}
+
+class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
+  /// The icon's move, played from the start at every tap.
+  late final _move = AnimationController(vsync: this, duration: EncoreTabBar.moveTime);
+
+  /// A finger is on the tab: the icon gives a little until it lifts.
+  var _down = false;
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final tab = widget.tab, selected = widget.selected, labels = widget.labels, height = widget.height;
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final look = AppLook.of(context);
@@ -149,17 +225,18 @@ class _Tab extends StatelessWidget {
     final named = labels != NavLabels.never;
     const tile = EncoreTabBar.tile;
     final top = named ? EncoreTabBar._edge : (height - tile.height) / 2;
-    // a rounded rectangle like every other control (never a pill): its corners follow Appearance → Corners
-    // (and stop short of half its height, where the roundest corners would make a pill of it)
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(look.r(10).clamp(0, tile.height / 2 - 3)),
-    );
-    final nameStyle = EncoreTabBar._nameStyle(theme, selected: selected, size: nameSize);
+    // the mark for a keyboard or a pointer: a rounded rectangle like every other control (never a pill), its
+    // corners following Appearance → Corners (and stopping short of half its height, where the roundest
+    // corners would make a pill of it)
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(look.r(10).clamp(0, tile.height / 2 - 3)));
+    final nameStyle = EncoreTabBar._nameStyle(theme, selected: selected, size: widget.nameSize);
     return Semantics(
       container: true,
       button: true,
       selected: selected,
-      label: '${tab.label}\n${MaterialLocalizations.of(context).tabLabel(tabIndex: index + 1, tabCount: count)}',
+      label:
+          '${tab.label}\n'
+          '${MaterialLocalizations.of(context).tabLabel(tabIndex: widget.index + 1, tabCount: widget.count)}',
       child: Tooltip(
         message: tab.label,
         excludeFromSemantics: true,
@@ -169,47 +246,60 @@ class _Tab extends StatelessWidget {
         child: _TileInk(
           top: top,
           customBorder: shape,
+          // a tap is answered by the icon itself (it gives, then makes its move): nothing lights up behind it.
+          // Only a keyboard's or a pointer's place is marked.
+          splashFactory: NoSplash.splashFactory,
           overlayColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.pressed)
-                ? cs.primary.withValues(alpha: 0.12)
+                ? Colors.transparent
                 : s.contains(WidgetState.hovered) || s.contains(WidgetState.focused)
                 ? cs.onSurface.withValues(alpha: 0.08)
                 : null,
           ),
-          onTap: onTap,
+          onHighlightChanged: (down) {
+            if (down != _down) setState(() => _down = down);
+          },
+          onTap: () {
+            if (!still) _move.forward(from: 0);
+            widget.onTap();
+          },
           child: ExcludeSemantics(
             child: Column(
               children: [
                 SizedBox(height: top),
                 SizedBox.fromSize(
                   size: tile,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      // the tile grows out of the icon as the tab opens
-                      TweenAnimationBuilder<double>(
-                        tween: Tween(end: selected ? 1 : 0),
-                        duration: time,
-                        curve: Curves.easeOutCubic,
-                        builder: (_, v, _) => Opacity(
-                          opacity: v,
-                          child: Transform.scale(
-                            scaleX: 0.55 + 0.45 * v,
-                            child: DecoratedBox(
-                              decoration: ShapeDecoration(color: cs.primary.withValues(alpha: 0.16), shape: shape),
-                              child: const SizedBox.expand(),
-                            ),
+                  child: Center(
+                    child: AnimatedBuilder(
+                      animation: _move,
+                      builder: (_, child) {
+                        if (!_move.isAnimating) return child!;
+                        final at = EncoreTabBar.moveAt(tab.motion, _move.value);
+                        return Transform.translate(
+                          offset: at.shift,
+                          child: Transform(
+                            alignment: at.about,
+                            transform: Matrix4.rotationZ(at.turn)
+                              ..multiply(Matrix4.diagonal3Values(at.size.dx, at.size.dy, 1)),
+                            child: child,
+                          ),
+                        );
+                      },
+                      child: AnimatedScale(
+                        scale: _down && !still ? 0.86 : 1,
+                        duration: const Duration(milliseconds: 110),
+                        curve: Curves.easeOut,
+                        // the open tab's icon is the same picture coloured in: the outline fades into it
+                        child: AnimatedSwitcher(
+                          duration: still ? Duration.zero : const Duration(milliseconds: 180),
+                          child: IconTheme.merge(
+                            key: ValueKey(selected),
+                            data: IconThemeData(size: 24, color: selected ? cs.primary : cs.onSurfaceVariant),
+                            child: selected ? tab.selectedIcon : tab.icon,
                           ),
                         ),
                       ),
-                      IconTheme.merge(
-                        data: IconThemeData(size: 24, color: selected ? cs.primary : cs.onSurfaceVariant),
-                        child: AnimatedSwitcher(
-                          duration: still ? Duration.zero : const Duration(milliseconds: 150),
-                          child: KeyedSubtree(key: ValueKey(selected), child: selected ? tab.selectedIcon : tab.icon),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
                 if (named) ...[
@@ -237,10 +327,17 @@ class _Tab extends StatelessWidget {
   }
 }
 
-/// The whole tab takes the tap; the ripple stays inside the tile.
+/// The whole tab takes the tap; the mark for a keyboard or a pointer stays inside the icon's box.
 class _TileInk extends InkResponse {
-  const _TileInk({required this.top, super.customBorder, super.overlayColor, super.onTap, super.child})
-    : super(containedInkWell: true, highlightColor: Colors.transparent);
+  const _TileInk({
+    required this.top,
+    super.customBorder,
+    super.overlayColor,
+    super.splashFactory,
+    super.onHighlightChanged,
+    super.onTap,
+    super.child,
+  }) : super(containedInkWell: true, highlightColor: Colors.transparent);
 
   final double top;
 
