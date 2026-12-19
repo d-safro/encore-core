@@ -6,10 +6,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/platform.dart';
 import '../../data/account.dart';
+import '../../data/accounts.dart';
 import '../../data/library.dart';
 import '../../data/my_library.dart';
 import '../../data/subsonic.dart' show friendlyError;
+import '../account_switcher.dart';
 import '../actions.dart';
+import 'account.dart' show changeName;
 import '../sheets.dart';
 import '../widgets.dart';
 
@@ -137,6 +140,7 @@ Future<void> showMyLibrary(BuildContext context, WidgetRef ref, LibraryInfo lib,
 
 /// Everyone with an account on the server (admins).
 final peopleProvider = FutureProvider.autoDispose<List<Person>>((ref) async {
+  ref.watch(profileVersionProvider); // a picture or a name changed
   final c = ref.watch(clientProvider);
   if (c == null) return const [];
   return c.people();
@@ -150,6 +154,7 @@ class PeopleScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final people = ref.watch(peopleProvider);
     final me = ref.watch(clientProvider)?.creds.username.toLowerCase();
+    ref.watch(accountExtensionProvider); // known before a person's menu opens
     return Scaffold(
       appBar: AppBar(title: const Text('People')),
       floatingActionButton: isDesktop
@@ -176,10 +181,14 @@ class PeopleScreen extends ConsumerWidget {
               ),
               for (final p in list)
                 ListTile(
-                  leading: Icon(p.admin ? Icons.admin_panel_settings_outlined : Icons.person_outline_rounded),
-                  title: Text(p.name.toLowerCase() == me ? '${p.name} (you)' : p.name),
+                  leading: PersonAvatar(p),
+                  title: Text(p.name.toLowerCase() == me ? '${p.shownName} (you)' : p.shownName),
                   subtitle: Text(
-                    [if (p.admin) 'Admin', p.ownLibrary ? 'Their own library' : 'The shared library'].join(' · '),
+                    [
+                      if (p.shownName != p.name) p.name,
+                      if (p.admin) 'Admin',
+                      p.ownLibrary ? 'Their own library' : 'The shared library',
+                    ].join(' · '),
                   ),
                   trailing: const Icon(Icons.more_horiz_rounded),
                   onTap: () => _menu(context, ref, p, itsMe: p.name.toLowerCase() == me),
@@ -193,16 +202,50 @@ class PeopleScreen extends ConsumerWidget {
   }
 
   Future<void> _menu(BuildContext context, WidgetRef ref, Person p, {required bool itsMe}) async {
+    // pictures and names kept by the server (encore.account): an admin may change a name or take a picture away,
+    // never choose someone's picture
+    final profiles = ref.read(accountExtensionProvider).value == true;
     await showAppSheet(
       context: context,
       showDragHandle: true,
       useRootNavigator: true,
+      isScrollControlled: true, // as tall as its rows, and it scrolls when they don't fit
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: ListView(
+          shrinkWrap: true,
           children: [
-            ListTile(title: Text(p.name)),
+            ListTile(
+              leading: PersonAvatar(p),
+              title: Text(p.shownName),
+              subtitle: p.shownName != p.name ? Text(p.name) : null,
+            ),
             const Divider(height: 1),
+            if (profiles)
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Change name'),
+                subtitle: Text('Shown as ${p.shownName}'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  changeName(context, ref, person: p);
+                },
+              ),
+            if (profiles && p.avatar.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.hide_image_outlined),
+                title: const Text('Remove picture'),
+                subtitle: Text(itsMe ? 'Your letter shows again' : 'Their letter shows again. Only they can choose a picture.'),
+                onTap: () async {
+                  Navigator.pop(sheet);
+                  try {
+                    await ref.read(clientProvider)?.deleteAvatar(username: itsMe ? null : p.name);
+                    ref.read(profileVersionProvider.notifier).bump();
+                    if (context.mounted) toast(context, itsMe ? 'Picture removed' : 'Removed ${p.shownName}\'s picture');
+                  } catch (e) {
+                    if (context.mounted) toast(context, "Couldn't remove it: ${profileError(e)}");
+                  }
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.library_music_outlined),
               title: const Text('Library'),

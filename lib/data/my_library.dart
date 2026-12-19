@@ -48,18 +48,25 @@ enum LibraryStart {
 
 /// Someone with an account on the server.
 class Person {
-  const Person({required this.name, this.admin = false, this.ownLibrary = false, this.displayName = ''});
+  const Person({required this.name, this.admin = false, this.ownLibrary = false, this.displayName = '', this.avatar = ''});
   final String name;
   final bool admin, ownLibrary;
 
   /// The name they chose (Conductor's `encore.account`); '' when none, or the server keeps none.
   final String displayName;
 
+  /// Their chosen picture's token (`encore.account`: it changes with each picture); '' for none: their letter shows.
+  final String avatar;
+
+  /// What to call them: the name they chose, else the username.
+  String get shownName => displayName.trim().isEmpty ? name : displayName.trim();
+
   factory Person.fromJson(Map<String, dynamic> j) => Person(
     name: '${j['username'] ?? ''}',
     admin: j['adminRole'] == true,
     ownLibrary: j['ownLibrary'] == true,
     displayName: '${j['displayName'] ?? ''}',
+    avatar: '${j['avatar'] ?? ''}',
   );
 }
 
@@ -179,8 +186,27 @@ final myLibraryProvider = FutureProvider<LibraryInfo?>((ref) async {
   }
 });
 
+/// Goes up when someone's picture or name changed (Conductor's `profile` live event, or a change made here):
+/// what shows people (you, People) is asked for again.
+class ProfileVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+  void bump() => state++;
+}
+
+final profileVersionProvider = NotifierProvider<ProfileVersion, int>(ProfileVersion.new);
+
+/// Someone's picture or name changed, here or on another device (`profile`, sent to everyone signed in): watched
+/// by the app.
+final profileChangesProvider = Provider<void>((ref) {
+  final live = ref.watch(liveEventsProvider);
+  final sub = live?.events.where((e) => e.type == 'profile').listen((_) => ref.read(profileVersionProvider.notifier).bump());
+  ref.onDispose(() => sub?.cancel());
+});
+
 /// The account you're signed in with, as the server knows it (an admin or not); null until it has answered.
 final meProvider = FutureProvider<Person?>((ref) async {
+  ref.watch(profileVersionProvider);
   final c = ref.watch(clientProvider);
   if (c == null) return null;
   try {

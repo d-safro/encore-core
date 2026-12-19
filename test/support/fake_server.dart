@@ -3,6 +3,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:image/image.dart' as img;
 import 'package:http/testing.dart';
 
 /// Where made-up cover pictures are (phone_rig.dart's makeCovers), or empty: covers then draw their placeholder.
@@ -174,6 +175,103 @@ var serverMode = 'normal';
 
 /// What the pretend server says it is (the ping's `type`): 'navidrome', or 'conductor'.
 var serverType = 'navidrome';
+
+/// The pretend server keeps a picture and a name for each account (Conductor's `encore.account`).
+var serverProfiles = false;
+
+/// What it keeps: username -> {'displayName': ..., 'avatar': token}. Emptied by [resetProfiles].
+final profiles = <String, Map<String, String>>{};
+
+/// The pictures sent with setAvatar, in order, and every call of the encore.account kind (method + query).
+final avatarsSent = <List<int>>[];
+final profileCalls = <String>[];
+
+void resetProfiles({bool on = false, Map<String, Map<String, String>> start = const {}}) {
+  serverProfiles = on;
+  profiles
+    ..clear()
+    ..addAll({for (final e in start.entries) e.key: {...e.value}});
+  avatarsSent.clear();
+  profileCalls.clear();
+}
+
+/// The people with an account on the pretend server.
+const fakePeople = ['demo', 'kids', 'ann'];
+
+Map<String, dynamic> _userJson(String u) => {
+  'username': u,
+  'adminRole': serverFixes || (u == 'demo' && (serverProfiles || fakeAdmin)),
+  'ownLibrary': false,
+  if (serverProfiles) ...{'displayName': profiles[u]?['displayName'] ?? '', 'avatar': profiles[u]?['avatar'] ?? ''},
+};
+
+var _avatarCount = 0;
+
+/// The encore.account calls, as Conductor answers them (docs/api/encore.account.md): null for any other call.
+http.Response? _profileCall(http.Request req, String method, Map<String, String> q) {
+  if (!{'setAvatar', 'deleteAvatar', 'setProfile', 'getAvatar'}.contains(method)) return null;
+  if (!serverProfiles) return null; // an older server: the calls aren't there (an empty answer below)
+  profileCalls.add('$method ${[for (final e in q.entries) if (!{'u', 't', 's', 'v', 'c', 'f'}.contains(e.key)) '${e.key}=${e.value}'].join('&')}'.trim());
+  http.Response failed(int code, String message) => http.Response(
+    jsonEncode({'subsonic-response': {'status': 'failed', 'version': '1.16.1', 'error': {'code': code, 'message': message}}}),
+    200,
+  );
+  http.Response user(String u) => http.Response(
+    jsonEncode({'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': serverType, 'user': _userJson(u)}}),
+    200,
+    headers: {'content-type': 'application/json; charset=utf-8'},
+  );
+  final me = q['u'] ?? 'demo';
+  final who = q['username'] ?? me;
+  if (!fakePeople.contains(who)) return failed(70, 'User not found');
+  final admin = me == 'demo';
+  switch (method) {
+    case 'getAvatar':
+      return http.Response.bytes(fakeAvatarPng(who), 200, headers: {'content-type': 'image/png'});
+    case 'setAvatar':
+      if (q.containsKey('username') && who != me) return failed(50, "You can only choose your own picture");
+      final bytes = req.bodyBytes;
+      if (bytes.length > 8 << 20) return http.Response('The picture is too large (8 MB at most)', 413);
+      final jpeg = bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+      final png = bytes.length > 3 && bytes[0] == 0x89 && bytes[1] == 0x50;
+      if (!jpeg && !png) return failed(10, 'The picture must be JPEG, PNG or WebP');
+      avatarsSent.add(bytes);
+      profiles.putIfAbsent(who, () => {})['avatar'] = 'tok${++_avatarCount}';
+      return user(who);
+    case 'deleteAvatar':
+      if (who != me && !admin) return failed(50, 'Only an admin can take away someone else\'s picture');
+      profiles.putIfAbsent(who, () => {})['avatar'] = '';
+      return user(who);
+    default: // setProfile
+      if (who != me && !admin) return failed(50, 'Only an admin can change someone else\'s name');
+      final name = q['displayName'];
+      if (name == null) return user(who); // nothing to change
+      if (name.trim().length > 64) return failed(10, 'The name is too long (64 characters at most)');
+      profiles.putIfAbsent(who, () => {})['displayName'] = name.trim();
+      return user(who);
+  }
+}
+
+/// A made-up picture for [user]: two colours and a circle, different for each person.
+List<int> fakeAvatarPng(String user) {
+  final h = user.codeUnits.fold<int>(7, (a, b) => (a * 31 + b) % 360);
+  final im = img.Image(width: 96, height: 96);
+  for (var y = 0; y < 96; y++) {
+    for (var x = 0; x < 96; x++) {
+      final inside = (x - 48) * (x - 48) + (y - 38) * (y - 38) < 18 * 18 ||
+          ((x - 48) * (x - 48)) / (34 * 34) + ((y - 100) * (y - 100)) / (36 * 36) < 1;
+      final t = (x + y) / 192;
+      im.setPixelRgb(
+        x,
+        y,
+        inside ? 240 : (80 + 120 * t + h) % 256 ~/ 1,
+        inside ? 214 : (140 - 60 * t) ~/ 1,
+        inside ? 190 : (120 + h ~/ 3) % 256,
+      );
+    }
+  }
+  return img.encodePng(im);
+}
 
 /// The server says what it's getting (Conductor's encore.requests): a song looking, one downloading, one arrived.
 var serverGets = false;
@@ -593,10 +691,13 @@ Map<String, dynamic> answer(String method, Map<String, String> q, [Map<String, L
         'openSubsonicExtensions': [
           if (serverGets || serverFixes) {'name': 'encore.requests', 'versions': [1, if (serverFixes) 2]},
           if (serverFixes) {'name': 'encore.tags', 'versions': [1]},
+          if (serverProfiles) {'name': 'encore.account', 'versions': [1]},
         ],
       };
     case 'getUser':
-      return {'user': {'username': q['username'] ?? 'demo', 'adminRole': serverFixes || fakeAdmin}};
+      return {'user': _userJson(q['username'] ?? q['u'] ?? 'demo')};
+    case 'getUsers':
+      return {'users': {'user': [for (final u in fakePeople) _userJson(u)]}};
     case 'getTagProblems':
       return {
         'tagProblems': {
@@ -678,11 +779,13 @@ http.Client fakeServer() => MockClient((req) async {
   final method = req.url.pathSegments.isEmpty ? '' : req.url.pathSegments.last;
   final q = {...req.url.queryParameters};
   final all = {...req.url.queryParametersAll};
-  if (req.method == 'POST' && req.body.isNotEmpty) {
+  // (setAvatar's body is the picture, not a form)
+  if (req.method == 'POST' && method != 'setAvatar' && req.body.isNotEmpty) {
     q.addAll(Uri.splitQueryString(req.body));
     all.addAll(Uri(query: req.body).queryParametersAll);
   }
   if (!req.url.path.contains('/rest/')) return http.Response('{}', 404);
+  if (_profileCall(req, method, q) case final r?) return r;
   // Navidrome doesn't let apps manage accounts: HTTP 501, no Subsonic answer
   if (method == 'changePassword' && serverType == 'navidrome') return http.Response('Not implemented', 501);
   if (serverMode == 'error' && !req.url.path.endsWith('/ping')) {

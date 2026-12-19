@@ -1,4 +1,8 @@
 import 'dart:io' show File;
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -14,7 +18,9 @@ import '../../data/subsonic.dart';
 import '../../playback/handler.dart';
 import '../account_switcher.dart';
 import '../actions.dart';
+import '../sheets.dart';
 import '../widgets.dart';
+import 'playlist_edit.dart' show CropScreen;
 import 'people.dart';
 
 /// Your account (Home › your picture › Manage your account): your picture and name, which library you have,
@@ -32,7 +38,7 @@ class AccountTile extends ConsumerWidget {
     final me = ref.watch(currentAccountProvider);
     if (me == null) return const SizedBox.shrink();
     return ListTile(
-      leading: AccountAvatar(name: me.name, user: me.user),
+      leading: EntryAvatar(me),
       title: Text(me.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       // an address has no spaces to break at: cut with "…" rather than broken mid-word
       subtitle: Text(me.line, maxLines: 2, overflow: TextOverflow.ellipsis),
@@ -54,10 +60,10 @@ class AccountScreen extends ConsumerWidget {
     final others = [...?ref.watch(accountsProvider).value?.where((e) => !e.current)];
     final kind = ref.watch(serverKindProvider).value ?? '';
     final canChangePassword = ref.watch(passwordChangeProvider);
-    // greyed out with why: changing them comes with Conductor's encore.account calls (accountExtensionProvider)
-    final why = ref.watch(accountExtensionProvider).value == true
-        ? "Your server keeps them, but this Encore can't change them yet: it comes in an update"
-        : kind == 'conductor'
+    // a picture and a name of your own, where the server keeps them (Conductor's encore.account); else greyed out
+    // with why
+    final editable = ref.watch(accountExtensionProvider).value == true;
+    final why = kind == 'conductor'
         ? "Your server can't keep a picture or a name: it needs Conductor $_accountConductor or later"
         : "This server can't keep a picture or a name";
     if (me == null) return Scaffold(appBar: AppBar(title: const Text('Your account')));
@@ -70,7 +76,7 @@ class AccountScreen extends ConsumerWidget {
             padding: const EdgeInsets.only(bottom: 32),
             children: [
               const SizedBox(height: 12),
-              Center(child: AccountAvatar(name: me.name, user: me.user, size: 104)),
+              Center(child: _Picture(me, editable: editable)),
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -102,17 +108,42 @@ class AccountScreen extends ConsumerWidget {
                       border: Border.all(color: cs.outlineVariant),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Text('Admin', style: t.labelMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600)),
+                    child: Text(
+                      'Admin',
+                      style: t.labelMedium?.copyWith(color: cs.primary, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ),
               ],
               const SizedBox(height: 8),
-              ListTile(
-                enabled: false,
-                leading: const Icon(Icons.photo_camera_outlined),
-                title: const Text('Change picture and name'),
-                subtitle: Text(why),
-              ),
+              if (editable) ...[
+                ListTile(
+                  leading: const Icon(Icons.photo_camera_outlined),
+                  title: const Text('Change picture'),
+                  subtitle: Text(
+                    me.avatar.isEmpty
+                        ? 'Your other devices, and everyone on your server, see it'
+                        : 'Choose another, or go back to your letter',
+                  ),
+                  onTap: () => changePicture(context, ref),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: const Text('Change name'),
+                  subtitle: Text(
+                    me.card.displayName.trim().isEmpty
+                        ? 'People see your username, ${me.user}'
+                        : 'People see ${me.name}',
+                  ),
+                  onTap: () => changeName(context, ref),
+                ),
+              ] else
+                ListTile(
+                  enabled: false,
+                  leading: const Icon(Icons.photo_camera_outlined),
+                  title: const Text('Change picture and name'),
+                  subtitle: Text(why),
+                ),
               const SectionTitle('This account'),
               const LibraryTiles(),
               if (canChangePassword)
@@ -126,7 +157,7 @@ class AccountScreen extends ConsumerWidget {
               SectionTitle('Accounts on this $deviceWord'),
               for (final e in others)
                 ListTile(
-                  leading: AccountAvatar(name: e.name, user: e.user),
+                  leading: EntryAvatar(e),
                   title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                   subtitle: Text('${e.line} · $tapWordLower to switch', maxLines: 2, overflow: TextOverflow.ellipsis),
                   onTap: () => switchAccount(context, ref, e),
@@ -134,7 +165,9 @@ class AccountScreen extends ConsumerWidget {
               ListTile(
                 leading: const Icon(Icons.add_rounded),
                 title: const Text('Add an account'),
-                subtitle: Text(can.downloads ? 'Each keeps its own downloads, queue and pins' : 'Each keeps its own queue and pins'),
+                subtitle: Text(
+                  can.downloads ? 'Each keeps its own downloads, queue and pins' : 'Each keeps its own queue and pins',
+                ),
                 onTap: () => addAccount(context, me),
               ),
               const SizedBox(height: 8),
@@ -154,6 +187,172 @@ class AccountScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+/// Your picture, big; on a server that keeps pictures, a camera on it: tap to change it.
+class _Picture extends ConsumerWidget {
+  const _Picture(this.me, {required this.editable});
+  final AccountEntry me;
+  final bool editable;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final picture = EntryAvatar(me, size: 104);
+    if (!editable) return picture;
+    final cs = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: 'Change picture',
+      excludeSemantics: true,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => changePicture(context, ref),
+        child: Stack(
+          children: [
+            picture,
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: cs.primary,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 3),
+                ),
+                child: Icon(Icons.photo_camera_rounded, size: 18, color: cs.onPrimary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// After the server took a new picture or name: kept on the account's card, and shown again everywhere.
+Future<void> _saved(WidgetRef ref, Person p) async {
+  final me = ref.read(currentAccountProvider);
+  if (me != null) await AccountCard.save(me.id, me.card.copyWith(displayName: p.displayName, avatar: p.avatar));
+  ref.read(profileVersionProvider.notifier).bump();
+  ref.invalidate(accountsProvider);
+}
+
+/// Tests: what "Choose from your photos" / "Choose a file" picks ('photos' or 'files'), in place of the
+/// device's own picker.
+Future<Uint8List?> Function(String from)? debugPickPicture;
+
+/// Change your picture: from your photos or your files, moved and zoomed into a square on the device and sent
+/// as a JPEG (so a HEIC photo or any other kind the server doesn't take still works where the device can show
+/// it); or back to your letter.
+Future<void> changePicture(BuildContext context, WidgetRef ref) async {
+  final me = ref.read(currentAccountProvider);
+  final c = ref.read(clientProvider);
+  if (me == null || c == null) return;
+  final choice = await showAppSheet<String>(
+    context: context,
+    showDragHandle: true,
+    useRootNavigator: true,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const ListTile(title: Text('Your picture')),
+          // the desktop has one file chooser for both
+          if (!isDesktop)
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from your photos'),
+              onTap: () => Navigator.pop(ctx, 'photos'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.folder_open_outlined),
+            title: Text(isDesktop ? 'Choose a picture' : 'Choose a file'),
+            onTap: () => Navigator.pop(ctx, 'files'),
+          ),
+          if (me.avatar.isNotEmpty)
+            ListTile(
+              leading: const Icon(Icons.hide_image_outlined),
+              title: const Text('Remove picture'),
+              subtitle: const Text('Your letter shows again'),
+              onTap: () => Navigator.pop(ctx, 'remove'),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    ),
+  );
+  if (choice == null || !context.mounted) return;
+  try {
+    if (choice == 'remove') {
+      await _saved(ref, await c.deleteAvatar());
+      if (context.mounted) toast(context, 'Picture removed');
+      return;
+    }
+    final Uint8List? bytes = debugPickPicture != null
+        ? await debugPickPicture!(choice)
+        : choice == 'photos'
+        ? await (await ImagePicker().pickImage(
+            source: ImageSource.gallery,
+            maxWidth: 2400,
+            maxHeight: 2400,
+          ))?.readAsBytes()
+        : await (await FilePicker.pickFiles(type: FileType.image)).firstOrNull?.readAsBytes();
+    if (bytes == null || !context.mounted) return;
+    final jpeg = await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push<Uint8List>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => CropScreen(bytes)));
+    if (jpeg == null || !context.mounted) return;
+    toast(context, 'Saving your picture…');
+    await _saved(ref, await c.setAvatar(jpeg));
+    if (context.mounted) toast(context, 'Your picture is saved: your other devices show it too');
+  } catch (e) {
+    if (context.mounted) toast(context, "Couldn't change your picture: ${profileError(e)}");
+  }
+}
+
+/// Change the name you show (yours, or for an admin [person]'s): '' shows the username.
+Future<void> changeName(BuildContext context, WidgetRef ref, {Person? person}) async {
+  final me = ref.read(currentAccountProvider);
+  final c = ref.read(clientProvider);
+  if (c == null || (person == null && me == null)) return;
+  final user = person?.name ?? me!.user;
+  final now = person?.displayName ?? me!.card.displayName;
+  final ctl = TextEditingController(text: now);
+  final name = await showDialog<String>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: Text(person == null ? 'Your name' : 'Name for $user'),
+      content: TextField(
+        controller: ctl,
+        autofocus: true,
+        maxLength: maxDisplayName,
+        textCapitalization: TextCapitalization.words,
+        decoration: InputDecoration(
+          labelText: 'Name',
+          helperText: 'Leave it empty to show the username, $user',
+          helperMaxLines: 2,
+        ),
+        onSubmitted: (v) => Navigator.pop(d, v),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(d, ctl.text), child: const Text('Save')),
+      ],
+    ),
+  );
+  if (name == null || name.trim() == now.trim() || !context.mounted) return;
+  try {
+    final p = await c.setProfile(name, username: person?.name);
+    if (person == null || person.name.toLowerCase() == me?.user.toLowerCase()) {
+      await _saved(ref, p);
+    } else {
+      ref.read(profileVersionProvider.notifier).bump();
+    }
+    if (context.mounted) toast(context, name.trim().isEmpty ? 'The username shows again' : 'Name saved');
+  } catch (e) {
+    if (context.mounted) toast(context, "Couldn't change the name: ${profileError(e)}");
   }
 }
 
@@ -269,7 +468,12 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
           children: [
             TextField(controller: _now, obscureText: true, autofocus: true, decoration: d('Your password now')),
             TextField(controller: _new, obscureText: true, decoration: d('New password')),
-            TextField(controller: _again, obscureText: true, decoration: d('New password again'), onSubmitted: (_) => _save()),
+            TextField(
+              controller: _again,
+              obscureText: true,
+              decoration: d('New password again'),
+              onSubmitted: (_) => _save(),
+            ),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
