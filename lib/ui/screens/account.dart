@@ -28,7 +28,7 @@ import 'people.dart';
 /// greyed out with a line saying why.
 
 /// Which Conductor keeps a picture and a name for each account (`encore.account`).
-const _accountConductor = '1.15';
+const _accountConductor = '1.14';
 
 /// Settings › Server: you, opening this page.
 class AccountTile extends ConsumerWidget {

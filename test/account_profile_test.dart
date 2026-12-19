@@ -271,7 +271,7 @@ void main() {
   testWidgets('an older server: picture and name stay greyed out with why', (t) async {
     resetProfiles(); // a Conductor before encore.account
     await pump(t, '/account');
-    expect(find.text("Your server can't keep a picture or a name: it needs Conductor 1.15 or later"), findsOneWidget);
+    expect(find.text("Your server can't keep a picture or a name: it needs Conductor 1.14 or later"), findsOneWidget);
     expect(t.widget<ListTile>(find.widgetWithText(ListTile, 'Change picture and name')).enabled, isFalse);
     expect(find.text('Change name'), findsNothing);
     expect(pictures(t), isEmpty);

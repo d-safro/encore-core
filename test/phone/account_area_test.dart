@@ -45,7 +45,7 @@ void main() {
         await t.scrollUntilVisible(find.text('Change picture and name'), 150, scrollable: list);
         expect(
           find.text(kind == 'conductor'
-              ? "Your server can't keep a picture or a name: it needs Conductor 1.15 or later"
+              ? "Your server can't keep a picture or a name: it needs Conductor 1.14 or later"
               : "This server can't keep a picture or a name"),
           findsOneWidget,
         );

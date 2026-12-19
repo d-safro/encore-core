@@ -371,7 +371,7 @@ void main() {
     await pump(t, '/account');
     final tile = t.widget<ListTile>(find.widgetWithText(ListTile, 'Change picture and name'));
     expect(tile.enabled, isFalse);
-    expect(find.text("Your server can't keep a picture or a name: it needs Conductor 1.15 or later"), findsOneWidget);
+    expect(find.text("Your server can't keep a picture or a name: it needs Conductor 1.14 or later"), findsOneWidget);
   });
 
   for (final page in ['/account', '/switcher']) {

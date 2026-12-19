@@ -144,7 +144,7 @@ final currentAccountProvider = Provider<AccountEntry?>((ref) {
   return AccountEntry(a, AccountCard.of(a.id), current: true);
 });
 
-/// Whether the server keeps a picture and a name for each account (Conductor's `encore.account`, from 1.15:
+/// Whether the server keeps a picture and a name for each account (Conductor's `encore.account`, from 1.14:
 /// `displayName` and `avatar` on getUser, setAvatar, deleteAvatar, setProfile, the `profile` live event).
 /// This Encore only shows what's there; changing them comes with the calls (account area, step 3).
 final accountExtensionProvider = FutureProvider<bool>((ref) async {
