@@ -22,6 +22,7 @@ import '../playback/handler.dart';
 import '../playback/not_for_me.dart';
 import 'screens/fix_details.dart';
 import 'screens/radio.dart';
+import 'screens/smart_playlist.dart' show askPlaylistName;
 import 'state.dart';
 import 'widgets.dart' show Cover, nSongs;
 import 'sheets.dart';
@@ -222,7 +223,7 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
   final later = wanted.isEmpty || songs.length == 1 ? '' : ' (${nSongs(wanted.length)} once they\'re downloaded)';
   try {
     if (choice == 'new') {
-      final name = await askText(context, 'New playlist', 'Name');
+      final name = await askPlaylistName(context);
       if (name == null || name.isEmpty) return;
       final made = await c.createPlaylist(name, [...ids, ...wanted.map((s) => s.id)]);
       ref.invalidate(playlistsProvider);
@@ -289,7 +290,11 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
 /// A toast with an Undo button. [undo] runs if it's pressed; a failure shows as another toast.
 void undoToast(BuildContext context, String text, Future<void> Function() undo) {
   if (!context.mounted) return;
-  final messenger = ScaffoldMessenger.of(context);
+  undoSnack(ScaffoldMessenger.of(context), text, undo);
+}
+
+/// [undoToast] for a place that may be gone by the time it shows (a song's row taken out of its list).
+void undoSnack(ScaffoldMessengerState messenger, String text, Future<void> Function() undo) {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -316,6 +321,60 @@ void undoToast(BuildContext context, String text, Future<void> Function() undo) 
     );
 }
 
+/// Where a song's row is: the playlist and its position in it, for "Remove from this playlist".
+class PlaylistSpot {
+  const PlaylistSpot(this.id, this.name, this.index);
+  final String id, name;
+  final int index;
+}
+
+/// Whether you can change this playlist: yours (or the server doesn't say whose it is). Someone else's public
+/// playlist is only for listening.
+bool canEditPlaylist(WidgetRef ref, Playlist p) {
+  final me = ref.read(accountProvider).value?.username ?? '';
+  return p.owner.isEmpty || me.isEmpty || p.owner.toLowerCase() == me.toLowerCase();
+}
+
+/// Takes one song out of a playlist, with Undo. The playlist is read again first: if it changed since the page
+/// showed it, the same song nearest to where it was goes, never another one.
+Future<void> removeFromPlaylist(BuildContext context, WidgetRef ref, PlaylistSpot spot, Song song) async {
+  final c = ref.read(clientProvider);
+  if (c == null) return;
+  final container = ProviderScope.containerOf(context);
+  final messenger = ScaffoldMessenger.of(context);
+  void refresh() {
+    container.invalidate(playlistProvider(spot.id));
+    container.invalidate(playlistsProvider);
+  }
+
+  try {
+    final now = [for (final s in (await c.playlist(spot.id)).songs) s.id];
+    final at = nearestIndex(now, song.id, spot.index);
+    if (at < 0) {
+      refresh();
+      messenger.showSnackBar(
+        SnackBar(content: Text('"${song.title}" isn\'t in ${spot.name} any more'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    await c.updatePlaylist(spot.id, removeIndexes: [at]);
+    refresh();
+    undoSnack(messenger, 'Removed "${song.title}" from ${spot.name}', () async {
+      final ids = [for (final s in (await c.playlist(spot.id)).songs) s.id];
+      if (at >= ids.length) {
+        await c.updatePlaylist(spot.id, add: [song.id]);
+      } else {
+        await c.setPlaylistSongs(spot.id, [...ids.take(at), song.id, ...ids.skip(at)]);
+      }
+      refresh();
+    });
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text("Couldn't remove it: ${friendlyError(e)}"), behavior: SnackBarBehavior.floating),
+    );
+  }
+}
+
 Future<String?> askText(BuildContext context, String title, String label, {String initial = ''}) {
   final ctl = TextEditingController(text: initial);
   return showDialog<String>(
@@ -336,14 +395,14 @@ Future<String?> askText(BuildContext context, String title, String label, {Strin
   );
 }
 
-Future<bool> confirm(BuildContext context, String title, String text, {String ok = 'Delete'}) async =>
+Future<bool> confirm(BuildContext context, String title, String text, {String ok = 'Delete', String cancel = 'Cancel'}) async =>
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(cancel)),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
         ],
       ),
@@ -437,6 +496,7 @@ Future<void> showSongMenu(
   Song song, {
   List<Song>? context_,
   int? queueIndex,
+  PlaylistSpot? playlist,
 }) async {
   if (isLocalFileId(song.id)) return showLocalSongMenu(context, ref, song, queueIndex: queueIndex);
   final downloads = ref.read(downloadsProvider);
@@ -667,6 +727,15 @@ Future<void> showSongMenu(
                     have
                         ? ref.read(downloadsProvider.notifier).remove([song.id])
                         : ref.read(downloadsProvider.notifier).download([song], manual: true);
+                  },
+                ),
+              if (playlist != null && online)
+                MenuTile(
+                  leading: const Icon(Icons.playlist_remove_rounded),
+                  title: const Text('Remove from this playlist'),
+                  onTap: () {
+                    close();
+                    removeFromPlaylist(context, ref, playlist, song);
                   },
                 ),
               if (queueIndex != null)

@@ -188,9 +188,96 @@ Map<String, dynamic> _request(String id, String title, String state, {double pro
   if (songId != null) 'arrived': '2026-11-23T11:00:00Z',
 };
 
+/// Playlists that change, for tests of making and editing them: while it's set, the playlist calls are answered
+/// from it (and change it) in place of the made-up ones above, which never change. Every change is in [writes].
+FakePlaylists? playlistStore;
+
+class FakePlaylist {
+  FakePlaylist(this.id, this.name, this.songs, {this.comment = '', this.public = false, this.owner = 'demo'});
+  final String id;
+  String name, comment, owner;
+  bool public;
+  final List<String> songs; // song ids, as songJson makes them ('s<album>-<track>')
+}
+
+class FakePlaylists {
+  FakePlaylists([Iterable<FakePlaylist> start = const []]) {
+    for (final p in start) {
+      lists[p.id] = p;
+    }
+  }
+  final lists = <String, FakePlaylist>{};
+  final writes = <String>[];
+  var _next = 100;
+
+  /// A song's made-up details from its id.
+  static Map<String, dynamic> song(String id) {
+    final m = RegExp(r'^s(\d+)-(\d+)$').firstMatch(id);
+    return m == null ? {'id': id, 'title': id} : songJson(int.parse(m[1]!), int.parse(m[2]!));
+  }
+
+  Map<String, dynamic> json(FakePlaylist p, {bool songs = false}) => {
+    'id': p.id,
+    'name': p.name,
+    'comment': p.comment,
+    'owner': p.owner,
+    'public': p.public,
+    'songCount': p.songs.length,
+    'duration': p.songs.length * 200,
+    'coverArt': '',
+    if (songs) 'entry': [for (final id in p.songs) song(id)],
+  };
+
+  /// [all]: every value of each parameter (a playlist's songs come as songId=…&songId=…).
+  Map<String, dynamic>? answer(String method, Map<String, List<String>> all) {
+    String? one(String k) => all[k]?.firstOrNull;
+    switch (method) {
+      case 'getPlaylists':
+        return {
+          'playlists': {'playlist': [for (final p in lists.values) json(p)]},
+        };
+      case 'getPlaylist':
+        final p = lists[one('id')];
+        return p == null ? {} : {'playlist': json(p, songs: true)};
+      case 'createPlaylist':
+        final songs = all['songId'] ?? const [];
+        final id = one('playlistId');
+        writes.add(id == null ? 'create ${one('name')}' : 'replace $id');
+        if (id != null) {
+          lists[id]!.songs
+            ..clear()
+            ..addAll(songs);
+          return {'playlist': json(lists[id]!, songs: true)};
+        }
+        final p = FakePlaylist('pl${_next++}', one('name') ?? '', [...songs]);
+        lists[p.id] = p;
+        return {'playlist': json(p, songs: true)};
+      case 'updatePlaylist':
+        final p = lists[one('playlistId')]!;
+        if (one('name') case final n?) p.name = n;
+        if (one('comment') case final c?) p.comment = c;
+        if (one('public') case final v?) p.public = v == 'true';
+        final remove = [for (final i in all['songIndexToRemove'] ?? const <String>[]) int.parse(i)]..sort();
+        for (final i in remove.reversed) {
+          p.songs.removeAt(i);
+        }
+        final add = all['songIdToAdd'] ?? const <String>[];
+        p.songs.addAll(add);
+        writes.add('update ${p.id}${remove.isEmpty ? '' : ' -$remove'}${add.isEmpty ? '' : ' +$add'}');
+        return {};
+      case 'deletePlaylist':
+        lists.remove(one('id'));
+        writes.add('delete ${one('id')}');
+        return {};
+    }
+    return null;
+  }
+}
+
 /// Answers for each Subsonic method. Unknown methods get an empty "ok".
-Map<String, dynamic> answer(String method, Map<String, String> q) {
+Map<String, dynamic> answer(String method, Map<String, String> q, [Map<String, List<String>>? all]) {
   if (serverMode == 'empty' && method != 'ping') return {};
+  if (playlistStore?.answer(method, all ?? {for (final e in q.entries) e.key: [e.value]}) case final a?) return a;
   switch (method) {
     case 'ping':
       return {};
@@ -514,7 +601,11 @@ Map<String, dynamic> answer(String method, Map<String, String> q) {
 http.Client fakeServer() => MockClient((req) async {
   final method = req.url.pathSegments.isEmpty ? '' : req.url.pathSegments.last;
   final q = {...req.url.queryParameters};
-  if (req.method == 'POST' && req.body.isNotEmpty) q.addAll(Uri.splitQueryString(req.body));
+  final all = {...req.url.queryParametersAll};
+  if (req.method == 'POST' && req.body.isNotEmpty) {
+    q.addAll(Uri.splitQueryString(req.body));
+    all.addAll(Uri(query: req.body).queryParametersAll);
+  }
   if (!req.url.path.contains('/rest/')) return http.Response('{}', 404);
   if (serverMode == 'error' && !req.url.path.endsWith('/ping')) {
     return http.Response(
@@ -529,7 +620,7 @@ http.Client fakeServer() => MockClient((req) async {
     );
   }
   final body = {
-    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': 'navidrome', 'openSubsonic': true, ...answer(method, q)},
+    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': 'navidrome', 'openSubsonic': true, ...answer(method, q, all)},
   };
   return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 });

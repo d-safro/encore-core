@@ -122,6 +122,62 @@ final smartPresets = <(String, String, Map<String, dynamic>)>[
   ),
 ];
 
+/// A new, empty playlist: its name first (with Create), then its page opens at once, where a big Add songs waits.
+/// [name]: already chosen (the desktop's sidebar), so nothing is asked.
+Future<String?> createPlaylistAndOpen(BuildContext context, WidgetRef ref, {String? name}) async {
+  final c = ref.read(clientProvider);
+  if (c == null) return null;
+  name ??= await askPlaylistName(context);
+  if (name == null || name.isEmpty || !context.mounted) return null;
+  try {
+    var id = (await c.createPlaylist(name, const [])).id;
+    if (id.isEmpty) {
+      // an older server says only "ok": the newest playlist of that name is the one just made
+      final lists = await c.playlists();
+      final same = lists.where((p) => p.name == name).toList()
+        ..sort((a, b) => (b.changed ?? DateTime(0)).compareTo(a.changed ?? DateTime(0)));
+      id = same.firstOrNull?.id ?? '';
+    }
+    ref.invalidate(playlistsProvider);
+    if (id.isNotEmpty && context.mounted) context.push('/playlist/$id');
+    return id.isEmpty ? null : id;
+  } catch (e) {
+    if (context.mounted) toast(context, "Couldn't create the playlist: $e");
+    return null;
+  }
+}
+
+/// The name for a new playlist: a box and Create (Enter creates too).
+Future<String?> askPlaylistName(BuildContext context) {
+  final ctl = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        void create() {
+          if (ctl.text.trim().isNotEmpty) Navigator.pop(ctx, ctl.text.trim());
+        }
+
+        return AlertDialog(
+          title: const Text('New playlist'),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Name', hintText: 'My playlist'),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => create(),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: ctl.text.trim().isEmpty ? null : create, child: const Text('Create')),
+          ],
+        );
+      },
+    ),
+  );
+}
+
 /// "New playlist": an ordinary one, a smart one from a preset, or your own rules.
 Future<void> showNewPlaylistSheet(BuildContext context, WidgetRef ref) async {
   final pick = await showAppSheet<Object>(
@@ -171,14 +227,7 @@ Future<void> showNewPlaylistSheet(BuildContext context, WidgetRef ref) async {
   );
   if (pick == null || !context.mounted) return;
   if (pick == 'plain') {
-    final name = await askText(context, 'New playlist', 'Name');
-    if (name == null || name.isEmpty) return;
-    try {
-      await ref.read(clientProvider)?.createPlaylist(name, const []);
-      ref.invalidate(playlistsProvider);
-    } catch (e) {
-      if (context.mounted) toast(context, "Couldn't create the playlist: $e");
-    }
+    await createPlaylistAndOpen(context, ref);
   } else if (pick == 'import') {
     context.push('/import');
   } else if (pick == 'smart') {

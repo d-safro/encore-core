@@ -515,9 +515,12 @@ class SongTile extends ConsumerWidget {
     this.queueIndex,
     this.trailing,
     this.playContext,
+    this.inPlaylist,
   });
   final Song song;
   final PlayContext? playContext; // the album / playlist this list is, for smart shuffle
+  /// The playlist this row is in and where, when it's yours: its menu then has "Remove from this playlist".
+  final PlaylistSpot? inPlaylist;
   final List<Song>? list;
   final int? index, queueIndex;
   final bool showCover, showTrack;
@@ -552,7 +555,7 @@ class SongTile extends ConsumerWidget {
               audioHandler.playSongs(l, index: index != null && l.length > 1 ? index! : l.indexOf(song), context: playContext);
             }
           };
-    void menu() => showSongMenu(context, ref, song, queueIndex: queueIndex);
+    void menu() => showSongMenu(context, ref, song, queueIndex: queueIndex, playlist: inPlaylist);
     // desktop: the hover highlight is a rounded row set in from the panel's edges (the content stays where it
     // was: the row's own padding is that much smaller)
     const inset = 8.0;
@@ -684,7 +687,7 @@ class SongTile extends ConsumerWidget {
                     IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
-                      onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex),
+                      onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex, playlist: inPlaylist),
                     ),
                   ],
                 ),
