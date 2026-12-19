@@ -15,11 +15,10 @@ const accentChoices = [
 
 const homeSectionNames = {
   'yourMixes': 'Repertoire · Your mixes',
-  'recent': 'Recently played',
   'newest': 'Recently added',
   'frequent': 'Most played',
-  'starred': 'Favourite albums',
-  'random': 'Discover',
+  'starred': 'Liked albums',
+  'random': 'Something different',
   'highest': 'Top rated',
   'playlists': 'Playlists',
 };

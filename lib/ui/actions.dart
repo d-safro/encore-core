@@ -430,13 +430,15 @@ class _PlaylistPickMenuState extends State<PlaylistPickMenu> {
   }
 }
 
-/// Long-press / ⋮ menu for a song.
+/// Long-press / ⋮ menu for a song. [nowPlaying]: it's the song that is playing (the player's menu), so there's
+/// no Play next / Add to queue.
 Future<void> showSongMenu(
   BuildContext context,
   WidgetRef ref,
   Song song, {
   List<Song>? context_,
   int? queueIndex,
+  bool nowPlaying = false,
 }) async {
   if (isLocalFileId(song.id)) return showLocalSongMenu(context, ref, song, queueIndex: queueIndex);
   final downloads = ref.read(downloadsProvider);
@@ -491,6 +493,7 @@ Future<void> showSongMenu(
                     audioHandler.playSongs([song]);
                   },
                 ),
+                if (!nowPlaying)
                 MenuTile(
                   leading: const Icon(Icons.playlist_play),
                   title: const Text('Play next'),
@@ -500,6 +503,7 @@ Future<void> showSongMenu(
                     toast(context, 'Playing next: ${song.title}');
                   },
                 ),
+                if (!nowPlaying)
                 MenuTile(
                   leading: const Icon(Icons.queue_music),
                   title: const Text('Add to queue'),
@@ -558,6 +562,7 @@ Future<void> showSongMenu(
                       openSongRadio(context, song);
                     },
                   ),
+                if (!nowPlaying)
                 MenuTile(
                   leading: const Icon(Icons.playlist_play),
                   title: const Text('Play next'),
@@ -567,6 +572,7 @@ Future<void> showSongMenu(
                     toast(context, 'Playing next: ${song.title}');
                   },
                 ),
+                if (!nowPlaying)
                 MenuTile(
                   leading: const Icon(Icons.queue_music),
                   title: const Text('Add to queue'),
@@ -576,16 +582,6 @@ Future<void> showSongMenu(
                     toast(context, 'Added to queue: ${song.title}');
                   },
                 ),
-                if (online)
-                  MenuTile(
-                    leading: const Icon(Icons.graphic_eq_rounded), // (Song radio above has the radio)
-                    title: const Text('Instant mix'),
-                    subtitle: const Text('Songs that sound like this one'),
-                    onTap: () {
-                      close();
-                      audioHandler.instantMix(song);
-                    },
-                  ),
                 if (online)
                   MenuTile(
                     leading: const Icon(Icons.timeline),
@@ -601,7 +597,7 @@ Future<void> showSongMenu(
               if (online)
                 MenuTile(
                   leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
-                  title: Text(liked ? 'Remove from favourites' : 'Add to favourites'),
+                  title: Text(liked ? 'Unlike' : 'Like'),
                   onTap: () {
                     close();
                     toggleStarSong(context, ref, song);

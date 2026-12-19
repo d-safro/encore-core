@@ -32,7 +32,7 @@ class HomeScreen extends ConsumerWidget {
     'recent': 'Recently played',
     'newest': 'Recently added',
     'frequent': 'Most played',
-    'starred': 'Favourite albums',
+    'starred': 'Liked albums',
     'random': 'Something different',
     'highest': 'Top rated',
   };
@@ -80,12 +80,14 @@ class HomeScreen extends ConsumerWidget {
                             child: Icon(Icons.cloud_off_rounded, color: cs.onSurfaceVariant, size: 20),
                           ),
                         ),
-                      if (can.downloads)
+                      // desktop: Settings and Downloads are in the sidebar; the phone's only way to Settings is here
+                      if (can.downloads && !isDesktop)
                       IconButton(
                         icon: const Icon(Icons.download_done_rounded),
                         tooltip: 'Downloads',
                         onPressed: () => context.push('/downloads'),
                       ),
+                      if (!isDesktop)
                       IconButton(
                         icon: const Icon(Icons.settings_outlined),
                         tooltip: 'Settings',
@@ -163,7 +165,7 @@ class _QuickPills extends ConsumerWidget {
           }
           await audioHandler.playSongs(songs, source: 'ai:Made for you');
         }),
-      if (online) (Icons.insights_rounded, 'Your stats', 'Your stats', () async => context.push('/stats')),
+      if (online) (Icons.insights_rounded, 'Your listening', 'Your listening', () async => context.push('/stats')),
       if (online)
         (
           Icons.groups_rounded,

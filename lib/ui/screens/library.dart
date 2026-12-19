@@ -28,7 +28,7 @@ const _sortTypes = {
   AlbumSort.artist: ('alphabeticalByArtist', 'Artist'),
   AlbumSort.year: ('byYear', 'Year'),
   AlbumSort.frequent: ('frequent', 'Most played'),
-  AlbumSort.starred: ('starred', 'Favourites'),
+  AlbumSort.starred: ('starred', 'Liked'),
   AlbumSort.random: ('random', 'Random'),
 };
 
@@ -45,14 +45,17 @@ class LibraryScreen extends ConsumerWidget {
         appBar: AppBar(
           title: const Text('Library'),
           actions: [
+            // desktop: Folders and Radio stations are in the sidebar
+            if (!isDesktop)
             IconButton(
               icon: const Icon(Icons.folder_outlined),
               tooltip: 'Folders',
               onPressed: () => context.push('/folders'),
             ),
+            if (!isDesktop)
             IconButton(
-              icon: const Icon(Icons.radio_outlined),
-              tooltip: 'Radio',
+              icon: const Icon(Icons.cell_tower_rounded),
+              tooltip: 'Radio stations',
               onPressed: () => context.push('/radio'),
             ),
           ],
@@ -390,7 +393,7 @@ class _FollowingTile extends ConsumerWidget {
         backgroundColor: cs.primaryContainer,
         child: Icon(Icons.how_to_reg_rounded, color: cs.onPrimaryContainer),
       ),
-      title: const Text('Followed artists'),
+      title: const Text('Following'),
       subtitle: Text(n == 0 ? 'New releases and shows from artists you follow' : '${plural(n, 'artist')} · new releases · shows'),
       onTap: () => context.push('/following'),
     );

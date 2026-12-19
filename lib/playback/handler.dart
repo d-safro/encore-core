@@ -700,7 +700,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (s == null || relay == null) return;
     final station = radioStation;
     if (station != null) {
-      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Internet radio');
+      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station');
       return;
     }
     if (song == null) return;
@@ -1369,7 +1369,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> playRadio(InternetRadio r, {Uri? art}) async {
     await clearQueue();
     radioStation = r;
-    final item = MediaItem(id: 'radio-${r.id}', title: r.name, artist: 'Internet radio', artUri: art);
+    final item = MediaItem(id: 'radio-${r.id}', title: r.name, artist: 'Radio station', artUri: art);
     try {
       await player.setAudioSource(AudioSource.uri(Uri.parse(r.streamUrl), tag: item));
     } on PlayerException catch (_) {
@@ -1521,14 +1521,6 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   // ── Mixes ──
-  Future<void> instantMix(Song seed) async {
-    final c = container.read(clientProvider);
-    if (c == null) return;
-    final similar = await c.similarSongs(seed.id, count: 50);
-    final no = notForMe();
-    await playSongs([seed, ...similar.where((s) => s.id != seed.id && (!s.isLookup || autoGet) && !no.blocks(s))]);
-  }
-
   /// Song radio (like Spotify's): the song, then songs that sound like it; it never runs out.
   Future<bool> songRadio(Song seed) async {
     final c = container.read(clientProvider);
@@ -2586,7 +2578,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           MediaControl.skipToNext,
           MediaControl.custom(
             androidIcon: starred ? 'drawable/ic_heart_filled' : 'drawable/ic_heart',
-            label: starred ? 'Unfavourite' : 'Favourite',
+            label: starred ? 'Unlike' : 'Like',
             name: 'toggleStar',
           ),
           MediaControl.custom(
@@ -2689,7 +2681,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
             folder('home', 'Home'),
             folder('playlists', 'Playlists'),
             folder('albums', 'Albums', extras: _grid),
-            folder('radio', 'Radio'),
+            folder('radio', 'Radio stations'),
           ];
         case 'home':
           final online = repo.online;
@@ -2706,7 +2698,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           ];
         case 'albums':
           return [
-            folder('list:starred', 'Favourite albums', extras: _grid),
+            folder('list:starred', 'Liked albums', extras: _grid),
             folder('list:frequent', 'Most played', extras: _grid),
             folder('list:newest', 'Recently added', extras: _grid),
             folder('list:random', 'Something different', extras: _grid),
@@ -2738,7 +2730,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         case 'radio':
           final stations = repo.online && c != null ? await c.radios() : const <InternetRadio>[];
           return [
-            for (final r in stations) action('station:${r.id}', r.name, subtitle: 'Internet radio'),
+            for (final r in stations) action('station:${r.id}', r.name, subtitle: 'Radio station'),
             if (stations.isEmpty) MediaItem(id: 'none', title: 'No stations yet', playable: false),
           ];
       }
