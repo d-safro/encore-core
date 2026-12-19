@@ -7,8 +7,10 @@ import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/ui/screens/audiobooks.dart';
 import 'package:encore_core/ui/widgets.dart' show Shelf;
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/phone_rig.dart';
 
@@ -51,6 +53,24 @@ Future<void> _toRow(WidgetTester t) async {
   await settle(t);
 }
 
+/// Just [page] at text size [scale], signed in to Audiobookshelf with [_books].
+Future<void> _pumpAlone(WidgetTester t, double scale, Widget page) async {
+  SharedPreferences.setMockInitialValues({});
+  prefs = await SharedPreferences.getInstance();
+  await t.pumpWidget(
+    ProviderScope(
+      overrides: [absAccountProvider.overrideWith(_SignedIn.new), booksProvider.overrideWith((ref) async => _books)],
+      child: MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(size: phoneSize, textScaler: TextScaler.linear(scale)),
+          child: page,
+        ),
+      ),
+    ),
+  );
+  await t.pumpAndSettle();
+}
+
 void main() {
   setUpAll(setUpPhoneRig);
 
@@ -79,6 +99,29 @@ void main() {
     await settle(t);
     expect(router.state.uri.path, '/audiobooks');
   });
+
+  // The cards overflowed in the test font (CI's plain `flutter test` has no ../encore typeface), and would have
+  // at a larger text size: the row's height now follows the text, whatever the font and size. An overflow fails
+  // the test. (Home's row alone: some other parts of Home don't fit at these sizes yet.)
+  for (final scale in [1.5, 2.0]) {
+    testWidgets('large text ($scale×): Home\'s Audiobooks row fits each card\'s title and time', (t) async {
+      await _pumpAlone(t, scale, const Scaffold(body: SingleChildScrollView(child: AudiobooksShelf())));
+      for (final title in ['Night Ferry', 'Harbour Lights']) {
+        final card = find.ancestor(of: find.text(title), matching: find.byType(BookCard));
+        expect(t.getRect(card).bottom, greaterThanOrEqualTo(t.getRect(find.text(title)).bottom), reason: title);
+      }
+      expect(find.text('50 min left'), findsOneWidget);
+      expect(find.text('3 h 03 min left'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('large text ($scale×): the Audiobooks page\'s Continue listening row fits too', (t) async {
+      await _pumpAlone(t, scale, const AudiobooksScreen());
+      expect(find.text('Continue listening'), findsOneWidget);
+      expect(find.text('50 min left'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
 
   testWidgets('a book on the row opens its page', (t) async {
     final router = await pumpPhone(

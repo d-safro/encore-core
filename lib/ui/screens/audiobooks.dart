@@ -81,10 +81,15 @@ class _AudiobooksScreenState extends ConsumerState<AudiobooksScreen> {
                       if (ref.watch(bookDownloadsProvider).kept.isNotEmpty && f.isEmpty)
                         Shelf(
                           title: 'On this device',
+                          textHeight: BookCard.textHeight(context),
                           children: [for (final k in ref.watch(bookDownloadsProvider).kept.values) BookCard(k.book)],
                         ),
                       if (going.isNotEmpty && f.isEmpty)
-                        Shelf(title: 'Continue listening', children: [for (final b in going) BookCard(b)]),
+                        Shelf(
+                          title: 'Continue listening',
+                          textHeight: BookCard.textHeight(context),
+                          children: [for (final b in going) BookCard(b)],
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                         child: TextField(
@@ -182,14 +187,38 @@ class AudiobooksShelf extends ConsumerWidget {
       title: 'Audiobooks',
       subtitle: books.first.started ? 'Continue listening' : null,
       onMore: () => context.push('/audiobooks'),
+      textHeight: BookCard.textHeight(context),
       children: [for (final b in books.take(shown)) BookCard(b)],
     );
   }
 }
 
+/// A book in a row (a [Shelf], its height from [BookCard.textHeight]): its cover, how far you are, its title and
+/// what's left.
 class BookCard extends ConsumerWidget {
   const BookCard(this.b, {super.key});
   final Book b;
+
+  /// What a card needs under its cover: the progress bar and a line each of title and time, measured in the
+  /// typeface and text size in use (large text, or another font, needs more), for [Shelf.textHeight].
+  static double textHeight(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) {
+      final tp = TextPainter(
+        text: TextSpan(text: 'Ag', style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final h = tp.height;
+      tp.dispose();
+      return h;
+    }
+
+    return 6 + 3 + 6 + line(t.titleSmall) + line(t.bodySmall) + 2; // 2: rounding, so the last line is never cut
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context).textTheme;
@@ -201,9 +230,12 @@ class BookCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: Cover(b.cover, size: double.infinity, radius: 14, icon: Icons.headphones_rounded),
+            // should the row still be short of room, the cover gives way rather than the words spilling out
+            Flexible(
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: Cover(b.cover, size: double.infinity, radius: 14, icon: Icons.headphones_rounded),
+              ),
             ),
             const SizedBox(height: 6),
             LinearProgressIndicator(value: b.progress, minHeight: 3, borderRadius: BorderRadius.circular(2)),
@@ -215,6 +247,8 @@ class BookCard extends ConsumerWidget {
                   : b.progress > 0
                   ? '${bookLength(b.duration * (1 - b.progress))} left'
                   : bookLength(b.duration),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
