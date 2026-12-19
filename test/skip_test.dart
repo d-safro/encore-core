@@ -151,7 +151,7 @@ void main() {
       MediaControl.skipToPrevious,
       MediaControl.pause,
       MediaControl.skipToNext,
-      MediaControl.custom(androidIcon: 'drawable/ic_heart', label: 'Favourite', name: 'toggleStar'),
+      MediaControl.custom(androidIcon: 'drawable/ic_heart', label: 'Like', name: 'toggleStar'),
       MediaControl.custom(androidIcon: 'drawable/ic_aa_shuffle', label: 'Shuffle', name: 'cycleShuffle'),
     ];
     List<MediaAction> actions(List<MediaControl> c) => [for (final x in c) x.action];

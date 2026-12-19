@@ -449,7 +449,7 @@ class SettingsScreen extends ConsumerWidget {
           _Section('Downloads'),
           ListTile(
             leading: const Icon(Icons.offline_pin_outlined),
-            title: const Text('Downloaded music'),
+            title: const Text('Downloads'),
             subtitle: Text(nSongs(ref.watch(downloadsProvider).files.length)),
             onTap: () => context.push('/downloads'),
           ),
