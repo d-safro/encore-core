@@ -94,7 +94,8 @@ class HomeScreen extends ConsumerWidget {
                         tooltip: 'Settings',
                         onPressed: () => context.push('/settings'),
                       ),
-                      const AccountButton(),
+                      // (the desktop's is in its top bar)
+                      if (!isDesktop) const AccountButton(),
                     ],
                   ),
                 ),
