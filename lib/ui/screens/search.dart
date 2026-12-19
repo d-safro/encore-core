@@ -235,7 +235,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     titleSpacing: 8,
     title: SearchBar(
       controller: _ctl,
-      hintText: offline ? 'Search downloaded music' : 'Songs, artists, albums, lyrics',
+      hintText: offline ? 'Search your downloads' : 'Songs, artists, albums, lyrics',
       leading: const Icon(Icons.search),
       trailing: [
         if (_ctl.text.isEmpty && !offline && canIdentify)

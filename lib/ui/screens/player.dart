@@ -248,7 +248,7 @@ class _TopBar extends ConsumerWidget {
     final radio = audioHandler.radioSeed;
     final station = audioHandler.radioStation;
     final from = station != null
-        ? 'Internet radio · ${station.name}'
+        ? 'Radio station · ${station.name}'
         : radio != null
         ? 'Song radio · ${radio.title}'
         : s != null && audioHandler.isAutoplay(s.id)
@@ -337,7 +337,7 @@ Future<void> showPlayingMenu(BuildContext context, WidgetRef ref, Song s) async 
     context.push('/audiobook/${s.id.substring(3, s.id.lastIndexOf('-'))}'); // its chapters
     return;
   }
-  if (!isPodcastId(s.id)) return showSongMenu(context, ref, s);
+  if (!isPodcastId(s.id)) return showSongMenu(context, ref, s, nowPlaying: true);
   final e = await ref.read(clientProvider)?.podcastEpisode(s.id).catchError((_) => null);
   if (e != null && context.mounted) await showEpisodeMenu(context, ref, e);
 }

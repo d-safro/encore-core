@@ -162,7 +162,7 @@ class Settings {
     this.navLabels = NavLabels.always,
   });
 
-  static const defaultHomeSections = ['yourMixes', 'recent', 'newest', 'frequent', 'starred', 'random', 'playlists'];
+  static const defaultHomeSections = ['yourMixes', 'newest', 'frequent', 'starred', 'random', 'playlists'];
   static const defaultNavTabs = ['home', 'discover', 'library', 'search'];
 
   Map<String, dynamic> toJson() => {
@@ -270,7 +270,8 @@ class Settings {
       albumSort: pick(AlbumSort.values, j['albumSort'], d.albumSort),
       albumGrid: j['albumGrid'] ?? d.albumGrid,
       sleepMinutes: j['sleepMinutes'] ?? d.sleepMinutes,
-      homeSections: _withMixes(j, (j['homeSections'] as List?)?.cast<String>().where((x) => x != 'mixes').toList()) ??
+      // 'recent' ("Recently played") was a section Home never showed ("Jump back in" shows those albums): dropped
+      homeSections: _withMixes(j, (j['homeSections'] as List?)?.cast<String>().where((x) => x != 'mixes' && x != 'recent').toList()) ??
           d.homeSections,
       eqEnabled: j['eqEnabled'] ?? d.eqEnabled,
       eqGains: (j['eqGains'] as List?)?.map((e) => (e as num).toDouble()).toList() ?? d.eqGains,
