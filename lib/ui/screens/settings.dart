@@ -258,17 +258,28 @@ class SettingsScreen extends ConsumerWidget {
                 ? ListTile(
                     leading: const Icon(Icons.headphones_outlined),
                     title: const Text('Sign in to Audiobookshelf'),
-                    subtitle: const Text('Your audiobooks in an Audiobooks tab, with your place kept on the server'),
+                    subtitle: const Text('Your audiobooks, with your place kept on the server'),
                     onTap: () => showAbsSignIn(context, ref),
                   )
-                : ListTile(
-                    leading: const Icon(Icons.headphones_rounded),
-                    title: Text('Audiobookshelf · ${abs.user}'),
-                    subtitle: Text(abs.base),
-                    trailing: TextButton(
-                      onPressed: () => ref.read(absAccountProvider.notifier).signOut(),
-                      child: const Text('Sign out'),
-                    ),
+                : Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.headphones_rounded),
+                        title: const Text('Your audiobooks'),
+                        subtitle: const Text('What you\'re listening to, and every book'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => context.push('/audiobooks'),
+                      ),
+                      ListTile(
+                        leading: const Icon(Icons.account_circle_outlined),
+                        title: Text('Audiobookshelf · ${abs.user}'),
+                        subtitle: Text(abs.base),
+                        trailing: TextButton(
+                          onPressed: () => ref.read(absAccountProvider.notifier).signOut(),
+                          child: const Text('Sign out'),
+                        ),
+                      ),
+                    ],
                   );
           }),
           _Section('Your devices'),

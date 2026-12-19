@@ -3,7 +3,9 @@
 import 'dart:ui' show Size;
 
 import 'package:encore_core/core/appearance.dart';
+import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/ui/tab_bar.dart';
+import 'package:flutter/widgets.dart' show Scrollable;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/phone_rig.dart';
@@ -37,18 +39,12 @@ void main() {
     await shot(t, 'bar/idle');
   });
 
-  // five tabs (Audiobooks joins when you sign in to Audiobookshelf) on the smallest phone, with large text
+  // the smallest phone, with large text
   for (final labels in ['always', 'selected', 'never']) {
-    testWidgets('five tabs on a small phone, names $labels', (t) async {
+    testWidgets('a small phone, names $labels', (t) async {
       if (!asPhone) return;
-      await pumpPhone(
-        t,
-        '/audiobooks',
-        size: const Size(320, 568),
-        textScale: 1.3,
-        settings: {'navLabels': labels, 'navTabs': ['home', 'discover', 'library', 'search', 'audiobooks']},
-      );
-      await shot(t, 'bar/five-$labels');
+      await pumpPhone(t, '/search', size: const Size(320, 568), textScale: 1.3, settings: {'navLabels': labels});
+      await shot(t, 'bar/small-$labels');
     });
   }
 
@@ -69,9 +65,40 @@ void main() {
     expect(open(t), 2);
   });
 
-  testWidgets('the Audiobooks tab lights up when it is the open one', (t) async {
+  testWidgets('audiobooks have no tab: their page is opened from Settings, over the tab you were on', (t) async {
     if (!asPhone) return;
-    await pumpPhone(t, '/audiobooks', settings: {'navTabs': ['home', 'discover', 'library', 'search', 'audiobooks']});
-    expect(open(t), 4);
+    // a tab an older version saved is not shown
+    final router = await pumpPhone(
+      t,
+      '/library',
+      settings: {
+        'navTabs': ['home', 'discover', 'library', 'search', 'audiobooks'],
+      },
+    );
+    final tabs = t.widget<EncoreTabBar>(find.byType(EncoreTabBar)).tabs;
+    expect([for (final d in tabs) d.label], ['Home', 'Discover', 'Library', 'Search']);
+    router.push('/audiobooks');
+    await settle(t);
+    expect(find.text('Audiobooks'), findsOneWidget); // the page's title, not a tab
+    expect(open(t), 2);
+    // and it has a way back
+    expect(router.canPop(), isTrue);
   });
+
+  testWidgets('signed in to Audiobookshelf, Settings has the way to your audiobooks', (t) async {
+    if (!asPhone) return;
+    final router = await pumpPhone(t, '/settings', overrides: [absAccountProvider.overrideWith(_SignedInToAbs.new)]);
+    final tile = find.text('Your audiobooks');
+    await t.scrollUntilVisible(tile, 300, scrollable: find.byType(Scrollable).first);
+    await t.tap(tile);
+    await settle(t);
+    expect(router.state.uri.path, '/audiobooks');
+    expect(find.byType(EncoreTabBar), findsOneWidget);
+    expect(find.descendant(of: find.byType(EncoreTabBar), matching: find.text('Audiobooks')), findsNothing);
+  });
+}
+
+class _SignedInToAbs extends AbsAccountNotifier {
+  @override
+  AbsAccount? build() => const AbsAccount('https://abs.example.test', 'tok', user: 'demo');
 }

@@ -6,7 +6,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/platform.dart';
-import '../core/settings.dart';
 import 'models.dart';
 
 /// Audiobooks from Audiobookshelf (media-stack's books stack): its libraries, books and chapters, played
@@ -69,7 +68,6 @@ class AbsAccountNotifier extends Notifier<AbsAccount?> {
     await _store.write(key: 'absToken', value: a.token);
     await _store.write(key: 'absUser', value: a.user);
     state = a;
-    _tab(true);
   }
 
   Future<void> signOut() async {
@@ -77,15 +75,6 @@ class AbsAccountNotifier extends Notifier<AbsAccount?> {
       await _store.delete(key: k);
     }
     state = null;
-    _tab(false);
-  }
-
-  /// The Audiobooks tab comes with signing in and goes with signing out.
-  void _tab(bool on) {
-    final s = ref.read(settingsProvider);
-    final tabs = [...s.navTabs]..remove('audiobooks');
-    if (on && tabs.length < 5) tabs.insert(tabs.length - 1, 'audiobooks');
-    ref.read(settingsProvider.notifier).update({'navTabs': tabs});
   }
 }
 

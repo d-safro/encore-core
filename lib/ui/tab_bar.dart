@@ -2,15 +2,14 @@
 //
 // Encore's own bar rather than Material's NavigationBar, whose "name of the open tab only" setting lifts that one
 // icon above its neighbours and which marks the open tab with a block behind its icon: here every icon sits on one
-// line in every setting, the open tab's icon is simply coloured in (no block behind it), each icon has a move of
-// its own when it's tapped, and the bar is as low as its contents allow.
-import 'dart:math' as math;
-
+// line in every setting, the open tab's icon is simply coloured in (no block behind it), each icon's parts move
+// when it's tapped (ui/tab_icons.dart draws them), and the bar is as low as its contents allow.
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/appearance.dart';
 import '../core/settings.dart';
+import 'tab_icons.dart';
 
 /// One of the bottom tabs, as core/appearance.dart lists them (navDestinations).
 typedef TabDestination = ({Icon icon, String label, TabMotion motion, String path, Icon selectedIcon});
@@ -42,58 +41,7 @@ class EncoreTabBar extends StatelessWidget {
   static const _gap = 2.0; // between the icon's box and the name
 
   /// How long a tapped icon's move takes.
-  static const moveTime = Duration(milliseconds: 520);
-
-  /// Where a tapped icon is, [t] of the way (0 to 1) through its move: how far it has shifted, how far it has
-  /// turned (radians), how much wider and taller it is, and the point all that happens about. Every move starts
-  /// and ends at rest.
-  static ({Alignment about, Offset shift, Offset size, double turn}) moveAt(TabMotion motion, double t) {
-    // 0 outside from..to, rising to 1 half way between them and falling back
-    double arc(double from, double to) => t <= from || t >= to ? 0 : math.sin(math.pi * (t - from) / (to - from));
-    switch (motion) {
-      case TabMotion.hop:
-        // crouch, jump, land with a squash, and a small second bounce
-        final crouch = arc(0, 0.16), land = arc(0.5, 0.72);
-        final squash = 0.14 * crouch + 0.1 * land;
-        return (
-          about: Alignment.bottomCenter,
-          shift: Offset(0, -7 * arc(0.1, 0.56) - 2.5 * arc(0.66, 0.94)),
-          size: Offset(1 + squash, 1 - squash + 0.06 * arc(0.12, 0.5)),
-          turn: 0,
-        );
-      case TabMotion.twinkle:
-        // in, then out past its size, turning one way and back
-        final scale = 1 - 0.3 * arc(0, 0.4) + 0.24 * arc(0.32, 1);
-        return (
-          about: Alignment.center,
-          shift: Offset.zero,
-          size: Offset(scale, scale),
-          turn: -0.5 * math.sin(2 * math.pi * t) * (1 - t),
-        );
-      case TabMotion.sway:
-        // rocks on its bottom edge: left, right, a little left, still
-        return (
-          about: Alignment.bottomCenter,
-          shift: Offset.zero,
-          size: const Offset(1, 1),
-          turn: -0.3 * math.sin(3 * math.pi * t) * (1 - t),
-        );
-      case TabMotion.orbit:
-        // once round a small circle (eased, so it sets off and arrives gently)
-        final a = 2 * math.pi * Curves.easeInOut.transform(t);
-        return (
-          about: Alignment.center,
-          shift: Offset(3.5 * math.sin(a), -3.5 * (1 - math.cos(a))),
-          size: const Offset(1, 1),
-          turn: 0,
-        );
-      case TabMotion.beat:
-        // two beats, the second softer
-        final scale = 1 + 0.22 * arc(0, 0.4) + 0.12 * arc(0.48, 0.9);
-        return (about: Alignment.center, shift: Offset.zero, size: Offset(scale, scale), turn: 0);
-    }
-  }
-
+  static const moveTime = Duration(milliseconds: 820);
   static const _nameSize = 11.0;
   static const _nameLine = 14.0;
 
@@ -270,32 +218,23 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
                 SizedBox.fromSize(
                   size: tile,
                   child: Center(
-                    child: AnimatedBuilder(
-                      animation: _move,
-                      builder: (_, child) {
-                        if (!_move.isAnimating) return child!;
-                        final at = EncoreTabBar.moveAt(tab.motion, _move.value);
-                        return Transform.translate(
-                          offset: at.shift,
-                          child: Transform(
-                            alignment: at.about,
-                            transform: Matrix4.rotationZ(at.turn)
-                              ..multiply(Matrix4.diagonal3Values(at.size.dx, at.size.dy, 1)),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: AnimatedScale(
-                        scale: _down && !still ? 0.86 : 1,
-                        duration: const Duration(milliseconds: 110),
+                    // a finger on it: the icon gives a little
+                    child: AnimatedScale(
+                      scale: _down && !still ? 0.86 : 1,
+                      duration: const Duration(milliseconds: 110),
+                      curve: Curves.easeOut,
+                      // the open tab's icon is the same picture coloured in: the outline fills as the tab opens
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(end: selected ? 1 : 0),
+                        duration: still ? Duration.zero : const Duration(milliseconds: 200),
                         curve: Curves.easeOut,
-                        // the open tab's icon is the same picture coloured in: the outline fades into it
-                        child: AnimatedSwitcher(
-                          duration: still ? Duration.zero : const Duration(milliseconds: 180),
-                          child: IconTheme.merge(
-                            key: ValueKey(selected),
-                            data: IconThemeData(size: 24, color: selected ? cs.primary : cs.onSurfaceVariant),
-                            child: selected ? tab.selectedIcon : tab.icon,
+                        builder: (_, open, _) => AnimatedBuilder(
+                          animation: _move,
+                          builder: (_, _) => TabIcon(
+                            tab: tab,
+                            open: open,
+                            move: _move.isAnimating ? _move.value : 0,
+                            color: Color.lerp(cs.onSurfaceVariant, cs.primary, open)!,
                           ),
                         ),
                       ),

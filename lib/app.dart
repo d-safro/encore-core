@@ -120,10 +120,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/audiobooks',
-            // a tab on the phone; on the desktop a page like any other (it's opened from Settings, and as a tab's
-            // page it drew a back arrow beside its title, under the window's own Back)
-            pageBuilder: (_, s) =>
-                isDesktop ? _page(s, const AudiobooksScreen()) : const NoTransitionPage(child: AudiobooksScreen()),
+            // a page like any other, opened from Settings (not a tab)
+            pageBuilder: (_, s) => _page(s, const AudiobooksScreen()),
           ),
           GoRoute(
             path: '/audiobook/:id',
@@ -262,7 +260,6 @@ class _Shell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(settingsProvider);
     final tabs = [for (final k in s.navTabs) _destinations[k]!];
-    // (every tab there can be, Audiobooks too: it isn't one of the standard four, and its tab never lit up)
     final here = _destinations.keys.where((k) => location.startsWith(_destinations[k]!.path)).firstOrNull;
     if (here != null) _lastTab = here; // detail pages keep the tab they were opened from
     final selected = s.navTabs.indexOf(_lastTab).clamp(0, tabs.length - 1);

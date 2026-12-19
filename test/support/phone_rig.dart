@@ -271,7 +271,7 @@ Future<GoRouter> pumpPhone(
   await t.pump();
   if (!signedIn) {
     // the router sends a signed-out phone to the sign-in page itself
-  } else if (path.startsWith('/library') || path.startsWith('/search') || path == '/discover' || path == '/audiobooks') {
+  } else if (path.startsWith('/library') || path.startsWith('/search') || path == '/discover') {
     router.go(path);
   } else if (path != '/home') {
     router.push(path);
