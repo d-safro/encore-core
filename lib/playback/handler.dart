@@ -404,7 +404,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   bool _fadeAllowed(int i) {
     final cf = _settings.crossfade;
     final chosen = _chosen(i);
-    if (chosen == TransitionKind.cut) return false;
+    if (chosen == TransitionKind.cut || friendsListening) return false;
     if ((cf <= 0 && !_settings.automix && chosen == null) || _cast != null || radioStation != null || i + 1 >= _songs.length || player.loopMode == LoopMode.one) return false;
     final a = _songs[i], b = _songs[i + 1];
     if (isPodcastId(a.id) || isPodcastId(b.id) || a.isLookup || b.isLookup) return false;
@@ -2854,6 +2854,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 }
 
 late EncoreAudioHandler audioHandler; // created in main()
+
+/// An Ensemble whose friends hear the music on their own devices (data/jam.dart): songs change without a blend.
+/// The friends' players follow one playhead, a place in one song, and a blend is two songs at once.
+bool friendsListening = false;
 
 /// Short messages from the player for the app to show (e.g. nothing playable while offline).
 final playerNotices = StreamController<String>.broadcast();

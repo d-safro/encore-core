@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,10 +8,12 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../data/jam.dart';
 import '../../data/library.dart';
+import '../../data/models.dart' show formatDuration;
 import '../actions.dart';
 import '../sheets.dart';
 
-/// Start / show / end a Jam: friends scan the code or open the link to add songs to the queue.
+/// Start / show / end a Jam: friends scan the code or open the link to add songs to the queue, and (your choice)
+/// hear the music on their own devices in time with you.
 Future<void> showJamSheet(BuildContext context) => showAppSheet(
   useRootNavigator: true,
   context: context,
@@ -65,6 +69,8 @@ class _JamSheet extends ConsumerWidget {
                 'They can also reorder, remove and skip. Songs you don\'t have download first.',
                 style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
+              const SizedBox(height: 8),
+              _ListenSwitch(jam),
               if (jam.error != null) ...[
                 const SizedBox(height: 12),
                 Text(jam.error!, style: t.bodyMedium?.copyWith(color: cs.error)),
@@ -84,9 +90,15 @@ class _JamSheet extends ConsumerWidget {
                 ),
             ] else ...[
               Text(
-                'Anyone with this link can add songs, reorder, remove and skip until you end the Ensemble.',
+                jam.shared
+                    ? 'Anyone with this link can listen along, add songs, reorder, remove and skip until you end '
+                          'the Ensemble.'
+                    : 'Anyone with this link can add songs, reorder, remove and skip until you end the Ensemble.',
                 style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
+              const SizedBox(height: 8),
+              _ListenSwitch(jam),
+              if (jam.people.isNotEmpty) _People(jam.people),
               const SizedBox(height: 20),
               Center(
                 child: Container(
@@ -138,6 +150,106 @@ class _JamSheet extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Friends can listen on their own devices": your choice, before and during an Ensemble.
+class _ListenSwitch extends ConsumerWidget {
+  const _ListenSwitch(this.jam);
+  final JamState jam;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // (an Ensemble on a server from before this: the choice is kept, and can't take effect there)
+    final cant = jam.active && !jam.canListen;
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Friends can listen on their own devices'),
+      subtitle: Text(
+        cant
+            ? 'Your server needs Conductor 1.14 or newer for this'
+            : jam.listen
+            ? 'They hear the music in time with you, wherever they are. Songs change without a crossfade meanwhile.'
+            : 'They add to the queue; the music plays here only',
+      ),
+      value: jam.listen && !cant,
+      onChanged: cant ? null : (v) => ref.read(jamProvider.notifier).setListen(v),
+    );
+  }
+}
+
+/// What a friend's line says: whether they listen, and how close to you they are.
+String jamPersonStatus(JamPerson p, {required int serverNow, required String? playingId}) {
+  if (!p.listening) return 'Not listening';
+  final at = formatDuration(p.positionAt(serverNow) ~/ 1000);
+  if (playingId != null && playingId.isNotEmpty && p.songId != playingId) return 'On another song';
+  return switch (p.state) {
+    'buffering' => 'Buffering · $at',
+    'paused' => 'Paused · $at',
+    _ => p.inSync ? 'In sync · $at' : 'Catching up · $at',
+  };
+}
+
+/// Who is here, and where each friend who listens is in the song (moving on by itself between their words).
+class _People extends ConsumerStatefulWidget {
+  const _People(this.people);
+  final List<JamPerson> people;
+  @override
+  ConsumerState<_People> createState() => _PeopleState();
+}
+
+class _PeopleState extends ConsumerState<_People> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && widget.people.any((p) => p.state == 'playing')) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final jam = ref.read(jamProvider.notifier);
+    final now = jam.clock.now();
+    final playing = jam.playingId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 4),
+          child: Text('Here now', style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+        ),
+        for (final p in widget.people)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  p.listening ? Icons.headphones_rounded : Icons.person_outline_rounded,
+                  size: 18,
+                  color: p.inSync ? cs.primary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(p.name, style: t.bodyLarge, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                const SizedBox(width: 10),
+                Text(
+                  jamPersonStatus(p, serverNow: now, playingId: playing),
+                  style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
