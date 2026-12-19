@@ -51,6 +51,7 @@ void main() {
     await t.pump();
     expect(find.text('Tapped 0'), findsOneWidget); // nothing behind it is pressed by accident
     await t.pump(StartupAnimation.length + StartupAnimation.fade);
+    await t.pumpAndSettle(); // it waits a few frames for the app to be drawn under it, then fades
     expect(_animation, findsNothing);
     await t.tap(find.text('Tapped 0'));
     await t.pump();
@@ -138,8 +139,101 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.tapAt(const Offset(20, 20));
     await t.pump();
+    for (var i = 0; i < 3; i++) {
+      await t.pump(const Duration(milliseconds: 16)); // the app drawn under it
+    }
     await t.pump(StartupAnimation.fade + const Duration(milliseconds: 20));
     expect(_animation, findsNothing);
+  });
+
+  // what made it stutter: the app loading and being drawn for the first time in the same frames
+  testWidgets('the app is not drawn under it until the picture is still, then before the fade', (t) async {
+    var drawn = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(painter: _Counting(() => drawn++), child: const SizedBox.expand()),
+        builder: (ctx, child) => StartupAnimation(child: child!),
+      ),
+    );
+    expect(drawn, 0); // the first frame: only the animation
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 16)); // frames on time: it starts
+    }
+    for (var ms = 0; ms < 1700; ms += 100) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(drawn, 0); // still built (and loading) behind it, just not drawn
+    expect(_animation, findsOneWidget);
+    await t.pump(const Duration(milliseconds: 150)); // 1.8 s in: from here the picture doesn't move
+    await t.pump(const Duration(milliseconds: 16));
+    expect(drawn, greaterThan(0));
+    expect(_animation, findsOneWidget);
+    // and the animation waited for it: the fade comes after, whole
+    final opacity = t.widget<FadeTransition>(find.ancestor(of: _animation, matching: find.byType(FadeTransition)));
+    expect(opacity.opacity.value, 1);
+    await t.pumpAndSettle();
+    expect(_animation, findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
+  // and what made its start stutter: the app's first burst of loading, as the e began to write
+  testWidgets('it waits for the app to settle before it starts, but not for long', (t) async {
+    await t.pumpWidget(_app());
+    final e = find.byKey(const ValueKey('startup-animation'));
+    CustomPainter painter() => t.widget<CustomPaint>(e).painter!;
+    // frames late (the app busy loading): it waits on the empty first picture
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(_value(painter()), 0);
+    // three on time: it starts
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await t.pump(const Duration(milliseconds: 100));
+    expect(_value(painter()), greaterThan(0));
+  });
+
+  testWidgets('a busy app delays the start by 0.6 s at most', (t) async {
+    await t.pumpWidget(_app());
+    final e = find.byKey(const ValueKey('startup-animation'));
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 60)); // never on time
+    }
+    await t.pump(const Duration(milliseconds: 100));
+    expect(_value(t.widget<CustomPaint>(e).painter!), greaterThan(0));
+  });
+
+  testWidgets('the app is drawn at once when the animation is skipped by leaving', (t) async {
+    var drawn = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(painter: _Counting(() => drawn++), child: const SizedBox.expand()),
+        builder: (ctx, child) => StartupAnimation(child: child!),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 16));
+    await t.pump(const Duration(milliseconds: 300));
+    expect(drawn, 0);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    addTearDown(() => t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await t.pump();
+    expect(_animation, findsNothing);
+    expect(drawn, greaterThan(0));
+  });
+
+  testWidgets('Reduce animations: the app is drawn from the first frame', (t) async {
+    var drawn = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: CustomPaint(painter: _Counting(() => drawn++), child: const SizedBox.expand()),
+        builder: (ctx, child) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(disableAnimations: true),
+          child: StartupAnimation(child: child!),
+        ),
+      ),
+    );
+    expect(drawn, greaterThan(0));
   });
 
   test('it ends as the logo itself, with the whole name under it', () {
@@ -170,3 +264,15 @@ void main() {
     );
   });
 }
+
+class _Counting extends CustomPainter {
+  _Counting(this.onPaint);
+  final VoidCallback onPaint;
+  @override
+  void paint(Canvas canvas, Size size) => onPaint();
+  @override
+  bool shouldRepaint(_Counting old) => false;
+}
+
+/// How far the animation is (the painter's progress).
+double _value(CustomPainter p) => (p as dynamic).progress.value as double;
