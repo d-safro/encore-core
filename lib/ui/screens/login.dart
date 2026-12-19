@@ -10,8 +10,11 @@ import '../../data/pairing.dart';
 import '../../data/subsonic.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({super.key, this.adding = false});
-  final bool adding; // another server, from Settings (the current one stays saved)
+  const LoginScreen({super.key, this.adding = false, this.server});
+  final bool adding; // another server or account (the current one stays saved)
+
+  /// The address filled in to start with (adding another account on the server in use).
+  final String? server;
   @override
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
@@ -26,6 +29,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _pass = TextEditingController();
   bool _busy = false, _hide = true;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _server.text = widget.server ?? '';
+  }
 
   @override
   void dispose() {

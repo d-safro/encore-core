@@ -48,12 +48,19 @@ enum LibraryStart {
 
 /// Someone with an account on the server.
 class Person {
-  const Person({required this.name, this.admin = false, this.ownLibrary = false});
+  const Person({required this.name, this.admin = false, this.ownLibrary = false, this.displayName = ''});
   final String name;
   final bool admin, ownLibrary;
 
-  factory Person.fromJson(Map<String, dynamic> j) =>
-      Person(name: '${j['username'] ?? ''}', admin: j['adminRole'] == true, ownLibrary: j['ownLibrary'] == true);
+  /// The name they chose (Conductor's `encore.account`); '' when none, or the server keeps none.
+  final String displayName;
+
+  factory Person.fromJson(Map<String, dynamic> j) => Person(
+    name: '${j['username'] ?? ''}',
+    admin: j['adminRole'] == true,
+    ownLibrary: j['ownLibrary'] == true,
+    displayName: '${j['displayName'] ?? ''}',
+  );
 }
 
 Map<String, dynamic> _m(Object? v) => v is Map ? v.cast<String, dynamic>() : <String, dynamic>{};

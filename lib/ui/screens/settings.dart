@@ -39,9 +39,8 @@ import '../../data/local_link.dart';
 import '../../data/usb_link.dart';
 import 'audiobooks.dart' show showAbsSignIn;
 import '../widgets.dart';
-import 'login.dart';
 import 'fix_details.dart';
-import 'people.dart';
+import 'account.dart';
 import '../../data/devices.dart';
 import '../../data/pairing.dart';
 import '../../data/server_address.dart';
@@ -58,7 +57,6 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final s = ref.watch(settingsProvider);
     final n = ref.read(settingsProvider.notifier);
-    final creds = ref.watch(accountProvider).value;
     final sync = ref.watch(syncProvider);
     void set(String k, Object v) => n.update({k: v});
     final privateUntil = ref.watch(privateSessionProvider);
@@ -74,27 +72,11 @@ class SettingsScreen extends ConsumerWidget {
         cacheExtent: isDesktop ? 20000 : null,
         children: [
           _Section('Server'),
-          ListTile(
-            leading: const Icon(Icons.dns_outlined),
-            // an address has no spaces to break at: beside Sign out it's cut with "…" rather than broken mid-word
-            // down the tile
-            title: Text(creds?.base ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text('Signed in as ${creds?.username ?? ''}'),
-            trailing: TextButton(
-              onPressed: () async {
-                if (await confirm(context, 'Sign out?', can.downloads ? 'Downloads stay on the $deviceWord.' : 'Your music stays on your server.', ok: 'Sign out')) {
-                  await ref.read(accountProvider.notifier).signOut(beforeSwitch: audioHandler.leaveServer);
-                  await audioHandler.enterServer();
-                }
-              },
-              child: const Text('Sign out'),
-            ),
-          ),
-          const LibraryTiles(),
+          // you: your picture, name, library, password, other accounts and signing out (screens/account.dart)
+          const AccountTile(),
           const SongsToFixTile(),
           const _ServerAddress(),
           if (can.homeAddress) const _HomeAddress(),
-          const _OtherServers(),
           if (can.downloads)
           SwitchListTile(
             secondary: const Icon(Icons.cloud_off_outlined),
@@ -699,50 +681,6 @@ class _AppIconPickerState extends State<_AppIconPicker> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Other saved servers (tap to switch), and adding one.
-class _OtherServers extends ConsumerWidget {
-  const _OtherServers();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final cur = ref.watch(accountProvider).value;
-    return FutureBuilder<List<SavedAccount>>(
-      future: savedAccounts(),
-      builder: (ctx, snap) {
-        final others = (snap.data ?? const <SavedAccount>[])
-            .where((a) => cur == null || !(a.server == cur.base && a.user == cur.username))
-            .toList();
-        return Column(
-          children: [
-            for (final a in others)
-              ListTile(
-                leading: const Icon(Icons.swap_horiz_rounded),
-                title: Text(a.server),
-                subtitle: Text('${a.user} · $tapWordLower to switch'),
-                onTap: () async {
-                  toast(context, 'Switching to ${a.server}…');
-                  try {
-                    await ref.read(accountProvider.notifier).switchTo(a, beforeSwitch: audioHandler.leaveServer);
-                    await audioHandler.enterServer();
-                  } catch (e) {
-                    if (context.mounted) toast(context, "Couldn't switch: $e");
-                  }
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.add_rounded),
-              title: const Text('Add another server or account'),
-              subtitle: Text(can.downloads ? 'Each keeps its own downloads, queue and pins' : 'Each keeps its own queue and pins'),
-              onTap: () => Navigator.of(context, rootNavigator: true).push(
-                MaterialPageRoute(builder: (_) => const LoginScreen(adding: true)),
-              ),
-            ),
-          ],
-        );
-      },
     );
   }
 }

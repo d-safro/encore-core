@@ -172,6 +172,9 @@ Map<String, dynamic> channelJson(int i, {bool episodes = false}) => {
 /// 'normal', 'empty' (a new server: nothing in it) or 'error' (every request fails).
 var serverMode = 'normal';
 
+/// What the pretend server says it is (the ping's `type`): 'navidrome', or 'conductor'.
+var serverType = 'navidrome';
+
 /// The server says what it's getting (Conductor's encore.requests): a song looking, one downloading, one arrived.
 var serverGets = false;
 
@@ -680,6 +683,8 @@ http.Client fakeServer() => MockClient((req) async {
     all.addAll(Uri(query: req.body).queryParametersAll);
   }
   if (!req.url.path.contains('/rest/')) return http.Response('{}', 404);
+  // Navidrome doesn't let apps manage accounts: HTTP 501, no Subsonic answer
+  if (method == 'changePassword' && serverType == 'navidrome') return http.Response('Not implemented', 501);
   if (serverMode == 'error' && !req.url.path.endsWith('/ping')) {
     return http.Response(
       jsonEncode({
@@ -708,7 +713,7 @@ http.Client fakeServer() => MockClient((req) async {
     );
   }
   final body = {
-    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': 'navidrome', 'openSubsonic': true, ...answered},
+    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': serverType, 'openSubsonic': true, ...answered},
   };
   return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 });
