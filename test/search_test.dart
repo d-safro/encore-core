@@ -14,6 +14,7 @@ import 'package:encore_core/data/search_text.dart';
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/ui/screens/search.dart';
 import 'package:encore_core/ui/state.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -468,6 +469,12 @@ void main() {
         asked: asked,
         found: SearchResult(songs: [_songs[0]]),
         lyrics: [(_songs[0], 'Yesterday, all my troubles'), (_songs[8], 'Is this the real life?')],
+      );
+      // The downloader listens for the network when it starts. A test has no plugin to answer, and that failure
+      // arrives a moment later, in whatever test is running then: sometimes this one. So something answers.
+      t.binding.defaultBinaryMessenger.setMockStreamHandler(
+        const EventChannel('dev.fluttercommunity.plus/connectivity_status'),
+        MockStreamHandler.inline(onListen: (_, _) {}),
       );
       await t.runAsync(() async {
         await t.pumpWidget(
