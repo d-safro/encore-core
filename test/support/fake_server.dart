@@ -188,9 +188,169 @@ Map<String, dynamic> _request(String id, String title, String state, {double pro
   if (songId != null) 'arrived': '2026-11-23T11:00:00Z',
 };
 
+/// Playlists that change, for tests of making and editing them: while it's set, the playlist calls are answered
+/// from it (and change it) in place of the made-up ones above, which never change. Every change is in [writes].
+FakePlaylists? playlistStore;
+
+class FakePlaylist {
+  FakePlaylist(
+    this.id,
+    this.name,
+    this.songs, {
+    this.comment = '',
+    this.public = false,
+    this.owner = 'demo',
+    Set<String>? missing,
+    List<String>? pending,
+  }) : missing = missing ?? {},
+       pending = pending ?? [];
+  final String id;
+  String name, comment, owner;
+  bool public;
+
+  /// The playlist's entries: song ids, as songJson makes them (`s<album>-<track>`).
+  final List<String> songs;
+
+  /// Entries whose file is missing: kept, but not listed and not counted (as Conductor does).
+  final Set<String> missing;
+
+  /// ⬇ songs on their way (dz- ids): listed after the entries, not entries themselves.
+  final List<String> pending;
+
+  /// What getPlaylist lists, in order: the entries that aren't missing.
+  List<String> get shown => [for (final id in songs) if (!missing.contains(id)) id];
+}
+
+/// Pretend playlists that change, answered the way Conductor does (src/api/userdata.rs): updatePlaylist counts
+/// songIndexToRemove against the listed songs as they were before that call's songIdToAdd, skips missing ones and
+/// keeps them; a dz- song added is a new download request; createPlaylist with playlistId replaces every entry
+/// (missing ones too).
+class FakePlaylists {
+  FakePlaylists([Iterable<FakePlaylist> start = const []]) {
+    for (final p in start) {
+      lists[p.id] = p;
+    }
+  }
+  final lists = <String, FakePlaylist>{};
+
+  /// Every change, as 'update pl1 -[2] +[s1-1]', 'replace pl1', 'create name', 'delete pl1', 'request dz-t-9'.
+  final writes = <String>[];
+
+  /// The next changes fail (the server answers an error) and change nothing.
+  var failWrites = false;
+
+  /// Runs just before the next getPlaylist answers (someone else changing it meanwhile), then is forgotten.
+  void Function()? beforeNextRead;
+  var _next = 100;
+
+  /// A song's made-up details from its id.
+  static Map<String, dynamic> song(String id) {
+    final m = RegExp(r'^s(\d+)-(\d+)$').firstMatch(id);
+    if (id.startsWith('dz-')) return {'id': id, 'title': 'Coming $id', 'artist': 'Someone'};
+    return m == null ? {'id': id, 'title': id} : songJson(int.parse(m[1]!), int.parse(m[2]!));
+  }
+
+  Map<String, dynamic> json(FakePlaylist p, {bool songs = false}) => {
+    'id': p.id,
+    'name': p.name,
+    'comment': p.comment,
+    'owner': p.owner,
+    'public': p.public,
+    'songCount': p.shown.length + p.pending.length,
+    'duration': (p.shown.length + p.pending.length) * 200,
+    'coverArt': '',
+    if (songs) 'entry': [for (final id in [...p.shown, ...p.pending]) song(id)],
+  };
+
+  static const _writes = {'createPlaylist', 'updatePlaylist', 'deletePlaylist'};
+
+  /// [all]: every value of each parameter (a playlist's songs come as songId=…&songId=…). Null: not a playlist call.
+  Map<String, dynamic>? answer(String method, Map<String, List<String>> all) {
+    String? one(String k) => all[k]?.firstOrNull;
+    if (failWrites && _writes.contains(method)) throw const FakeServerError('The server had a problem');
+    switch (method) {
+      case 'getPlaylists':
+        return {
+          'playlists': {'playlist': [for (final p in lists.values) json(p)]},
+        };
+      case 'getPlaylist':
+        final change = beforeNextRead;
+        beforeNextRead = null;
+        change?.call();
+        final p = lists[one('id')];
+        return p == null ? {} : {'playlist': json(p, songs: true)};
+      case 'createPlaylist':
+        final songs = all['songId'] ?? const [];
+        final id = one('playlistId');
+        writes.add(id == null ? 'create ${one('name')}' : 'replace $id');
+        for (final s in songs.where((s) => s.startsWith('dz-'))) {
+          writes.add('request $s');
+        }
+        if (id != null) {
+          final p = lists[id]!;
+          p.songs
+            ..clear()
+            ..addAll(songs.where((s) => !s.startsWith('dz-')));
+          p.missing.clear();
+          return {'playlist': json(p, songs: true)};
+        }
+        final p = FakePlaylist('pl${_next++}', one('name') ?? '', [...songs]);
+        lists[p.id] = p;
+        return {'playlist': json(p, songs: true)};
+      case 'updatePlaylist':
+        final p = lists[one('playlistId')]!;
+        if (one('name') case final n?) p.name = n;
+        if (one('comment') case final c?) p.comment = c;
+        if (one('public') case final v?) p.public = v == 'true';
+        final remove = [for (final i in all['songIndexToRemove'] ?? const <String>[]) int.parse(i)];
+        final add = all['songIdToAdd'] ?? const <String>[];
+        if (remove.isNotEmpty || add.isNotEmpty) {
+          final keep = <String>[];
+          var place = 0;
+          for (final id in p.songs) {
+            if (p.missing.contains(id)) {
+              keep.add(id);
+              continue;
+            }
+            if (!remove.contains(place)) keep.add(id);
+            place++;
+          }
+          for (final s in add) {
+            if (s.startsWith('dz-')) {
+              writes.add('request $s');
+              if (!p.pending.contains(s)) p.pending.add(s);
+            } else {
+              keep.add(s);
+            }
+          }
+          p.songs
+            ..clear()
+            ..addAll(keep);
+        }
+        writes.add('update ${p.id}${remove.isEmpty ? '' : ' -$remove'}${add.isEmpty ? '' : ' +$add'}');
+        return {};
+      case 'deletePlaylist':
+        lists.remove(one('id'));
+        writes.add('delete ${one('id')}');
+        return {};
+    }
+    return null;
+  }
+}
+
+/// Thrown by a pretend answer to have the server say "failed" with [message].
+class FakeServerError {
+  const FakeServerError(this.message);
+  final String message;
+}
+
+/// Whether the signed-in account is an admin (getUser's adminRole).
+var fakeAdmin = false;
+
 /// Answers for each Subsonic method. Unknown methods get an empty "ok".
-Map<String, dynamic> answer(String method, Map<String, String> q) {
+Map<String, dynamic> answer(String method, Map<String, String> q, [Map<String, List<String>>? all]) {
   if (serverMode == 'empty' && method != 'ping') return {};
+  if (playlistStore?.answer(method, all ?? {for (final e in q.entries) e.key: [e.value]}) case final a?) return a;
   switch (method) {
     case 'ping':
       return {};
@@ -433,7 +593,7 @@ Map<String, dynamic> answer(String method, Map<String, String> q) {
         ],
       };
     case 'getUser':
-      return {'user': {'username': q['username'] ?? 'demo', 'adminRole': serverFixes}};
+      return {'user': {'username': q['username'] ?? 'demo', 'adminRole': serverFixes || fakeAdmin}};
     case 'getTagProblems':
       return {
         'tagProblems': {
@@ -514,7 +674,11 @@ Map<String, dynamic> answer(String method, Map<String, String> q) {
 http.Client fakeServer() => MockClient((req) async {
   final method = req.url.pathSegments.isEmpty ? '' : req.url.pathSegments.last;
   final q = {...req.url.queryParameters};
-  if (req.method == 'POST' && req.body.isNotEmpty) q.addAll(Uri.splitQueryString(req.body));
+  final all = {...req.url.queryParametersAll};
+  if (req.method == 'POST' && req.body.isNotEmpty) {
+    q.addAll(Uri.splitQueryString(req.body));
+    all.addAll(Uri(query: req.body).queryParametersAll);
+  }
   if (!req.url.path.contains('/rest/')) return http.Response('{}', 404);
   if (serverMode == 'error' && !req.url.path.endsWith('/ping')) {
     return http.Response(
@@ -528,8 +692,23 @@ http.Client fakeServer() => MockClient((req) async {
       200,
     );
   }
+  Map<String, dynamic> answered;
+  try {
+    answered = answer(method, q, all);
+  } on FakeServerError catch (e) {
+    return http.Response(
+      jsonEncode({
+        'subsonic-response': {
+          'status': 'failed',
+          'version': '1.16.1',
+          'error': {'code': 0, 'message': e.message},
+        },
+      }),
+      200,
+    );
+  }
   final body = {
-    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': 'navidrome', 'openSubsonic': true, ...answer(method, q)},
+    'subsonic-response': {'status': 'ok', 'version': '1.16.1', 'type': 'navidrome', 'openSubsonic': true, ...answered},
   };
   return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 });

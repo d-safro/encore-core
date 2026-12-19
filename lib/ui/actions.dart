@@ -22,6 +22,7 @@ import '../playback/handler.dart';
 import '../playback/not_for_me.dart';
 import 'screens/fix_details.dart';
 import 'screens/radio.dart';
+import 'screens/smart_playlist.dart' show askPlaylistName;
 import 'state.dart';
 import 'widgets.dart' show Cover, nSongs;
 import 'sheets.dart';
@@ -222,7 +223,7 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
   final later = wanted.isEmpty || songs.length == 1 ? '' : ' (${nSongs(wanted.length)} once they\'re downloaded)';
   try {
     if (choice == 'new') {
-      final name = await askText(context, 'New playlist', 'Name');
+      final name = await askPlaylistName(context);
       if (name == null || name.isEmpty) return;
       final made = await c.createPlaylist(name, [...ids, ...wanted.map((s) => s.id)]);
       ref.invalidate(playlistsProvider);
@@ -289,7 +290,11 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
 /// A toast with an Undo button. [undo] runs if it's pressed; a failure shows as another toast.
 void undoToast(BuildContext context, String text, Future<void> Function() undo) {
   if (!context.mounted) return;
-  final messenger = ScaffoldMessenger.of(context);
+  undoSnack(ScaffoldMessenger.of(context), text, undo);
+}
+
+/// [undoToast] for a place that may be gone by the time it shows (a song's row taken out of its list).
+void undoSnack(ScaffoldMessengerState messenger, String text, Future<void> Function() undo) {
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -316,6 +321,62 @@ void undoToast(BuildContext context, String text, Future<void> Function() undo) 
     );
 }
 
+/// Where a song's row is: the playlist and its position in it, for "Remove from this playlist".
+class PlaylistSpot {
+  const PlaylistSpot(this.id, this.name, this.index);
+  final String id, name;
+  final int index;
+}
+
+/// Whether you can change this playlist, as the server decides (Conductor's and Navidrome's rule): yours, or any
+/// when you're an admin. Someone else's public playlist is only for listening. Friends invited through Chorus add
+/// songs on its web page, not with an account, so they don't come into it. While your account (or whether it's an
+/// admin) is still loading: no, so Edit doesn't flash up on someone else's playlist. Watches: call it from build.
+bool canEditPlaylist(WidgetRef ref, Playlist p) {
+  final me = ref.watch(accountProvider).value?.username ?? '';
+  if (me.isEmpty) return false;
+  if (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase()) return true;
+  return ref.watch(meProvider).value?.admin ?? false;
+}
+
+/// Takes one song out of a playlist, with Undo. The playlist is read again first: if it changed since the page
+/// showed it, the same song nearest to where it was goes, never another one.
+Future<void> removeFromPlaylist(BuildContext context, WidgetRef ref, PlaylistSpot spot, Song song) async {
+  final c = ref.read(clientProvider);
+  if (c == null) return;
+  final container = ProviderScope.containerOf(context);
+  final messenger = ScaffoldMessenger.of(context);
+  void refresh() {
+    container.invalidate(playlistProvider(spot.id));
+    container.invalidate(playlistsProvider);
+  }
+
+  try {
+    // positions as updatePlaylist counts them: the playlist's own songs, not ⬇ ones still on their way
+    final now = await playlistEntryIds(c, spot.id);
+    final at = nearestIndex(now, song.id, spot.index);
+    if (at < 0) {
+      refresh();
+      messenger.showSnackBar(
+        SnackBar(content: Text('"${song.title}" isn\'t in ${spot.name} any more'), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    await c.updatePlaylist(spot.id, removeIndexes: [at]);
+    refresh();
+    undoSnack(messenger, 'Removed "${song.title}" from ${spot.name}', () async {
+      // back where it was, with adds and removes only (replacing the list would lose songs whose file is
+      // missing and ask for the ⬇ ones again)
+      await insertIntoPlaylist(c, spot.id, song.id, at);
+      refresh();
+    });
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(content: Text("Couldn't remove it: ${friendlyError(e)}"), behavior: SnackBarBehavior.floating),
+    );
+  }
+}
+
 Future<String?> askText(BuildContext context, String title, String label, {String initial = ''}) {
   final ctl = TextEditingController(text: initial);
   return showDialog<String>(
@@ -336,14 +397,14 @@ Future<String?> askText(BuildContext context, String title, String label, {Strin
   );
 }
 
-Future<bool> confirm(BuildContext context, String title, String text, {String ok = 'Delete'}) async =>
+Future<bool> confirm(BuildContext context, String title, String text, {String ok = 'Delete', String cancel = 'Cancel'}) async =>
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: Text(text),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(cancel)),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
         ],
       ),
@@ -431,13 +492,15 @@ class _PlaylistPickMenuState extends State<PlaylistPickMenu> {
 }
 
 /// Long-press / ⋮ menu for a song. [nowPlaying]: it's the song that is playing (the player's menu), so there's
-/// no Play next / Add to queue.
+/// no Play next / Add to queue. [playlist]: the row is in one of your playlists, which adds "Remove from this
+/// playlist".
 Future<void> showSongMenu(
   BuildContext context,
   WidgetRef ref,
   Song song, {
   List<Song>? context_,
   int? queueIndex,
+  PlaylistSpot? playlist,
   bool nowPlaying = false,
 }) async {
   if (isLocalFileId(song.id)) return showLocalSongMenu(context, ref, song, queueIndex: queueIndex);
@@ -663,6 +726,15 @@ Future<void> showSongMenu(
                     have
                         ? ref.read(downloadsProvider.notifier).remove([song.id])
                         : ref.read(downloadsProvider.notifier).download([song], manual: true);
+                  },
+                ),
+              if (playlist != null && online)
+                MenuTile(
+                  leading: const Icon(Icons.playlist_remove_rounded),
+                  title: const Text('Remove from this playlist'),
+                  onTap: () {
+                    close();
+                    removeFromPlaylist(context, ref, playlist, song);
                   },
                 ),
               if (queueIndex != null)

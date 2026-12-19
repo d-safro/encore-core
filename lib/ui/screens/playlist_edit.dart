@@ -10,7 +10,12 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+
 import '../../data/account.dart';
+import '../../data/library.dart';
+import '../../data/playlist_add.dart';
+import '../../data/subsonic.dart' show friendlyError;
 import '../../data/cover_cache.dart';
 import '../../data/cover_crop.dart';
 import '../../data/models.dart';
@@ -19,77 +24,7 @@ import '../actions.dart';
 import '../state.dart';
 import '../widgets.dart';
 import '../sheets.dart';
-
-/// Name, description, and who can see it.
-Future<void> showPlaylistDetails(BuildContext context, WidgetRef ref, Playlist p) async {
-  final name = TextEditingController(text: p.name);
-  final notes = TextEditingController(text: p.comment);
-  var public = p.public;
-  final save = await showAppSheet<bool>(
-    context: context,
-    showDragHandle: true,
-    useRootNavigator: true,
-    isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheet) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.viewInsetsOf(ctx).bottom),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Edit details', style: Theme.of(ctx).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              TextField(
-                controller: name,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: notes,
-                minLines: 2,
-                maxLines: 5,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 4),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Public'),
-                subtitle: Text(public ? 'Everyone with an account on your server can see it' : 'Only you can see it'),
-                value: public,
-                onChanged: (v) => setSheet(() => public = v),
-              ),
-              const SizedBox(height: 8),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-  if (save != true) return;
-  final n = name.text.trim();
-  final c = ref.read(clientProvider);
-  if (c == null) return;
-  if (n.isEmpty) {
-    if (context.mounted) toast(context, 'A playlist needs a name');
-    return;
-  }
-  try {
-    await c.updatePlaylist(
-      p.id,
-      name: n == p.name ? null : n,
-      comment: notes.text.trim() == p.comment ? null : notes.text.trim(),
-      public: public == p.public ? null : public,
-    );
-    ref.invalidate(playlistProvider(p.id));
-    ref.invalidate(playlistsProvider);
-  } catch (e) {
-    if (context.mounted) toast(context, "Couldn't save: $e");
-  }
-}
+import 'smart_playlist.dart';
 
 /// Your own picture for a playlist: from your photos, your files, or one of its album covers.
 Future<void> showPlaylistPicture(BuildContext context, WidgetRef ref, Playlist p) async {
@@ -415,6 +350,630 @@ class _CropScreenState extends State<CropScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ── One screen to change a playlist ──
+
+bool _pending(Song s) => isPendingSong(s);
+
+/// Opens the one screen for changing a playlist: its name, description, picture, who can see it, and its songs
+/// (or, for a smart playlist, its rules). What it says when it's saved shows on the page it was opened from.
+/// [addFirst]: the Add songs sheet opens over it at once.
+Future<void> openPlaylistEditor(
+  BuildContext context,
+  WidgetRef ref,
+  Playlist p, {
+  Map<String, dynamic>? rules,
+  bool addFirst = false,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final said = await Navigator.of(context, rootNavigator: true).push<String>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => PlaylistEditScreen(playlist: p, rules: rules, addFirst: addFirst),
+    ),
+  );
+  // the editor's own "Took out…" with its Undo goes with it
+  messenger?.removeCurrentSnackBar();
+  if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said), behavior: SnackBarBehavior.floating));
+}
+
+/// What the toast says after saving: plain "Saved", or what happened to changes someone else made meanwhile.
+String savedMessage(PlaylistSave? plan) {
+  if (plan == null || !plan.othersChanged) return 'Saved';
+  final kept = plan.keptAdded;
+  if (kept > 0) {
+    return 'Saved your changes. ${kept == 1 ? '1 song someone added' : '$kept songs someone added'} while you were '
+        'editing ${kept == 1 ? 'is' : 'are'} kept at the end';
+  }
+  return 'Saved your changes. Someone else changed this playlist while you were editing: their changes are kept too';
+}
+
+class PlaylistEditScreen extends ConsumerStatefulWidget {
+  const PlaylistEditScreen({super.key, required this.playlist, this.rules, this.addFirst = false});
+  final Playlist playlist;
+
+  /// A smart playlist's rules: then the screen has Edit rules in place of the songs.
+  final Map<String, dynamic>? rules;
+  final bool addFirst;
+  @override
+  ConsumerState<PlaylistEditScreen> createState() => _PlaylistEditScreenState();
+}
+
+class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
+  late Playlist _p = widget.playlist;
+  late final _name = TextEditingController(text: _p.name);
+  late final _notes = TextEditingController(text: _p.comment);
+  late bool _public = _p.public;
+  late final List<Song> _before = [for (final s in _p.songs) if (!_pending(s)) s];
+  late final List<Song> _songs = [..._before];
+  late final int _waiting = _p.songs.where(_pending).length;
+  bool _saving = false, _leaving = false;
+
+  bool get _smart => widget.rules != null;
+
+  bool get _songsChanged {
+    if (_songs.length != _before.length) return true;
+    for (var i = 0; i < _songs.length; i++) {
+      if (_songs[i].id != _before[i].id) return true;
+    }
+    return false;
+  }
+
+  bool get _changed =>
+      _name.text.trim() != _p.name || _notes.text.trim() != _p.comment || _public != _p.public || _songsChanged;
+
+  @override
+  void initState() {
+    super.initState();
+    _name.addListener(_redraw);
+    _notes.addListener(_redraw);
+    if (widget.addFirst) WidgetsBinding.instance.addPostFrameCallback((_) => _add());
+  }
+
+  void _redraw() => setState(() {});
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final c = ref.read(clientProvider);
+    if (c == null || _saving) return;
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      toast(context, 'A playlist needs a name');
+      return;
+    }
+    setState(() => _saving = true);
+    final notes = _notes.text.trim();
+    final details = name != _p.name || notes != _p.comment || _public != _p.public;
+    var detailsSaved = false;
+    try {
+      if (details) {
+        await c.updatePlaylist(
+          _p.id,
+          name: name == _p.name ? null : name,
+          comment: notes == _p.comment ? null : notes,
+          public: _public == _p.public ? null : _public,
+        );
+        detailsSaved = true;
+        // saved: a second try (the songs failed) doesn't send them again, and they no longer count as changes
+        _p = Playlist(
+          id: _p.id,
+          name: name,
+          comment: notes,
+          owner: _p.owner,
+          coverArt: _p.coverArt,
+          songCount: _p.songCount,
+          duration: _p.duration,
+          public: _public,
+          songs: _p.songs,
+          changed: _p.changed,
+        );
+      }
+      PlaylistSave? plan;
+      if (!_smart && _songsChanged) {
+        plan = await savePlaylistSongs(c, _p.id, [for (final s in _before) s.id], [for (final s in _songs) s.id]);
+      }
+      ref.invalidate(playlistProvider(_p.id));
+      ref.invalidate(playlistsProvider);
+      if (!mounted) return;
+      _leaving = true;
+      Navigator.pop(context, savedMessage(plan));
+    } catch (e) {
+      if (detailsSaved) {
+        ref.invalidate(playlistProvider(_p.id));
+        ref.invalidate(playlistsProvider);
+      }
+      if (mounted) {
+        setState(() => _saving = false);
+        toast(
+          context,
+          detailsSaved
+              ? "Name saved; the songs couldn't be saved. Try again."
+              : "Couldn't save: ${friendlyError(e)}",
+        );
+      }
+    }
+  }
+
+  /// Back, Cancel or Escape with changes: ask first.
+  Future<void> _leave() async {
+    if (!_changed ||
+        await confirm(
+          context,
+          'Leave without saving?',
+          "Your changes to this playlist aren't saved.",
+          ok: 'Leave without saving',
+          cancel: 'Keep editing',
+        )) {
+      _leaving = true;
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  Future<void> _add() => showAddSongs(
+    context,
+    ref,
+    playlistName: _name.text.trim().isEmpty ? _p.name : _name.text.trim(),
+    has: () => {for (final s in _songs) s.id},
+    onAdd: (s) async => setState(() => _songs.add(s)),
+  );
+
+  void _remove(int i) {
+    final s = _songs[i];
+    setState(() => _songs.removeAt(i));
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Took out "${s.title}". Save to keep it that way.'),
+          behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () {
+              if (mounted) setState(() => _songs.insert(i.clamp(0, _songs.length), s));
+            },
+          ),
+        ),
+      );
+  }
+
+  void _move(int from, int to) => setState(() {
+    if (to > from) to--;
+    _songs.insert(to, _songs.removeAt(from));
+  });
+
+  Future<void> _rules() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: _p.id, name: _name.text.trim(), rules: widget.rules)),
+    );
+    // the rules screen saves the name with the rules: start from what the server has now
+    final c = ref.read(clientProvider);
+    if (c == null || !mounted) return;
+    ref.invalidate(playlistProvider(_p.id));
+    ref.invalidate(playlistRulesProvider(_p.id));
+    try {
+      final fresh = await c.playlist(_p.id);
+      if (!mounted) return;
+      final typed = _name.text.trim() != _p.name;
+      setState(() => _p = fresh);
+      if (!typed) _name.text = fresh.name;
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final online = ref.watch(repoProvider).online;
+    final mine = ref.watch(playlistCoversProvider)[_p.id];
+    final tap = isDesktop ? 'Click' : 'Tap';
+    final details = <Widget>[
+      Center(
+        child: Column(
+          children: [
+            Semantics(
+              button: true,
+              label: 'Change picture',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: online ? () => showPlaylistPicture(context, ref, _p) : null,
+                child: Cover(
+                  shownPlaylistCover(mine, _p.coverArt, online: online),
+                  // a short screen (a small phone, one held sideways): smaller, so the songs show sooner
+                  size: MediaQuery.sizeOf(context).height < 640 ? 88 : 132,
+                  radius: 12,
+                  icon: Icons.queue_music_rounded,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: online ? () => showPlaylistPicture(context, ref, _p) : null,
+              icon: const Icon(Icons.image_outlined, size: 18),
+              label: const Text('Change picture'),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: _name,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _notes,
+        minLines: 1,
+        maxLines: 4,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Public'),
+        subtitle: Text(_public ? 'Everyone with an account on your server can see it' : 'Only you can see it'),
+        value: _public,
+        onChanged: (v) => setState(() => _public = v),
+      ),
+      if (_smart) ...[
+        const SizedBox(height: 8),
+        Text('This playlist fills itself from its rules.', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.tonalIcon(
+            onPressed: _rules,
+            icon: const Icon(Icons.tune_rounded),
+            label: const Text('Edit rules'),
+          ),
+        ),
+      ] else ...[
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                nSongs(_songs.length),
+                style: t.titleMedium,
+              ),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _add,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Add songs'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _songs.isEmpty
+              ? 'No songs yet. $tap Add songs to find some in your library.'
+              : 'Drag a song by the handle on the right to move it; ${tap.toLowerCase()} the minus to take it out.',
+          style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        if (_waiting > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${_waiting == 1 ? '1 song is' : '$_waiting songs are'} still downloading: '
+              '${_waiting == 1 ? 'it joins' : 'they join'} the end of the playlist when '
+              '${_waiting == 1 ? 'it arrives' : 'they arrive'}.',
+              style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
+        const SizedBox(height: 4),
+      ],
+    ];
+    return PopScope(
+      canPop: _leaving || !_changed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leadingWidth: 96,
+          leading: TextButton(onPressed: _saving ? null : _leave, child: const Text('Cancel')),
+          title: const Text('Edit playlist'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _saving
+                  ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : FilledButton(onPressed: online ? _save : null, child: const Text('Save')),
+            ),
+          ],
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              padding: const EdgeInsets.only(bottom: 32),
+              header: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: details),
+              ),
+              itemCount: _smart ? 0 : _songs.length,
+              onReorder: _move,
+              itemBuilder: (_, i) {
+                final s = _songs[i];
+                return Semantics(
+                  key: ValueKey('${s.id}#${identityHashCode(s)}#$i'),
+                  customSemanticsActions: {
+                    if (i > 0) const CustomSemanticsAction(label: 'Move up'): () => _move(i, i - 1),
+                    if (i < _songs.length - 1) const CustomSemanticsAction(label: 'Move down'): () => _move(i, i + 2),
+                  },
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.only(left: 4, right: 8),
+                    leading: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Take out "${s.title}"',
+                          icon: Icon(Icons.remove_circle_outline_rounded, color: cs.error),
+                          onPressed: () => _remove(i),
+                        ),
+                        Cover(s.coverArt, size: 44, icon: Icons.music_note),
+                      ],
+                    ),
+                    title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(s.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    trailing: ReorderableDragStartListener(
+                      index: i,
+                      child: Tooltip(
+                        message: 'Drag to move',
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(Icons.drag_handle_rounded, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Add songs: find songs and add them one by one, the sheet staying open ──
+
+/// The Add songs sheet: a box to search the library, and Recently played and Liked songs before anything's typed.
+/// Each song has a + ([onAdd]); songs already in the playlist ([has]) have a tick. It stays open until Done.
+Future<void> showAddSongs(
+  BuildContext context,
+  WidgetRef ref, {
+  required String playlistName,
+  required Set<String> Function() has,
+  required Future<void> Function(Song) onAdd,
+}) => showAppSheet<void>(
+  context: context,
+  useRootNavigator: true,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (ctx) => isDesktop || sheetOpener != null
+      ? SizedBox(
+          width: 560,
+          height: (MediaQuery.sizeOf(ctx).height * 0.8).clamp(320.0, 720.0),
+          child: AddSongsPanel(playlistName: playlistName, has: has, onAdd: onAdd),
+        )
+      : DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.92,
+          minChildSize: 0.5,
+          maxChildSize: 0.92,
+          builder: (ctx, scroll) =>
+              AddSongsPanel(playlistName: playlistName, has: has, onAdd: onAdd, scroll: scroll),
+        ),
+);
+
+/// Songs to suggest before anything's typed: from the albums played last, newest first, and your liked songs.
+final addSongsSuggestionsProvider = FutureProvider.autoDispose<(List<Song>, List<Song>)>((ref) async {
+  final repo = ref.watch(repoProvider);
+  var recent = <Song>[];
+  try {
+    final albums = await repo.albums('recent', size: 6);
+    final songs = <Song>[];
+    for (final a in await Future.wait([for (final a in albums.where((a) => !a.isLookup)) repo.album(a.id)])) {
+      songs.addAll(a.songs.where((s) => !_pending(s)));
+    }
+    // the songs played last first (where the server says when); the rest in album order
+    final when = {for (final s in songs) s.id: s.played};
+    songs.sort((a, b) {
+      final x = when[a.id], y = when[b.id];
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+      return y.compareTo(x);
+    });
+    final seen = <String>{};
+    recent = [for (final s in songs) if (seen.add(s.id)) s].take(20).toList();
+  } catch (_) {}
+  var liked = <Song>[];
+  try {
+    liked = (await repo.starred()).songs.where((s) => !_pending(s)).take(30).toList();
+  } catch (_) {}
+  return (recent, liked);
+});
+
+class AddSongsPanel extends ConsumerStatefulWidget {
+  const AddSongsPanel({super.key, required this.playlistName, required this.has, required this.onAdd, this.scroll});
+  final String playlistName;
+  final Set<String> Function() has;
+  final Future<void> Function(Song) onAdd;
+  final ScrollController? scroll;
+  @override
+  ConsumerState<AddSongsPanel> createState() => _AddSongsPanelState();
+}
+
+class _AddSongsPanelState extends ConsumerState<AddSongsPanel> {
+  final _query = TextEditingController();
+  Timer? _wait;
+  String _asked = '';
+  Future<List<Song>>? _found;
+  final _adding = <String>{};
+  int _added = 0;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _typed(String v) {
+    _wait?.cancel();
+    _wait = Timer(const Duration(milliseconds: 300), () {
+      final q = v.trim();
+      if (!mounted || q == _asked) return;
+      setState(() {
+        _asked = q;
+        _found = q.isEmpty
+            ? null
+            : ref.read(repoProvider).search(q, lyrics: false).then((r) => r.songs.where((s) => !_pending(s)).toList());
+      });
+    });
+  }
+
+  Future<void> _add(Song s) async {
+    if (!_adding.add(s.id)) return;
+    setState(() {});
+    try {
+      await widget.onAdd(s);
+      if (mounted) setState(() => _added++);
+    } catch (e) {
+      if (mounted) toast(context, "Couldn't add it: ${friendlyError(e)}");
+    } finally {
+      _adding.remove(s.id);
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _row(Song s) {
+    final inIt = widget.has().contains(s.id);
+    final busy = _adding.contains(s.id);
+    final cs = Theme.of(context).colorScheme;
+    return ListTile(
+      leading: Cover(s.coverArt, size: 44, icon: Icons.music_note),
+      title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        [s.artist, s.album].where((x) => x.isNotEmpty).join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: inIt || busy ? null : () => _add(s),
+      trailing: busy
+          ? const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2))
+          : inIt
+          ? Tooltip(
+              message: 'In the playlist',
+              child: Icon(Icons.check_circle_rounded, color: cs.primary, semanticLabel: 'In the playlist'),
+            )
+          : IconButton(
+              tooltip: 'Add "${s.title}"',
+              icon: const Icon(Icons.add_circle_outline_rounded),
+              onPressed: () => _add(s),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final found = _found;
+    List<Widget> section(String title, List<Song> songs) => [
+      if (songs.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(title, style: t.titleSmall?.copyWith(color: cs.onSurfaceVariant)),
+        ),
+        for (final s in songs) _row(s),
+      ],
+    ];
+    final Widget list = found == null
+        ? ref
+              .watch(addSongsSuggestionsProvider)
+              .when(
+                data: (r) {
+                  final (recent, liked) = r;
+                  if (recent.isEmpty && liked.isEmpty) {
+                    return const EmptyState(Icons.search_rounded, 'Search your library for songs to add');
+                  }
+                  return ListView(
+                    controller: widget.scroll,
+                    children: [...section('Recently played', recent), ...section('Liked songs', liked)],
+                  );
+                },
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (_, _) => const EmptyState(Icons.search_rounded, 'Search your library for songs to add'),
+              )
+        : FutureBuilder<List<Song>>(
+            future: found,
+            builder: (ctx, snap) {
+              if (snap.hasError) return EmptyState(Icons.error_outline_rounded, "Couldn't search: ${snap.error}");
+              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              final songs = snap.data!;
+              if (songs.isEmpty) return EmptyState(Icons.search_off_rounded, 'No songs found for "$_asked"');
+              return ListView(controller: widget.scroll, children: [for (final s in songs) _row(s)]);
+            },
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, isDesktop ? 16 : 0, 8, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Add songs to ${widget.playlistName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.titleLarge,
+                ),
+              ),
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done')),
+            ],
+          ),
+        ),
+        if (_added > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Semantics(
+              liveRegion: true,
+              child: Text('Added ${nSongs(_added)}', style: t.bodySmall?.copyWith(color: cs.primary)),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          child: TextField(
+            controller: _query,
+            autofocus: isDesktop,
+            onChanged: _typed,
+            textInputAction: TextInputAction.search,
+            decoration: const InputDecoration(
+              hintText: 'Search your library',
+              prefixIcon: Icon(Icons.search_rounded),
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+        ),
+        Expanded(child: list),
+        SizedBox(height: MediaQuery.viewInsetsOf(context).bottom),
+      ],
     );
   }
 }

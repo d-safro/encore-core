@@ -434,10 +434,6 @@ class SubsonicClient {
   Future<Playlist> createPlaylist(String name, List<String> songIds) async =>
       Playlist.fromJson(_m((await call('createPlaylist', {'name': name, 'songId': songIds}))['playlist']));
 
-  /// Replaces the songs of a playlist (createPlaylist with playlistId overwrites).
-  Future<void> setPlaylistSongs(String id, List<String> songIds) =>
-      call('createPlaylist', {'playlistId': id, 'songId': songIds});
-
   Future<void> updatePlaylist(
     String id, {
     String? name,

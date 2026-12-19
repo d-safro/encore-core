@@ -30,7 +30,6 @@ import 'transitions_screen.dart';
 import '../collab_sheet.dart';
 import '../../data/link_import.dart';
 import '../link_import_ui.dart';
-import 'smart_playlist.dart';
 import 'radio.dart';
 import 'following.dart' show ShowTile;
 import '../sheets.dart';
@@ -689,61 +688,51 @@ class PlaylistScreen extends ConsumerStatefulWidget {
 
 class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhileDownloading {
   final _title = ScrollTitle();
-  bool _editing = false;
-  List<Song>? _edit;
 
-  Future<void> _save() async {
+  /// Add songs straight into the playlist: each one is saved as it's added.
+  Future<void> _addSongs(Playlist p) async {
     final c = ref.read(clientProvider);
-    if (c == null || _edit == null) return;
-    try {
-      await c.setPlaylistSongs(widget.id, _edit!.map((s) => s.id).toList());
-      ref.invalidate(playlistProvider(widget.id));
-      ref.invalidate(playlistsProvider);
-    } catch (e) {
-      if (mounted) toast(context, 'Couldn\'t save: $e');
-    }
-    if (!mounted) return;
-    setState(() {
-      _editing = false;
-      _edit = null;
-    });
+    if (c == null) return;
+    final have = {for (final s in p.songs) s.id};
+    final container = ProviderScope.containerOf(context);
+    await showAddSongs(
+      context,
+      ref,
+      playlistName: p.name,
+      has: () => have,
+      onAdd: (s) async {
+        await c.updatePlaylist(p.id, add: [s.id]);
+        have.add(s.id);
+        container.invalidate(playlistProvider(p.id));
+        container.invalidate(playlistsProvider);
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final pl = ref.watch(playlistProvider(widget.id));
     final online = ref.watch(repoProvider).online;
-    ref.watch(playlistRulesProvider(widget.id)); // is it a smart playlist? (for the menu)
+    final rules = ref.watch(playlistRulesProvider(widget.id)).value; // a smart playlist: rules, not songs
     ref.watch(linkedPlaylistProvider(widget.id)); // did it come from a link? (for the menu)
+    final editable = online && pl.hasValue && canEditPlaylist(ref, pl.value!);
     return Scaffold(
-      extendBodyBehindAppBar: !_editing,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: _editing ? null : overArtBar(context),
+        backgroundColor: overArtBar(context),
         surfaceTintColor: Colors.transparent,
-        title: _editing ? const Text('Edit playlist') : _title.title(pl.value?.name ?? ''),
+        title: _title.title(pl.value?.name ?? ''),
         actions: [
-          if (_editing)
-            TextButton(onPressed: _save, child: const Text('Save'))
-          else if (pl.hasValue && online)
+          if (pl.hasValue && online)
             PopupMenuButton<String>(
               onSelected: (v) async {
                 final p = pl.value!;
-                final rules = ref.read(playlistRulesProvider(widget.id)).value;
                 final c = ref.read(clientProvider);
                 if (c == null) return;
                 try {
                   switch (v) {
-                    case 'rules':
-                      await Navigator.of(context, rootNavigator: true).push(
-                        MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: p.id, name: p.name, rules: rules)),
-                      );
                     case 'edit':
-                      setState(() {
-                        _editing = true;
-                        _edit = [...p.songs];
-                      });
-                    case 'details':
-                      await showPlaylistDetails(context, ref, p);
+                      await openPlaylistEditor(context, ref, p, rules: rules);
                     case 'transitions':
                       await Navigator.of(context, rootNavigator: true)
                           .push(MaterialPageRoute(builder: (_) => TransitionsScreen(playlist: p)));
@@ -751,8 +740,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                       await showInviteToEdit(context, p);
                     case 'linked':
                       await showLinkedPlaylist(context, p.id);
-                    case 'picture':
-                      await showPlaylistPicture(context, ref, p);
                     case 'menu':
                       showCollectionMenu(
                         context,
@@ -774,53 +761,20 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                 }
               },
               itemBuilder: (_) => [
+                // one Edit for everything about it: name, description, picture, who sees it, songs or rules
+                if (editable) const PopupMenuItem(value: 'edit', child: Text('Edit')),
                 const PopupMenuItem(value: 'menu', child: Text('Pin, queue, download…')),
-                const PopupMenuItem(value: 'details', child: Text('Edit name and description')),
-                const PopupMenuItem(value: 'picture', child: Text('Change picture')),
-                if (ref.read(playlistRulesProvider(widget.id)).value == null)
+                if (editable && rules == null)
                   const PopupMenuItem(value: 'invite', child: Text('Chorus · Invite to edit')),
-                if (ref.read(playlistRulesProvider(widget.id)).value != null)
-                  const PopupMenuItem(value: 'rules', child: Text('Edit rules'))
-                else
-                  const PopupMenuItem(value: 'edit', child: Text('Reorder / remove songs')),
                 const PopupMenuItem(value: 'transitions', child: Text('Edit transitions')),
                 if (ref.read(linkedPlaylistProvider(widget.id)) != null)
                   const PopupMenuItem(value: 'linked', child: Text('Linked playlist…')),
-                const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                if (editable) const PopupMenuItem(value: 'delete', child: Text('Delete')),
               ],
             ),
         ],
       ),
       body: _title.wrap(AsyncView(pl, (Playlist p) {
-        if (_editing) {
-          return ReorderableListView.builder(
-            itemCount: _edit!.length,
-            onReorder: (a, b) => setState(() {
-              if (b > a) b--;
-              _edit!.insert(b, _edit!.removeAt(a));
-            }),
-            itemBuilder: (_, i) {
-              final s = _edit![i];
-              return Dismissible(
-                key: ValueKey('${s.id}-$i'),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 24),
-                  child: const Icon(Icons.delete_outline),
-                ),
-                onDismissed: (_) => setState(() => _edit!.removeAt(i)),
-                child: ListTile(
-                  leading: Cover(s.coverArt, size: 44, icon: Icons.music_note),
-                  title: Text(s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(s.artist, maxLines: 1),
-                  trailing: ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle)),
-                ),
-              );
-            },
-          );
-        }
         final songs = p.songs.where((s) => !s.isLookup).toList();
         final pending = p.songs.length - songs.length;
         final mine = ref.watch(playlistCoversProvider)[p.id];
@@ -832,6 +786,21 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
           );
         }
         pollIf(pending > 0, () => ref.invalidate(playlistProvider(widget.id)));
+        final canAdd = editable && rules == null;
+        final edit = editable
+            ? IconButton(
+                tooltip: 'Edit',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => openPlaylistEditor(context, ref, p, rules: rules),
+              )
+            : null;
+        final add = canAdd
+            ? IconButton(
+                tooltip: 'Add songs',
+                icon: const Icon(Icons.playlist_add_rounded),
+                onPressed: () => _addSongs(p),
+              )
+            : null;
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(playlistProvider(widget.id)),
           child: LazyListView(
@@ -841,7 +810,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                 cover: shownPlaylistCover(mine, p.coverArt, online: online),
                 title: p.name,
                 icon: Icons.queue_music_rounded,
-                onCoverTap: online ? () => showPlaylistPicture(context, ref, p) : null,
+                onCoverTap: editable ? () => showPlaylistPicture(context, ref, p) : null,
                 lines: [
                   if (p.comment.isNotEmpty) Text(p.comment, style: Theme.of(context).textTheme.bodyMedium),
                   Text(
@@ -860,11 +829,46 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                   onShuffle: () =>
                       audioHandler.playSongs(songs, shuffle: true, context: PlayContext.playlist(p.id, p.name)),
                   leading: [DownloadToggle(pinKey: 'playlist:${p.id}', songs: () async => songs)],
+                  extra: [?edit, ?add],
+                )
+              else if (p.songs.isEmpty && canAdd)
+                // a new playlist: the one thing to do next, big
+                EmptyState(
+                  Icons.queue_music_rounded,
+                  'No songs yet',
+                  hint: 'Find songs in your library and ${isDesktop ? 'click' : 'tap'} + to add them.',
+                  action: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => _addSongs(p),
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Add songs'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => openPlaylistEditor(context, ref, p),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Edit'),
+                      ),
+                    ],
+                  ),
+                )
+              else if (edit != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 16, 8),
+                  child: Row(children: [edit]),
                 ),
-              const SongTableHeader(),
+              if (p.songs.isNotEmpty) const SongTableHeader(),
             ],
             count: p.songs.length,
-            itemBuilder: (_, i) => SongTile(p.songs[i], list: songs, playContext: PlayContext.playlist(p.id, p.name)),
+            itemBuilder: (_, i) => SongTile(
+              p.songs[i],
+              list: songs,
+              playContext: PlayContext.playlist(p.id, p.name),
+              inPlaylist: canAdd && !p.songs[i].isLookup ? PlaylistSpot(p.id, p.name, i) : null,
+            ),
             footer: const [SizedBox(height: 24)],
           ),
         );
