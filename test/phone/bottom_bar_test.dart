@@ -4,6 +4,7 @@ import 'dart:ui' show Size;
 
 import 'package:encore_core/core/appearance.dart';
 import 'package:encore_core/data/audiobooks.dart';
+import 'package:encore_core/ui/screens/audiobooks.dart';
 import 'package:encore_core/ui/tab_bar.dart';
 import 'package:flutter/widgets.dart' show Scrollable;
 import 'package:flutter_test/flutter_test.dart';
@@ -85,14 +86,22 @@ void main() {
     expect(router.canPop(), isTrue);
   });
 
-  testWidgets('signed in to Audiobookshelf, Settings has the way to your audiobooks', (t) async {
+  testWidgets('signed in to Audiobookshelf, Home\'s Audiobooks row opens the page over the Home tab', (t) async {
     if (!asPhone) return;
-    final router = await pumpPhone(t, '/settings', overrides: [absAccountProvider.overrideWith(_SignedInToAbs.new)]);
-    final tile = find.text('Your audiobooks');
-    await t.scrollUntilVisible(tile, 300, scrollable: find.byType(Scrollable).first);
-    await t.tap(tile);
+    final router = await pumpPhone(
+      t,
+      '/home',
+      overrides: [
+        absAccountProvider.overrideWith(_SignedInToAbs.new),
+        booksProvider.overrideWith((ref) async => const [Book(id: 'b1', title: 'Night Ferry', duration: 3600)]),
+      ],
+    );
+    final title = find.descendant(of: find.byType(AudiobooksShelf), matching: find.text('Audiobooks'));
+    await t.scrollUntilVisible(title, 300, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.descendant(of: find.byType(AudiobooksShelf), matching: find.text('See all')));
     await settle(t);
     expect(router.state.uri.path, '/audiobooks');
+    expect(open(t), 0);
     expect(find.byType(EncoreTabBar), findsOneWidget);
     expect(find.descendant(of: find.byType(EncoreTabBar), matching: find.text('Audiobooks')), findsNothing);
   });

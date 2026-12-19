@@ -31,7 +31,7 @@ Future<void> _listen(BuildContext context, WidgetRef ref, Book b, {double? at}) 
   }
 }
 
-/// Audiobooks (Settings › Audiobooks › Your audiobooks): what you're listening to, then every book.
+/// Audiobooks (the title of Home's Audiobooks row): what you're listening to, then every book.
 class AudiobooksScreen extends ConsumerStatefulWidget {
   const AudiobooksScreen({super.key});
   @override
@@ -81,10 +81,15 @@ class _AudiobooksScreenState extends ConsumerState<AudiobooksScreen> {
                       if (ref.watch(bookDownloadsProvider).kept.isNotEmpty && f.isEmpty)
                         Shelf(
                           title: 'On this device',
+                          textHeight: BookCard.textHeight(context),
                           children: [for (final k in ref.watch(bookDownloadsProvider).kept.values) BookCard(k.book)],
                         ),
                       if (going.isNotEmpty && f.isEmpty)
-                        Shelf(title: 'Continue listening', children: [for (final b in going) BookCard(b)]),
+                        Shelf(
+                          title: 'Continue listening',
+                          textHeight: BookCard.textHeight(context),
+                          children: [for (final b in going) BookCard(b)],
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                         child: TextField(
@@ -153,9 +158,67 @@ class _OfflineBooks extends ConsumerWidget {
   }
 }
 
+/// Home's Audiobooks row, beside the podcasts' New episodes: the books you're listening to first, then the rest;
+/// its title opens every book. Not there without Audiobookshelf, or with nothing in it (like New episodes).
+/// Audiobookshelf away: the books kept on this device, if any.
+class AudiobooksShelf extends ConsumerWidget {
+  const AudiobooksShelf({super.key});
+
+  /// How many books the row shows before "See all".
+  static const shown = 12;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(absAccountProvider) == null) return const SizedBox.shrink();
+    final kept = ref.watch(bookDownloadsProvider).kept.values.map((k) => k.book).toList();
+    final all = ref.watch(booksProvider);
+    final List<Book> books;
+    if (all.hasValue && !all.hasError) {
+      final l = all.value!;
+      final going = l.where((b) => b.started).toList()..sort((x, y) => y.progress.compareTo(x.progress));
+      books = [...going, ...l.where((b) => !b.started && !b.finished), ...l.where((b) => b.finished)];
+    } else if (all.hasError || ref.watch(offlineProvider)) {
+      books = kept; // Audiobookshelf isn't answering: what's on this device
+    } else {
+      return const SizedBox.shrink(); // still loading
+    }
+    if (books.isEmpty) return const SizedBox.shrink();
+    return Shelf(
+      title: 'Audiobooks',
+      subtitle: books.first.started ? 'Continue listening' : null,
+      onMore: () => context.push('/audiobooks'),
+      textHeight: BookCard.textHeight(context),
+      children: [for (final b in books.take(shown)) BookCard(b)],
+    );
+  }
+}
+
+/// A book in a row (a [Shelf], its height from [BookCard.textHeight]): its cover, how far you are, its title and
+/// what's left.
 class BookCard extends ConsumerWidget {
   const BookCard(this.b, {super.key});
   final Book b;
+
+  /// What a card needs under its cover: the progress bar and a line each of title and time, measured in the
+  /// typeface and text size in use (large text, or another font, needs more), for [Shelf.textHeight].
+  static double textHeight(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle? style) {
+      final tp = TextPainter(
+        text: TextSpan(text: 'Ag', style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final h = tp.height;
+      tp.dispose();
+      return h;
+    }
+
+    return 6 + 3 + 6 + line(t.titleSmall) + line(t.bodySmall) + 2; // 2: rounding, so the last line is never cut
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = Theme.of(context).textTheme;
@@ -167,16 +230,25 @@ class BookCard extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: Cover(b.cover, size: double.infinity, radius: 14, icon: Icons.headphones_rounded),
+            // should the row still be short of room, the cover gives way rather than the words spilling out
+            Flexible(
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: Cover(b.cover, size: double.infinity, radius: 14, icon: Icons.headphones_rounded),
+              ),
             ),
             const SizedBox(height: 6),
             LinearProgressIndicator(value: b.progress, minHeight: 3, borderRadius: BorderRadius.circular(2)),
             const SizedBox(height: 6),
             Text(b.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
             Text(
-              '${bookLength(b.duration * (1 - b.progress))} left',
+              b.finished
+                  ? 'Finished'
+                  : b.progress > 0
+                  ? '${bookLength(b.duration * (1 - b.progress))} left'
+                  : bookLength(b.duration),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
@@ -304,7 +376,7 @@ class _BookPage extends ConsumerWidget {
   }
 }
 
-/// Settings › Audiobooks: sign in to Audiobookshelf.
+/// Settings › Audiobooks (and the Audiobooks page signed out): sign in to Audiobookshelf.
 Future<void> showAbsSignIn(BuildContext context, WidgetRef ref) async {
   final addr = TextEditingController(), user = TextEditingController(), pass = TextEditingController();
   String? problem;
