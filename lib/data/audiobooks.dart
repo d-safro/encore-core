@@ -10,7 +10,7 @@ import 'models.dart';
 
 /// Audiobooks from Audiobookshelf (media-stack's books stack): its libraries, books and chapters, played
 /// through Encore's own player (speed, sleep timer, lock screen), with your place kept on Audiobookshelf so its
-/// own apps and web player carry on from there. Signed in under Settings › Audiobooks; the tab shows only then.
+/// own apps and web player carry on from there. Signed in under Settings › Audiobooks; Home has an Audiobooks row only then.
 ///
 /// A book plays as its audio files in a row; each is a "song" whose id starts with `ab-`, treated like a
 /// podcast episode (never scrobbled, no hearts, no autoplay: see [isPodcastId]).

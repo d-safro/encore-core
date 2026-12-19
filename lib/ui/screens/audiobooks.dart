@@ -31,7 +31,7 @@ Future<void> _listen(BuildContext context, WidgetRef ref, Book b, {double? at}) 
   }
 }
 
-/// Audiobooks (Settings › Audiobooks › Your audiobooks): what you're listening to, then every book.
+/// Audiobooks (the title of Home's Audiobooks row): what you're listening to, then every book.
 class AudiobooksScreen extends ConsumerStatefulWidget {
   const AudiobooksScreen({super.key});
   @override
@@ -153,6 +153,40 @@ class _OfflineBooks extends ConsumerWidget {
   }
 }
 
+/// Home's Audiobooks row, beside the podcasts' New episodes: the books you're listening to first, then the rest;
+/// its title opens every book. Not there without Audiobookshelf, or with nothing in it (like New episodes).
+/// Audiobookshelf away: the books kept on this device, if any.
+class AudiobooksShelf extends ConsumerWidget {
+  const AudiobooksShelf({super.key});
+
+  /// How many books the row shows before "See all".
+  static const shown = 12;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(absAccountProvider) == null) return const SizedBox.shrink();
+    final kept = ref.watch(bookDownloadsProvider).kept.values.map((k) => k.book).toList();
+    final all = ref.watch(booksProvider);
+    final List<Book> books;
+    if (all.hasValue && !all.hasError) {
+      final l = all.value!;
+      final going = l.where((b) => b.started).toList()..sort((x, y) => y.progress.compareTo(x.progress));
+      books = [...going, ...l.where((b) => !b.started && !b.finished), ...l.where((b) => b.finished)];
+    } else if (all.hasError || ref.watch(offlineProvider)) {
+      books = kept; // Audiobookshelf isn't answering: what's on this device
+    } else {
+      return const SizedBox.shrink(); // still loading
+    }
+    if (books.isEmpty) return const SizedBox.shrink();
+    return Shelf(
+      title: 'Audiobooks',
+      subtitle: books.first.started ? 'Continue listening' : null,
+      onMore: () => context.push('/audiobooks'),
+      children: [for (final b in books.take(shown)) BookCard(b)],
+    );
+  }
+}
+
 class BookCard extends ConsumerWidget {
   const BookCard(this.b, {super.key});
   final Book b;
@@ -176,7 +210,11 @@ class BookCard extends ConsumerWidget {
             const SizedBox(height: 6),
             Text(b.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
             Text(
-              '${bookLength(b.duration * (1 - b.progress))} left',
+              b.finished
+                  ? 'Finished'
+                  : b.progress > 0
+                  ? '${bookLength(b.duration * (1 - b.progress))} left'
+                  : bookLength(b.duration),
               style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
@@ -304,7 +342,7 @@ class _BookPage extends ConsumerWidget {
   }
 }
 
-/// Settings › Audiobooks: sign in to Audiobookshelf.
+/// Settings › Audiobooks (and the Audiobooks page signed out): sign in to Audiobookshelf.
 Future<void> showAbsSignIn(BuildContext context, WidgetRef ref) async {
   final addr = TextEditingController(), user = TextEditingController(), pass = TextEditingController();
   String? problem;

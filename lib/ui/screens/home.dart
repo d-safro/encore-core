@@ -8,6 +8,7 @@ import '../../core/appearance.dart';
 import '../../core/platform.dart';
 import '../../core/settings.dart';
 import '../../data/ai.dart';
+import '../../data/audiobooks.dart' show booksProvider;
 import '../../data/jam.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
@@ -18,6 +19,7 @@ import '../state.dart';
 import '../../data/concerts.dart';
 import '../../data/elsewhere.dart';
 import '../widgets.dart';
+import 'audiobooks.dart';
 import 'podcasts.dart';
 import 'following.dart';
 import '../../data/mixes.dart';
@@ -54,6 +56,7 @@ class HomeScreen extends ConsumerWidget {
           ref.invalidate(mixesProvider);
           ref.invalidate(concertsProvider);
           ref.invalidate(othersPlayingProvider);
+          ref.invalidate(booksProvider);
         },
         child: SafeArea(
           bottom: false,
@@ -99,6 +102,7 @@ class HomeScreen extends ConsumerWidget {
               if (set.showJumpBackIn) const SliverToBoxAdapter(child: _JumpBackIn()),
               const SliverToBoxAdapter(child: NowPlayingElsewhereShelf()),
               const SliverToBoxAdapter(child: NewEpisodesShelf()),
+              const SliverToBoxAdapter(child: AudiobooksShelf()),
               const SliverToBoxAdapter(child: NewReleasesShelf()),
               const SliverToBoxAdapter(child: ConcertsShelf()),
               for (final s in sections)

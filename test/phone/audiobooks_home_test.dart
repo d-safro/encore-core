@@ -1,0 +1,166 @@
+// Audiobooks on Home, the way Podcasts are there (New episodes): a row only when signed in to Audiobookshelf
+// and it has books, the ones you're listening to first, its title opening every book. Runs as the desktop
+// (plain `flutter test`) and as the phone (`--dart-define=ENCORE_FORM=phone`).
+import 'dart:convert';
+
+import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/audiobooks.dart';
+import 'package:encore_core/ui/screens/audiobooks.dart';
+import 'package:encore_core/ui/widgets.dart' show Shelf;
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../support/phone_rig.dart';
+
+const _books = [
+  Book(id: 'b1', title: 'The Salt Road', author: 'Marisol Vega', duration: 36000),
+  Book(id: 'b2', title: 'Harbour Lights', author: 'Glass Harbour', duration: 20000, position: 9000, progress: 0.45),
+  Book(id: 'b3', title: 'Fieldnotes', author: 'Ilse Johansson', duration: 18000, finished: true, progress: 1),
+  Book(id: 'b4', title: 'Night Ferry', author: 'Yuki Tanabe', duration: 30000, position: 27000, progress: 0.9),
+];
+
+List<Book> _withCovers(List<Book> l) => [
+  for (final (i, b) in l.indexed)
+    Book(
+      id: b.id,
+      title: b.title,
+      author: b.author,
+      duration: b.duration,
+      position: b.position,
+      progress: b.progress,
+      finished: b.finished,
+      cover: cover(i + 7),
+    ),
+];
+
+class _SignedIn extends AbsAccountNotifier {
+  @override
+  AbsAccount? build() => const AbsAccount('https://abs.example.test', 'tok', user: 'demo');
+}
+
+class _SignedOut extends AbsAccountNotifier {
+  @override
+  AbsAccount? build() => null;
+}
+
+Finder get _row => find.byType(AudiobooksShelf);
+
+Future<void> _toRow(WidgetTester t) async {
+  final title = find.descendant(of: _row, matching: find.text('Audiobooks'));
+  await t.scrollUntilVisible(title, 300, scrollable: find.byType(Scrollable).first);
+  await settle(t);
+}
+
+void main() {
+  setUpAll(setUpPhoneRig);
+
+  testWidgets('signed in with books: Home has an Audiobooks row, the ones you are listening to first', (t) async {
+    final router = await pumpPhone(
+      t,
+      '/home',
+      overrides: [
+        absAccountProvider.overrideWith(_SignedIn.new),
+        booksProvider.overrideWith((ref) async => _withCovers(_books)),
+      ],
+    );
+    await _toRow(t);
+    await shot(t, 'home-audiobooks');
+    expect(find.descendant(of: _row, matching: find.text('Continue listening')), findsOneWidget);
+    final cards = t.widget<Shelf>(find.descendant(of: _row, matching: find.byType(Shelf))).children;
+    final titles = [for (final c in cards) (c as BookCard).b.title];
+    // started (most of the way through first), then not started, then finished
+    expect(titles, ['Night Ferry', 'Harbour Lights', 'The Salt Road', 'Fieldnotes']);
+    expect(find.descendant(of: _row, matching: find.text('10 h 00 min')), findsOneWidget); // not started: its length
+    await t.drag(find.descendant(of: _row, matching: find.byType(ListView)), const Offset(-800, 0));
+    await settle(t);
+    expect(find.descendant(of: _row, matching: find.text('Finished')), findsOneWidget); // at the end
+    // "See all" by the row's title opens every book
+    await t.tap(find.descendant(of: _row, matching: find.text('See all')));
+    await settle(t);
+    expect(router.state.uri.path, '/audiobooks');
+  });
+
+  testWidgets('a book on the row opens its page', (t) async {
+    final router = await pumpPhone(
+      t,
+      '/home',
+      overrides: [
+        absAccountProvider.overrideWith(_SignedIn.new),
+        booksProvider.overrideWith((ref) async => _books),
+        bookProvider.overrideWith((ref, id) async => _books.firstWhere((b) => b.id == id)),
+      ],
+    );
+    await _toRow(t);
+    await t.tap(find.descendant(of: _row, matching: find.text('Night Ferry')));
+    await settle(t);
+    expect(router.state.uri.path, '/audiobook/b4');
+  });
+
+  testWidgets('no Audiobookshelf: no Audiobooks row on Home', (t) async {
+    await pumpPhone(t, '/home', overrides: [absAccountProvider.overrideWith(_SignedOut.new)]);
+    await shot(t, 'home-no-audiobookshelf');
+    expect(find.text('Continue listening'), findsNothing);
+    expect(find.descendant(of: _row, matching: find.byType(BookCard)), findsNothing);
+    expect(find.descendant(of: _row, matching: find.text('Audiobooks')), findsNothing);
+  });
+
+  testWidgets('Audiobookshelf with no books: no row (like New episodes with nothing new)', (t) async {
+    await pumpPhone(
+      t,
+      '/home',
+      overrides: [
+        absAccountProvider.overrideWith(_SignedIn.new),
+        booksProvider.overrideWith((ref) async => const <Book>[]),
+      ],
+    );
+    expect(find.descendant(of: _row, matching: find.text('Audiobooks')), findsNothing);
+  });
+
+  testWidgets('Audiobookshelf not answering: the row shows the books kept on this device', (t) async {
+    final kept = {
+      'id': 'k1',
+      'title': 'Copper Rain',
+      'author': 'Low Tide Choir',
+      'duration': 7200.0,
+      'tracks': <Object>[],
+    };
+    await pumpPhone(
+      t,
+      '/home',
+      extraPrefs: {
+        'bookDownloads': jsonEncode([kept]),
+      },
+      overrides: [
+        absAccountProvider.overrideWith(_SignedIn.new),
+        booksProvider.overrideWith((ref) async => throw 'Audiobookshelf answered 502'),
+      ],
+    );
+    await _toRow(t);
+    expect(find.descendant(of: _row, matching: find.text('Copper Rain')), findsOneWidget);
+  });
+
+  testWidgets('Audiobookshelf not answering and nothing kept: no row', (t) async {
+    await pumpPhone(
+      t,
+      '/home',
+      overrides: [
+        absAccountProvider.overrideWith(_SignedIn.new),
+        booksProvider.overrideWith((ref) async => throw 'no internet'),
+      ],
+    );
+    expect(find.descendant(of: _row, matching: find.text('Audiobooks')), findsNothing);
+  });
+
+  testWidgets('Settings keeps the Audiobookshelf account, and says the books are on Home', (t) async {
+    await pumpPhone(t, '/settings', overrides: [absAccountProvider.overrideWith(_SignedIn.new)]);
+    final account = find.text('Audiobookshelf · demo');
+    await t.scrollUntilVisible(account, 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.textContaining('Your books are on Home'), findsOneWidget);
+    expect(find.text('Your audiobooks'), findsNothing); // the old way in, now Home's row
+  });
+
+  test('settings untouched: Home has no Audiobooks switch to forget', () {
+    expect(const Settings().homeSections.contains('audiobooks'), isFalse);
+  });
+}
