@@ -102,7 +102,7 @@ void main() {
             ]),
       ],
     );
-    expect(find.text('Followed artists'), findsOneWidget); // still on top
+    expect(find.text('Following'), findsOneWidget); // still on top
     expect(find.text('Artist 0'), findsOneWidget);
     expect(find.text('1 album'), findsOneWidget);
     expect(find.text('4 albums'), findsOneWidget);

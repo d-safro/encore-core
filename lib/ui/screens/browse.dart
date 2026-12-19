@@ -1057,7 +1057,7 @@ class RadioScreen extends ConsumerWidget {
   static Widget art(String streamUrl, {double size = 48, double radius = 8}) {
     final pic = stationArt(streamUrl);
     // no picture: the same tile as a song or podcast without one (a bare icon didn't line up with them)
-    final fallback = Cover('', size: size, radius: radius, icon: Icons.radio_rounded);
+    final fallback = Cover('', size: size, radius: radius, icon: Icons.cell_tower_rounded);
     if (pic == null) return fallback;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -1125,7 +1125,7 @@ class RadioScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Internet radio'),
+        title: const Text('Radio stations'),
         actions: [if (online && isDesktop) AddButton('Add station', onPressed: add)],
       ),
       floatingActionButton: online && !isDesktop
@@ -1139,7 +1139,7 @@ class RadioScreen extends ConsumerWidget {
         if (isDesktop) {
           if (list.isEmpty) {
             return EmptyState(
-              Icons.radio_rounded,
+              Icons.cell_tower_rounded,
               'No radio stations yet',
               hint: online
                   ? 'Find a station by name, or paste its address.'
@@ -1486,9 +1486,9 @@ class _AddStationScreenState extends ConsumerState<AddStationScreen> {
                                   height: 48,
                                   fit: BoxFit.cover,
                                   errorBuilder: (_, _, _) =>
-                                      const SizedBox(width: 48, height: 48, child: Icon(Icons.radio_rounded)),
+                                      const SizedBox(width: 48, height: 48, child: Icon(Icons.cell_tower_rounded)),
                                 )
-                              : const SizedBox(width: 48, height: 48, child: Icon(Icons.radio_rounded)),
+                              : const SizedBox(width: 48, height: 48, child: Icon(Icons.cell_tower_rounded)),
                         ),
                         title: Text(st.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(st.details, maxLines: 1, overflow: TextOverflow.ellipsis),
