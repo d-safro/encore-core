@@ -1382,6 +1382,12 @@ class QueueScreen extends ConsumerWidget {
     final songs = audioHandler.songs;
     final online = ref.watch(repoProvider).online;
     final remaining = songs.skip(current).fold<int>(0, (n, s) => n + (s.duration ?? 0));
+    // Next in queue: the songs you added yourself, right after the playing one (rows current+1 to queuedEnd-1)
+    var queuedEnd = current + 1;
+    while (queuedEnd < songs.length && audioHandler.isQueued(songs[queuedEnd].id)) {
+      queuedEnd++;
+    }
+    final hasQueued = queuedEnd > current + 1;
     // the whole window on a desktop: the buttons go in the column with the songs, not at the window's far edge
     final inColumn = isDesktop && !embedded;
     final actions = <Widget>[
@@ -1457,9 +1463,14 @@ class QueueScreen extends ConsumerWidget {
               },
               itemBuilder: (_, i) {
                 final s = songs[i];
-                // autoplay's songs come under their own heading, apart from what you chose
+                // autoplay's songs come under their own heading, apart from what you chose; the songs you added
+                // yourself under Next in queue, and the rest of what's playing under Next from …
                 final auto = audioHandler.isAutoplay(s.id);
-                final heading = auto && (i == 0 || !audioHandler.isAutoplay(songs[i - 1].id));
+                final headings = <Widget>[
+                  if (hasQueued && i == current + 1) const _NextInQueueHeading(),
+                  if (hasQueued && i == queuedEnd && !auto) const _NextFromHeading(),
+                  if (auto && (i == 0 || !audioHandler.isAutoplay(songs[i - 1].id))) _AutoplayHeading(dim: i < current),
+                ];
                 final tile = Dismissible(
                   key: ValueKey('q-$i-${s.id}'),
                   direction: DismissDirection.endToStart,
@@ -1492,11 +1503,11 @@ class QueueScreen extends ConsumerWidget {
                     ),
                   ),
                 );
-                if (!heading) return tile;
+                if (headings.isEmpty) return tile;
                 return Column(
                   key: ValueKey('qh-$i-${s.id}'),
                   mainAxisSize: MainAxisSize.min,
-                  children: [_AutoplayHeading(dim: i < current), tile],
+                  children: [...headings, tile],
                 );
               },
             ),
@@ -1512,6 +1523,60 @@ class QueueScreen extends ConsumerWidget {
 String autoplayLabel() {
   final seed = audioHandler.autoplaySeed;
   return seed == null ? 'Autoplay' : 'Autoplay · Songs like ${seed.title}';
+}
+
+/// The heading over the songs you added yourself (Play next, Add to queue), with a way to clear just them.
+class _NextInQueueHeading extends StatelessWidget {
+  const _NextInQueueHeading();
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+      child: Row(
+        children: [
+          Icon(Icons.queue_music, size: 18, color: cs.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Next in queue', style: t.titleSmall)),
+          // only these songs (the bar's Clear empties the whole queue and stops)
+          Tooltip(
+            message: 'Take out the songs you added',
+            child: TextButton(onPressed: () => audioHandler.clearQueued(), child: const Text('Clear')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The heading over the rest of what's playing, after the songs you added: "Next from" the album or playlist.
+class _NextFromHeading extends StatelessWidget {
+  const _NextFromHeading();
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final radio = audioHandler.radioSeed;
+    final name = radio != null ? 'Song radio · ${radio.title}' : audioHandler.playContext?.name ?? '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      child: Row(
+        children: [
+          Icon(Icons.album_outlined, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              name.isEmpty ? 'Next up' : 'Next from $name',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.titleSmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The heading over autoplay's songs in the queue.

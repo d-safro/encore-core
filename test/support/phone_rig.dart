@@ -91,8 +91,11 @@ class _Local extends LocalLibraryNotifier {
 
 /// A player that says it's playing a queue, without any sound.
 class _Handler extends EncoreAudioHandler {
-  _Handler(super.container, this.fake);
+  _Handler(super.container, this.fake, {this.queued = const {}});
   final List<Song> fake;
+  final Set<String> queued; // the songs "you added" (Next in queue)
+  @override
+  bool isQueued(String id) => queued.contains(id);
   @override
   Song? get currentSong => fake.isEmpty ? null : fake.first;
   @override
@@ -218,6 +221,8 @@ Future<GoRouter> pumpPhone(
   Map<String, Object> extraPrefs = const {},
   Map<String, String> keyring = const {},
   List<Override> overrides = const [],
+  Set<String> queued = const {},
+  PlayContext? playContext,
 }) async {
   phoneKeyring
     ..clear()
@@ -260,7 +265,11 @@ Future<GoRouter> pumpPhone(
     ],
   );
   addTearDown(container.dispose);
-  final h = _Handler(container, playing ? [for (var k = 0; k < 6; k++) Song.fromJson(songJson(k, k % 4))] : const []);
+  final h = _Handler(
+    container,
+    playing ? [for (var k = 0; k < 6; k++) Song.fromJson(songJson(k, k % 4))] : const [],
+    queued: queued,
+  )..playContext = playContext;
   audioHandler = h;
   h.announce();
   final router = container.read(routerProvider);
