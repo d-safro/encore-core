@@ -1216,6 +1216,89 @@ class SectionTitle extends StatelessWidget {
   }
 }
 
+/// A page's title in its top bar. One that doesn't fit beside the bar's buttons (a small phone, large text) is
+/// drawn smaller, down to [least] of its size, before it ends in "…": "Add podcast" read "Ad…" there. A long
+/// title can name a [short] one to show where even that isn't enough ("Queue" for "Queue · 6 songs").
+class PageTitle extends StatelessWidget {
+  const PageTitle(this.text, {super.key, this.short});
+  final String text;
+  final String? short;
+
+  /// How small the title may get, as a part of its own size (about the size of a row's name).
+  static const least = 0.7;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style;
+    final size = style.fontSize;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // how much smaller [words] must be drawn to fit (1: as they are; under [least]: they don't fit)
+        double fit(String words) {
+          if (size == null || !box.maxWidth.isFinite) return 1;
+          final p = TextPainter(
+            text: TextSpan(text: words, style: style),
+            maxLines: 1,
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+          )..layout();
+          final w = p.width;
+          p.dispose();
+          // (a hair under what fits: a width worked out in parts of a pixel mustn't end in "…" after all)
+          return w <= box.maxWidth ? 1 : box.maxWidth / w * 0.99;
+        }
+
+        var shown = text;
+        var scale = fit(text);
+        if (scale < least && short != null) {
+          shown = short!;
+          scale = fit(shown);
+        }
+        scale = scale.clamp(least, 1.0);
+        return Text(
+          shown,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          // the whole title for a screen reader, whichever is drawn
+          semanticsLabel: shown == text ? null : text,
+          style: scale == 1.0 ? null : style.copyWith(fontSize: size! * scale),
+        );
+      },
+    );
+  }
+}
+
+/// A name that stays on one line in a narrow, fixed place (a segment of a segmented button): where it doesn't
+/// fit it's drawn smaller, not broken in the middle of a word ("Mont" over "h", on a small phone with large text).
+class OneLine extends StatelessWidget {
+  const OneLine(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, softWrap: false));
+}
+
+/// Fades [child]'s left and right ends out over [width]: for a row that scrolls sideways under the screen's
+/// edges (the Library's tabs), where a name cut off by the edge in the middle of a letter looked broken.
+class EdgeFade extends StatelessWidget {
+  const EdgeFade({super.key, required this.child, this.width = 14});
+  final Widget child;
+  final double width;
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (r) {
+      final w = r.width <= 0 ? 0.0 : (width / r.width).clamp(0.0, 0.5);
+      return LinearGradient(
+        colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
+        stops: [0, w, 1 - w, 1],
+      ).createShader(r);
+    },
+    child: child,
+  );
+}
+
 /// The floating bar above the navigation: what's playing, progress, play/pause. Tap opens the player.
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});

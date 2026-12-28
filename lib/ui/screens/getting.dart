@@ -162,7 +162,7 @@ class GettingScreen extends ConsumerWidget {
     final me = ref.watch(clientProvider)?.creds.username ?? '';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Getting your songs'),
+        title: const PageTitle('Getting your songs'),
         actions: [
           IconButton(
             tooltip: 'Refresh',

@@ -142,12 +142,17 @@ class ConcertsScreen extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Marquee · Concerts near you')),
+      appBar: AppBar(title: const PageTitle('Marquee · Concerts near you', short: 'Concerts near you')),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(concertsProvider),
         child: AsyncView(r, (Concerts c) {
           if (!c.supported) {
-            return const Center(child: Text('Your server can\'t look for concerts (it needs Conductor or music-lookup)'));
+            return const EmptyState(
+              Icons.event_busy_outlined,
+              "Your server can't look for concerts",
+              hint: 'It needs Conductor or music-lookup.',
+              scrolls: true,
+            );
           }
           // the month of each show that starts a new month (a heading goes above it)
           final starts = <int>{};
@@ -169,9 +174,10 @@ class ConcertsScreen extends ConsumerWidget {
                 onTap: () => context.push('/following?tab=2'),
               ),
               if (c.shows.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: Text('No concerts found near you yet. They\'re checked once a week.')),
+                const EmptyState(
+                  Icons.event_outlined,
+                  'No concerts near you yet',
+                  hint: "They're looked for once a week, for the artists you play most and the ones you follow.",
                 ),
               for (final (i, (s, _)) in c.shows.indexed) ...[
                 if (starts.contains(i))

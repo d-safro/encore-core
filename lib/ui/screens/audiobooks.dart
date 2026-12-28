@@ -101,11 +101,10 @@ class _AudiobooksScreenState extends ConsumerState<AudiobooksScreen> {
                         ),
                       ),
                       if (shown.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Center(
-                            child: Text('No audiobooks here yet. Add some to your Audiobookshelf library.'),
-                          ),
+                        const EmptyState(
+                          Icons.headphones_rounded,
+                          'No audiobooks here yet',
+                          hint: 'Add some to your Audiobookshelf library.',
                         ),
                       for (final b in shown)
                         ListTile(

@@ -265,7 +265,15 @@ class _Shell extends ConsumerWidget {
     final here = _destinations.keys.where((k) => location.startsWith(_destinations[k]!.path)).firstOrNull;
     if (here != null) _lastTab = here; // detail pages keep the tab they were opened from
     final selected = s.navTabs.indexOf(_lastTab).clamp(0, tabs.length - 1);
-    void go(int i) => context.go(tabs[i].path);
+    void go(int i) {
+      // the open tab, tapped again on its own page: back to the top of it (from a page opened inside the tab,
+      // the tap goes back to the tab's own page, as before)
+      if (i == selected && location == tabs[i].path) {
+        scrollPageToTop(context);
+      } else {
+        context.go(tabs[i].path);
+      }
+    }
     // tablets and landscape: the tabs move to a rail on the side, pages get the width
     final wide = MediaQuery.sizeOf(context).width >= 700;
     final tall = MediaQuery.sizeOf(context).height >= 560;
@@ -354,6 +362,39 @@ class _Shell extends ConsumerWidget {
 
   /// Every tab there can be, by the name stored in Settings.navTabs.
   static const _destinations = navDestinations;
+}
+
+/// Scrolls what's on the screen under [context] back to its top: every list that scrolls up and down, is on the
+/// screen (not a tab's page kept beside it) and has been scrolled. Straight there with animations off.
+void scrollPageToTop(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width;
+  final still = MediaQuery.disableAnimationsOf(context);
+  final found = <ScrollPosition>[];
+  void visit(Element e) {
+    if (e is StatefulElement && e.state is ScrollableState) {
+      final s = e.state as ScrollableState;
+      final box = e.renderObject;
+      if (axisDirectionToAxis(s.axisDirection) == Axis.vertical &&
+          s.position.hasPixels &&
+          s.position.pixels > s.position.minScrollExtent &&
+          box is RenderBox &&
+          box.attached &&
+          box.hasSize) {
+        final x = box.localToGlobal(Offset.zero).dx;
+        if (x > -1 && x < width) found.add(s.position);
+      }
+    }
+    e.visitChildren(visit);
+  }
+
+  context.visitChildElements(visit);
+  for (final p in found) {
+    if (still) {
+      p.jumpTo(p.minScrollExtent);
+    } else {
+      p.animateTo(p.minScrollExtent, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+    }
+  }
 }
 
 /// Encore's look for [scheme] (dark or light, from its brightness) with these settings.

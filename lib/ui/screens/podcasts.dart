@@ -171,16 +171,13 @@ class PodcastsTab extends ConsumerWidget {
           : null,
       body: AsyncView(ref.watch(podcastsProvider), (List<PodcastChannel> list) {
         if (list.isEmpty) {
-          final empty = Center(
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: Text(
-                online
-                    ? 'No podcasts yet. ${isDesktop ? 'Click' : 'Tap'} Add podcast to find one.'
-                    : "Can't reach your server. Your shows appear here once the app has seen them online.",
-                textAlign: TextAlign.center,
-              ),
-            ),
+          final empty = EmptyState(
+            online ? Icons.podcasts_rounded : Icons.cloud_off_rounded,
+            online ? 'No podcasts yet' : "Can't reach your server",
+            hint: online
+                ? '$tapWord Add podcast to find one.'
+                : 'Your shows appear here once the app has seen them online.',
+            scrolls: true,
           );
           if (!online || !isDesktop) return empty;
           return Column(
@@ -801,18 +798,20 @@ class _AddPodcastScreenState extends ConsumerState<AddPodcastScreen> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    Future<void> feed() async {
+      final url = await askText(context, 'Podcast feed (RSS) address', 'https://…');
+      if (url != null && url.trim().startsWith('http')) await _add(url.trim(), 'it');
+    }
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Add podcast'),
+        title: const PageTitle('Add podcast'),
         actions: [
-          TextButton.icon(
-            icon: const Icon(Icons.link),
-            label: const Text('Feed address'),
-            onPressed: () async {
-              final url = await askText(context, 'Podcast feed (RSS) address', 'https://…');
-              if (url != null && url.trim().startsWith('http')) await _add(url.trim(), 'it');
-            },
-          ),
+          // a narrow phone, or large text: the words left the page's title as "Ad…", so there it's an icon
+          if (MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) < 330)
+            IconButton(tooltip: 'Feed address', icon: const Icon(Icons.link), onPressed: feed)
+          else
+            TextButton.icon(icon: const Icon(Icons.link), label: const Text('Feed address'), onPressed: feed),
         ],
       ),
       body: Column(
@@ -834,16 +833,25 @@ class _AddPodcastScreenState extends ConsumerState<AddPodcastScreen> {
           ),
           Expanded(
             child: _results == null
-                ? const Center(child: Text('Search by name or host'))
+                ? const EmptyState(Icons.podcasts_rounded, 'Find a podcast', hint: 'Search by its name or its host.', scrolls: true)
                 : FutureBuilder<List<Map<String, dynamic>>>(
                     future: _results,
                     builder: (_, snap) {
                       if (snap.connectionState != ConnectionState.done) {
                         return const Center(child: CircularProgressIndicator());
                       }
-                      if (snap.hasError) return const Center(child: Text("Couldn't search right now"));
+                      if (snap.hasError) {
+                        return const EmptyState(
+                          Icons.cloud_off_rounded,
+                          "Couldn't search right now",
+                          hint: 'Check your connection and try again.',
+                          scrolls: true,
+                        );
+                      }
                       final list = snap.data ?? const [];
-                      if (list.isEmpty) return const Center(child: Text('Nothing found'));
+                      if (list.isEmpty) {
+                        return const EmptyState(Icons.search_off_rounded, 'Nothing found', hint: 'Try other words.', scrolls: true);
+                      }
                       return ListView(
                         children: [
                           for (final p in list)
