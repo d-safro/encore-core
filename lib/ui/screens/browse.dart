@@ -262,7 +262,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
                             : 'Download them through your server',
                       ),
                       trailing: FilledButton.tonal(
-                        onPressed: () => toggleStarAlbum(context, ref, a),
+                        onPressed: () => getMissingSongs(context, ref, a),
                         child: const Text('Get'),
                       ),
                     ),

@@ -455,6 +455,7 @@ class SubsonicClient {
   // ── Annotation ──
   Future<void> star({String? id, String? albumId, String? artistId}) =>
       call('star', {'id': id, 'albumId': albumId, 'artistId': artistId});
+  Future<void> starSongs(List<String> ids) => call('star', {'id': ids});
   Future<void> unstar({String? id, String? albumId, String? artistId}) =>
       call('unstar', {'id': id, 'albumId': albumId, 'artistId': artistId});
   /// How getting these songs you don't have is going (music-lookup); [fetch] first asks for each one on trial.
