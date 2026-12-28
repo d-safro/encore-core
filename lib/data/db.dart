@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'local_files.dart' show isLocalFileId;
 import 'models.dart';
 import 'search_text.dart';
 
@@ -128,19 +129,10 @@ class LibraryDb {
         }, conflictAlgorithm: once);
       }
       for (final (i, a) in albums.indexed) {
-        b.insert('albums', {
-          'id': a.id,
-          'json': jsonEncode(a.toJson()),
-          'artist_id': a.artistId,
-          'name_lc': a.name.toLowerCase(),
-          'artist_lc': a.artist.toLowerCase(),
-          'year': a.year,
-          'created': a.created?.toIso8601String(),
-          'genre': a.genre,
-          'starred': likedAlbums != null ? likedAl[a.id] ?? 0 : (a.starred ? 1 : 0),
-          'play_count': a.playCount ?? 0,
-          'pos': i,
-        }, conflictAlgorithm: once);
+        final row = _albumRow(a);
+        row['pos'] = i;
+        if (likedAlbums != null) row['starred'] = likedAl[a.id] ?? 0;
+        b.insert('albums', row, conflictAlgorithm: once);
       }
       for (final (i, s) in songs.indexed) {
         final row = _songRow(s);
@@ -166,6 +158,19 @@ class LibraryDb {
     _namesChanged();
   }
 
+  Map<String, Object?> _albumRow(Album a) => {
+    'id': a.id,
+    'json': jsonEncode(a.toJson()),
+    'artist_id': a.artistId,
+    'name_lc': a.name.toLowerCase(),
+    'artist_lc': a.artist.toLowerCase(),
+    'year': a.year,
+    'created': a.created?.toIso8601String(),
+    'genre': a.genre,
+    'starred': a.starred ? 1 : 0,
+    'play_count': a.playCount ?? 0,
+  };
+
   Map<String, Object?> _songRow(Song s) => {
     'id': s.id,
     'json': jsonEncode(s.toJson()),
@@ -180,6 +185,71 @@ class LibraryDb {
     'track': s.track,
     'disc': s.disc,
   };
+
+  // ── Writing between two syncs: what you download can be opened and found offline at once ──
+  /// Songs of your library that aren't in the copy yet (they came after the last sync) are added to it.
+  Future<void> keepSongs(Iterable<Song> songs) => db.transaction((tx) => _keepSongs(tx, songs));
+
+  Future<void> _keepSongs(DatabaseExecutor tx, Iterable<Song> songs) async {
+    final want = {
+      for (final s in songs)
+        if (s.inLibrary && !s.isLookup && !isPodcastId(s.id) && !isLocalFileId(s.id)) s.id: s,
+    };
+    final ids = want.keys.toList();
+    for (var i = 0; i < ids.length; i += 500) {
+      final chunk = ids.skip(i).take(500).toList();
+      final have = await tx.rawQuery('SELECT id FROM songs WHERE id IN (${List.filled(chunk.length, '?').join(',')})', chunk);
+      for (final r in have) {
+        want.remove(r['id']);
+      }
+    }
+    if (want.isEmpty) return;
+    var pos = await _nextPos(tx, 'songs');
+    final b = tx.batch();
+    for (final s in want.values) {
+      b.insert('songs', _songRow(s)..['pos'] = pos++, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    await b.commit(noResult: true);
+    _namesChanged();
+  }
+
+  /// The place after the last one (until the next sync brings the server's own order).
+  static Future<int> _nextPos(DatabaseExecutor tx, String table) async =>
+      (Sqflite.firstIntValue(await tx.rawQuery('SELECT MAX(pos) FROM $table')) ?? -1) + 1;
+
+  /// [a], an album kept downloaded, as the server has it now ([Album.songs] with it).
+  Future<void> keepAlbum(Album a) async {
+    if (!a.inLibrary || a.isLookup) return;
+    await db.transaction((tx) async {
+      await tx.insert('albums', _albumRow(a)..['pos'] = await _nextPos(tx, 'albums'), conflictAlgorithm: ConflictAlgorithm.ignore);
+      await _keepSongs(tx, a.songs);
+    });
+    _namesChanged();
+  }
+
+  /// [pl], a playlist kept downloaded, as the server has it now ([Playlist.songs] with it). Songs that left it since
+  /// are noted, as a sync does ([leftovers]).
+  Future<void> keepPlaylist(Playlist pl) async {
+    final before = await pinSongIds('playlist:${pl.id}');
+    await db.transaction((tx) async {
+      final row = {'json': jsonEncode(pl.toJson())};
+      if (await tx.update('playlists', row, where: 'id = ?', whereArgs: [pl.id]) == 0) {
+        await tx.insert('playlists', {'id': pl.id, ...row, 'pos': await _nextPos(tx, 'playlists')});
+      }
+      await tx.delete('playlist_songs', where: 'playlist_id = ?', whereArgs: [pl.id]);
+      final b = tx.batch();
+      for (final (i, s) in pl.songs.indexed) {
+        b.insert('playlist_songs', {'playlist_id': pl.id, 'pos': i, 'song_id': s.id});
+        // (not in your library: beside it, as in replaceLibrary)
+        if (!s.inLibrary && !s.isLookup) {
+          b.insert('extra_songs', {'id': s.id, 'json': jsonEncode(s.toJson())}, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      }
+      await b.commit(noResult: true);
+      await _keepSongs(tx, pl.songs);
+    });
+    await addLeftovers(before.difference({for (final s in pl.songs) s.id}));
+  }
 
   /// Forget the library copy (signing out, or switching to another server). Downloads are kept.
   Future<void> clearLibrary() async {

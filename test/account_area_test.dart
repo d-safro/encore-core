@@ -15,6 +15,7 @@ import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/playback/handler.dart';
 import 'package:encore_core/ui/account_switcher.dart';
 import 'package:encore_core/ui/screens/account.dart';
+import 'package:encore_core/ui/screens/people.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +104,14 @@ void main() {
     if (method == 'changePassword' && (navidrome || passwordAnswer == '501')) return http.Response('Not implemented', 501);
     final body = switch (method) {
       'getUser' => {'user': {'username': u.queryParameters['username'], 'adminRole': false}},
+      'getUsers' => {
+        'users': {
+          'user': [
+            {'username': 'demo', 'adminRole': true},
+            {'username': 'ann', 'adminRole': false},
+          ],
+        },
+      },
       _ => <String, dynamic>{},
     };
     return http.Response(
@@ -188,6 +197,7 @@ void main() {
     final router = GoRouter(initialLocation: start, routes: [
       GoRoute(path: '/switcher', builder: (_, _) => const Scaffold(body: AccountSwitcherPanel())),
       GoRoute(path: '/account', builder: (_, _) => const AccountScreen()),
+      GoRoute(path: '/people', builder: (_, _) => const PeopleScreen()),
       GoRoute(path: '/home', builder: (_, _) => const Scaffold(body: Text('Home'))),
     ]);
     await t.pumpWidget(UncontrolledProviderScope(container: c, child: MaterialApp.router(routerConfig: router)));
@@ -326,13 +336,43 @@ void main() {
     await settle(t);
     final sent = asked.where((u) => u.path.endsWith('/changePassword')).single.queryParameters;
     expect(sent['username'], 'demo');
-    expect(sent['password'], 'enc:${utf8.encode('new-secret').map((b) => b.toRadixString(16).padLeft(2, '0')).join()}');
+    String hex(String s) => 'enc:${utf8.encode(s).map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+    expect(sent['password'], hex('new-secret'));
+    expect(sent['currentPassword'], hex('pw-demo'), reason: 'Conductor changes your own only with the one you have now');
     expect(find.text('Password changed'), findsOneWidget);
     expect(stored['pass'], 'new-secret');
     expect([for (final a in await t.runAsync(savedAccounts) ?? <SavedAccount>[]) if (a.user == 'demo') a.pass], ['new-secret']);
     expect(c.read(accountProvider).value?.password, 'new-secret');
     expect(player.log, isEmpty, reason: 'the player carries on');
     expect(libraryDb.file, 'encore.db');
+  });
+
+  testWidgets("People: an admin's own password asks for the one now; someone else's doesn't", (t) async {
+    final (c, _) = await pump(t, '/people');
+    await t.tap(find.text('ann'));
+    await settle(t);
+    await t.tap(find.text('Set a new password'));
+    await settle(t);
+    await t.enterText(find.byType(TextField), 'ann-secret');
+    await t.tap(find.text('Save'));
+    await settle(t);
+    Map<String, String> sent() => asked.where((u) => u.path.endsWith('/changePassword')).last.queryParameters;
+    expect((sent()['username'], sent()['password'], sent()['currentPassword']), ('ann', 'ann-secret', null));
+    expect(c.read(accountProvider).value?.password, 'pw-demo');
+
+    await t.tap(find.text('demo (you)'));
+    await settle(t);
+    await t.tap(find.text('Set a new password'));
+    await settle(t);
+    final fields = find.byType(TextField);
+    expect(fields, findsNWidgets(3));
+    await t.enterText(fields.at(0), 'pw-demo');
+    await t.enterText(fields.at(1), 'new-secret');
+    await t.enterText(fields.at(2), 'new-secret');
+    await t.tap(find.text('Change'));
+    await settle(t);
+    expect((sent()['username'], sent()['currentPassword'] != null), ('demo', true));
+    expect(c.read(accountProvider).value?.password, 'new-secret', reason: 'this device stays signed in');
   });
 
   testWidgets('Change password is hidden on Navidrome, and goes when a server answers 501', (t) async {

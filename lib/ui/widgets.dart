@@ -1342,6 +1342,7 @@ class MiniPlayer extends ConsumerWidget {
     final pos = ref.watch(positionProvider).value;
     final playing = state?.playing ?? false;
     final song = ref.watch(currentSongProvider);
+    final liked = song != null && ref.hearted(song);
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final loading =
@@ -1427,10 +1428,10 @@ class MiniPlayer extends ConsumerWidget {
                   ),
                   if (!slim && song != null && !isPodcastId(song.id))
                     IconButton(
-                      tooltip: song.starred ? 'Unlike' : 'Like',
+                      tooltip: liked ? 'Unlike' : 'Like',
                       icon: Icon(
-                        song.starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        color: song.starred ? cs.primary : null,
+                        liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        color: liked ? cs.primary : null,
                       ),
                       onPressed: () => toggleStarSong(context, ref, song),
                     ),
