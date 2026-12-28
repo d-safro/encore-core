@@ -536,6 +536,7 @@ class _Titles extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final s = song;
+    final liked = s != null && ref.hearted(s);
     final row = Padding(
       padding: const EdgeInsets.fromLTRB(24, 12, 12, 0),
       child: Row(
@@ -577,11 +578,11 @@ class _Titles extends ConsumerWidget {
           ),
           if (s != null && !isPodcastId(s.id))
             IconButton(
-              tooltip: s.starred ? 'Unlike' : 'Like',
+              tooltip: liked ? 'Unlike' : 'Like',
               iconSize: 28,
               icon: Icon(
-                s.starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: s.starred ? cs.primary : null,
+                liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: liked ? cs.primary : null,
               ),
               onPressed: () => toggleStarSong(context, ref, s),
             ),

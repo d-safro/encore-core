@@ -1152,6 +1152,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     );
   }
 
+  /// [s] with the heart it has now: the list it came from may have been loaded before you liked (or un-liked) it.
+  Song _hearted(Song s) {
+    final liked = container.read(heartsProvider)[s.id];
+    return liked == null || liked == s.starred ? s : s.copyWith(starred: liked);
+  }
+
   // ── Queue operations (used by the app's menus) ──
   Future<void> playSongs(
     List<Song> songs, {
@@ -1175,7 +1181,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       for (var k = 0; k < songs.length; k++)
         if ((allowLookup || !songs[k].isLookup || autoGet) && canPlay(songs[k])) k,
     ];
-    var list = [for (final k in kept) songs[k]];
+    var list = [for (final k in kept) _hearted(songs[k])];
     if (list.isEmpty) {
       _queued.addAll(carried.map((s) => s.id)); // nothing new plays: the queue stays as it was
       if (songs.isNotEmpty) {
@@ -1313,7 +1319,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Put songs into the queue at [at] (clamped to after the playing song and the end). [queued]: you added
   /// them yourself (Play next, Add to queue), so they go under Next in queue.
   Future<void> insertSongs(int at, List<Song> songs, {bool queued = false}) async {
-    final add = songs.where(usable).toList();
+    final add = songs.where(usable).map(_hearted).toList();
     if (add.isEmpty) return;
     if (_songs.isEmpty || radioStation != null) return playSongs(add);
     final held = _held;
@@ -1647,7 +1653,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty) return;
       if (radio == null && !_settings.autoplay) return;
       final have = _songs.map((s) => s.id).toSet();
-      final add = picks.where((s) => have.add(s.id)).toList();
+      final add = picks.where((s) => have.add(s.id)).map(_hearted).toList();
       if (add.isEmpty) return;
       _autoUsed.addAll(add.map((s) => s.id));
       if (radio == null) {
@@ -1992,9 +1998,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (after.isNotEmpty) await player.addAudioSources(after.map(_source).toList());
       _songs
         ..clear()
-        ..addAll(before)
+        ..addAll(before.map(_hearted))
         ..add(cur)
-        ..addAll(after);
+        ..addAll(after.map(_hearted));
       _lastSongId = cur.id;
     } finally {
       _rearranging = false;
@@ -2074,7 +2080,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
             _pickPool.insert(0, p); // no room yet; use it later
             continue;
           }
-          _songs.insert(pos, p);
+          _songs.insert(pos, _hearted(p));
           _suggested.add(p.id);
           _usedPicks.add(p.id);
           await player.insertAudioSource(pos, _source(p));
@@ -2149,6 +2155,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     } else if (c != null && ctx?.kind == 'starred') {
       await c.star(id: s.id);
       updateSong(s.copyWith(starred: true));
+      container.read(heartsProvider.notifier).set(s.id, true);
       done = 'Added to Liked songs';
     }
     markKept(s);
