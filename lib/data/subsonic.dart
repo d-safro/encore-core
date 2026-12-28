@@ -32,6 +32,19 @@ class SubsonicException implements Exception {
   String toString() => message;
 }
 
+/// The server itself says the name or password is wrong. (Not: an answer from a proxy in front of it, or "too many
+/// wrong passwords", which another device's can bring about.)
+class LoginRefused extends SubsonicException {
+  LoginRefused(String message) : super(40, message);
+}
+
+/// The error in a server's answer.
+SubsonicException _errorOf(Map<String, dynamic> r) {
+  final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
+  final code = (e['code'] as num?)?.toInt() ?? 0, message = (e['message'] ?? 'Request failed').toString();
+  return code == 40 && !message.startsWith('Too many') ? LoginRefused(message) : SubsonicException(code, message);
+}
+
 /// The server can't keep a playlist picture (not Navidrome, an older one, or uploads are turned off).
 class CoverRefused implements Exception {
   final String message;
@@ -94,6 +107,17 @@ class SubsonicClient {
   static const apiVersion = '1.16.1';
   final _rnd = Random.secure();
 
+  /// Whether this login is known to be refused (a changed password, mostly: loginRefusedProvider). Then only [ping]
+  /// still asks the server: every other request would count there as one more wrong password.
+  bool Function()? refused;
+
+  /// The server refused the login in answer to something else than [ping].
+  void Function()? onRefused;
+
+  void _notRefused(String method) {
+    if (method != 'ping' && (refused?.call() ?? false)) throw LoginRefused('Wrong username or password');
+  }
+
   Map<String, String> _auth({String? client}) {
     final salt = List.generate(12, (_) => _rnd.nextInt(36).toRadixString(36)).join();
     final token = md5.convert(utf8.encode(creds.password + salt)).toString();
@@ -128,6 +152,7 @@ class SubsonicClient {
     List<int> bytes, {
     Duration timeout = const Duration(minutes: 10),
   }) async {
+    _notRefused(method);
     final u = url(method, params);
     final res = await _send(
       u,
@@ -145,8 +170,7 @@ class SubsonicClient {
     }
     if (r == null) throw SubsonicException(0, 'The server didn\'t answer as expected');
     if (r['status'] != 'ok') {
-      final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
-      throw SubsonicException((e['code'] as num?)?.toInt() ?? 0, (e['message'] ?? 'Request failed').toString());
+      throw _errorOf(r);
     }
     return r;
   }
@@ -158,6 +182,7 @@ class SubsonicClient {
     Duration timeout,
     bool post,
   ) async {
+    _notRefused(method);
     final u = url(method, params, client);
     // long requests (a big queue or playlist) go as a form POST (OpenSubsonic formPost); URLs have a size limit
     final res = await _send(
@@ -191,8 +216,9 @@ class SubsonicClient {
       );
     }
     if (r['status'] != 'ok') {
-      final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
-      throw SubsonicException((e['code'] as num?)?.toInt() ?? 0, (e['message'] ?? 'Request failed').toString());
+      final e = _errorOf(r);
+      if (e is LoginRefused && method != 'ping') onRefused?.call();
+      throw e;
     }
     return r;
   }
@@ -219,6 +245,7 @@ class SubsonicClient {
   /// not in an address that proxies log, and the stream stays open until it's cancelled. [device]: this
   /// device's id (its commands come here); [lastEventId]: resume after it. Throws when the server won't open one.
   Future<Stream<List<int>>> openEvents({String? device, String? lastEventId}) async {
+    _notRefused('eventStream');
     final u = url('eventStream', {'id': device});
     final req = http.Request('POST', u.replace(query: ''))
       ..headers['Content-Type'] = 'application/x-www-form-urlencoded'

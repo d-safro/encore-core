@@ -364,6 +364,20 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     state = AsyncData(acct.creds);
   }
 
+  /// The password was changed on another device: checks the new one with the server (the way it's reached now) and
+  /// keeps it. Throws a readable error when the server doesn't take it.
+  Future<void> newPassword(String pass) async {
+    final cur = state.value;
+    if (cur == null) return;
+    final c = SubsonicClient(Credentials(cur.server, cur.username, pass), via: ref.container.read(clientProvider)?.base);
+    try {
+      await c.ping();
+    } finally {
+      c.close();
+    }
+    if (identical(state.value, cur)) await passwordChanged(pass);
+  }
+
   /// Saves [a] as the server in use (throws [KeyringUnavailable] when the password store can't be used).
   Future<void> _remember(SavedAccount a) => _secure(() async {
     await _storage.write(key: 'server', value: a.server);
@@ -470,6 +484,12 @@ final clientProvider = Provider<SubsonicClient?>((ref) {
     creds,
     via: wired ? UsbLinkNotifier.cableBase(creds) : (home ? ref.watch(localAddressProvider) : null),
   );
+  // (through the container: a request can end after this was built again)
+  final container = ref.container;
+  c.refused = () => container.read(loginRefusedProvider);
+  c.onRefused = () {
+    if (!container.read(loginRefusedProvider)) container.read(serverReachableProvider.notifier).check();
+  };
   ref.onDispose(c.close);
   return c;
 });

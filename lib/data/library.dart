@@ -88,16 +88,21 @@ class ServerReachNotifier extends Notifier<bool> {
     _checking = true;
     final gen = _gen;
     var ok = false;
+    var refused = ref.read(loginRefusedProvider);
     try {
       await c.call('ping', const {}, null, const Duration(seconds: 6));
       ok = true;
+      refused = false;
+    } on LoginRefused {
+      ok = refused = true;
     } on SubsonicException catch (e) {
       ok = e.code != 0; // the server answered (even "wrong password" means it's there)
     } catch (_) {
       ok = false;
     }
-    if (gen != _gen) return; // the client changed meanwhile (its requests were cut off): not an answer
+    if (gen != _gen || !ref.mounted) return; // the client changed meanwhile (its requests were cut off): not an answer
     _checking = false;
+    ref.read(loginRefusedProvider.notifier).set(refused);
     _misses = ok ? 0 : _misses + 1;
     _timer?.cancel();
     // One ping with no answer is often just a slow first connection (Wi-Fi or a VPN waking up, a TLS handshake
@@ -105,7 +110,8 @@ class ServerReachNotifier extends Notifier<bool> {
     // nothing. Two in a row: offline, and look again every 20 s.
     if (ok || _misses >= 2) {
       if (state != ok) state = ok;
-      _timer = Timer(ok ? const Duration(minutes: 2) : const Duration(seconds: 20), check);
+      // (a refused login seldom: servers count wrong passwords, and stop answering the right one too)
+      _timer = Timer(refused ? const Duration(minutes: 5) : ok ? const Duration(minutes: 2) : const Duration(seconds: 20), check);
     } else {
       _timer = Timer(const Duration(seconds: 3), check);
     }
@@ -116,6 +122,23 @@ class ServerReachNotifier extends Notifier<bool> {
     if (state) check();
   }
 }
+
+/// The server refuses the login this device keeps: the password was changed on another device, mostly. Until the new
+/// one is typed (ui/new_password.dart) the app is as offline, so what's on the device plays, plays are kept for later,
+/// and the old password isn't tried over and over.
+class LoginRefusedNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    ref.watch(accountProvider); // a new login: not refused as far as is known
+    return false;
+  }
+
+  void set(bool v) {
+    if (state != v) state = v;
+  }
+}
+
+final loginRefusedProvider = NotifierProvider<LoginRefusedNotifier, bool>(LoginRefusedNotifier.new);
 
 extension CacheFor on Ref {
   /// Keep the answer for [d] after the last screen using it closes, so going back is instant.
@@ -139,9 +162,13 @@ final heartsProvider = NotifierProvider<HeartsNotifier, Map<String, bool>>(Heart
 
 final serverReachableProvider = NotifierProvider<ServerReachNotifier, bool>(ServerReachNotifier.new);
 
-/// Offline = switched to offline mode in settings, no network at all, or the server can't be reached.
+/// Offline = switched to offline mode in settings, no network at all, or the server can't be reached or refuses the login.
 final offlineProvider = Provider<bool>((ref) {
   if (ref.watch(settingsProvider.select((s) => s.offlineMode))) return true;
+  if (ref.watch(loginRefusedProvider)) {
+    ref.watch(serverReachableProvider); // (its check goes on: it's what notices that the login is right again)
+    return true;
+  }
   if (ref.watch(usbLinkProvider)) return false; // the server answers through the USB cable
   if (ref.watch(localLinkProvider)) return false; // or on the home network
   if (ref.watch(noNetworkProvider)) return true;
@@ -970,6 +997,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
 
   bool get _allowed {
     if (_disposed || ref.read(clientProvider) == null) return false;
+    if (ref.read(loginRefusedProvider)) return false; // (the answer isn't the song, which would then be given up on)
     if (ref.read(usbLinkProvider)) return true; // plugged into the server's computer: through the cable
     if (ref.read(offlineProvider)) return false;
     return !ref.read(settingsProvider).downloadWifiOnly || ref.read(onWifiProvider);

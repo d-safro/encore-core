@@ -52,6 +52,7 @@ import 'ui/device_playlists_ui.dart';
 import 'ui/screens/local_music.dart';
 import 'ui/screens/import_playlist.dart';
 import 'ui/screens/stats.dart';
+import 'ui/new_password.dart';
 import 'ui/update.dart';
 import 'ui/widgets.dart';
 
@@ -221,12 +222,13 @@ Page<void> _page(GoRouterState s, Widget child) =>
     isDesktop ? encoreHost.desktopPage(key: s.pageKey, child: child) : MaterialPage(key: s.pageKey, child: child);
 
 /// A plain-words strip above the player when the server answers but can't play music.
-class _ServerTrouble extends StatelessWidget {
+class _ServerTrouble extends ConsumerWidget {
   const _ServerTrouble();
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
+  Widget build(BuildContext context, WidgetRef ref) => ValueListenableBuilder<String?>(
     valueListenable: serverTrouble,
     builder: (ctx, msg, _) {
+      if (ref.watch(loginRefusedProvider)) return const LoginRefusedBar(); // (songs that don't play are then its doing)
       if (msg == null) return const SizedBox.shrink();
       final cs = Theme.of(ctx).colorScheme;
       return Material(
