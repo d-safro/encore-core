@@ -458,8 +458,14 @@ class SubsonicClient {
   Future<void> unstar({String? id, String? albumId, String? artistId}) =>
       call('unstar', {'id': id, 'albumId': albumId, 'artistId': artistId});
   /// How getting these songs you don't have is going (music-lookup); [fetch] first asks for each one on trial.
-  Future<LookupReport> lookupSongs(List<String> ids, {bool fetch = false}) async =>
-      LookupReport.fromJson(_m((await call('lookupSongs', {'id': ids, if (fetch) 'fetch': true}))['lookupSongs']));
+  /// [ahead]: songs about to play (the queue's next one), for the server to get ready to play at once now
+  /// (Conductor 1.15; a server before it doesn't know it, and leaves them as they are).
+  Future<LookupReport> lookupSongs(List<String> ids, {bool fetch = false, List<String> ahead = const []}) async =>
+      LookupReport.fromJson(_m((await call('lookupSongs', {
+        'id': ids,
+        if (fetch) 'fetch': true,
+        if (ahead.isNotEmpty) 'ahead': ahead,
+      }))['lookupSongs']));
   Future<void> setRating(String id, int rating) => call('setRating', {'id': id, 'rating': rating});
   // async, so the future really is a Future<void>: callers fire it with `.catchError((_) {})`, which throws
   // "must return a value of the future's type" on a Future<Map> when the server can't be reached
