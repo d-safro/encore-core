@@ -154,22 +154,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await session.configure(const AudioSessionConfiguration.music());
     }
 
-    player.playbackEventStream.listen(
-      _broadcast,
-      onError: (Object e, StackTrace st) async {
-        // a song that can't be played (server gone, file missing): skip it instead of stopping
-        container.read(serverReachableProvider.notifier).suspect();
-        await _skipToPlayable();
-      },
-    );
-    if (isDesktop) {
-      // mpv reports a song that won't play here (just_audio's errorStream), not as an error on the events
-      player.errorStream.listen((_) async {
-        if (_loading) return; // _load tries the next song itself
-        container.read(serverReachableProvider.notifier).suspect();
-        await _skipToPlayable();
-      });
-    }
+    player.playbackEventStream.listen(_broadcast);
+    // a song that can't be played (server gone, file missing): skip it instead of stopping. Every platform says
+    // so here (just_audio passes no errors on through the events)
+    player.errorStream.listen((_) {
+      if (_loading || _held) return; // _load tries the next song itself
+      _skipToPlayable();
+    });
     // the downloader asks before deleting a file the queue may be playing from
     DownloadsNotifier.fileInUse = (id) => _onPhone.contains(id) && _songs.any((s) => s.id == id);
     player.currentIndexStream.listen(_onIndex);
@@ -1443,31 +1434,82 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
   }
 
+  int _errors = 0; // songs that failed one after the other, with none played in between
+  int _errorRun = 0; // goes up with each failure: what an older one still has under way is dropped
+  bool _recovering = false; // a song failed and what plays next is being worked out (see _broadcast)
+
+  /// Whether the server answers right now. (A stream fails the same way for a missing file and a lost connection.)
+  Future<bool> _serverAnswers() async {
+    try {
+      await container.read(clientProvider)?.call('ping', const {}, null, const Duration(seconds: 6));
+      return container.read(clientProvider) != null;
+    } on SubsonicException catch (e) {
+      return e.code != 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// After a song failed: play it from the phone if it's downloaded, else the next one that can play
-  /// (offline, only downloaded songs can).
+  /// (with the server away, only downloaded songs can: the queue isn't skipped through for that).
   Future<void> _skipToPlayable() async {
-    final cur = player.currentIndex;
-    final files = container.read(downloadsProvider).files;
-    if (cur != null && cur < _songs.length && files.containsKey(_songs[cur].id) && !_onPhone.contains(_songs[cur].id)) {
+    if (!player.playing) return; // paused: it stays there, and Play tries it again
+    var cur = player.currentIndex;
+    if (cur == null || cur >= _songs.length) {
+      if (radioStation != null) playerNotices.add("${radioStation!.name} isn't answering right now");
+      return player.pause();
+    }
+    final s = _songs[cur], at = player.position, run = ++_errorRun;
+    // paused, or on to something else meanwhile
+    bool dropped() =>
+        run != _errorRun || !player.playing || _loading || _held || player.processingState != ProcessingState.idle;
+    _recovering = true;
+    if (container.read(downloadsProvider).files.containsKey(s.id) && !_onPhone.contains(s.id)) {
       await useDownloadedFiles(includeCurrent: true);
       player.play();
       return;
     }
-    await useDownloadedFiles();
-    if (cur != null && cur < _songs.length && !container.read(offlineProvider)) {
-      playerNotices.add("Couldn't play \"${_songs[cur].title}\", skipped it");
-      _diagnose(_songs[cur]);
+    if (isAudiobookId(s.id)) {
+      // a book doesn't go on without one of its parts (and Audiobookshelf being away would lose your place)
+      playerNotices.add("Couldn't play \"${s.title}\"");
+      return player.pause();
     }
-    final from = (cur ?? -1) + 1;
-    final offline = container.read(offlineProvider);
-    for (var i = from; i < _songs.length; i++) {
-      if (!offline || _onDevice(_songs[i])) {
+    var away = container.read(offlineProvider);
+    if (!away && !_onDevice(s)) {
+      container.read(serverReachableProvider.notifier).suspect();
+      away = !await _serverAnswers();
+      if (dropped()) return;
+      if (away) {
+        // often gone for a moment only (from Wi-Fi to mobile data): then the song isn't to blame, and goes on
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (dropped()) return;
+        away = !await _serverAnswers();
+        if (dropped()) return;
+        if (!away && ++_errors < 6) return player.seek(at);
+      }
+    }
+    await useDownloadedFiles();
+    if (dropped()) return;
+    cur = player.currentIndex ?? cur; // (the queue may have changed around it)
+    if (cur < _songs.length && _songs[cur].id != s.id) return player.seek(Duration.zero, index: cur); // it was taken out
+    if (!away || _onDevice(s)) {
+      if (++_errors >= 6) {
+        // it isn't these songs (the server's music drive is gone, say): not through the whole queue
+        _errors = 0;
+        playerNotices.add("Couldn't play these songs right now");
+        return player.pause();
+      }
+      playerNotices.add("Couldn't play \"${s.title}\", skipped it");
+      if (!away) _diagnose(s);
+    }
+    for (var i = cur + 1; i < _songs.length; i++) {
+      if (!away || _onDevice(_songs[i])) {
         await player.seek(Duration.zero, index: i);
         return;
       }
     }
     await player.pause();
-    if (offline) playerNotices.add("Can't reach your server, and nothing else in the queue is downloaded");
+    if (away) playerNotices.add("Can't reach your server, and nothing else in the queue is downloaded");
   }
 
   /// The server answers but a song won't play: ask it why, and say so plainly (a banner over the player).
@@ -2217,6 +2259,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (d < const Duration(seconds: 2)) _listened += d;
     }
     _lastTick = now;
+    if (_errors > 0 && pos > const Duration(seconds: 1) && player.processingState == ProcessingState.ready) _errors = 0;
     final s = currentSong;
     if (s != null && isPodcastId(s.id)) {
       // podcasts: keep where you are on the server (every 15 s), and mark the episode played near its end
@@ -2570,6 +2613,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   void _broadcast(PlaybackEvent event) {
     final playing = player.playing;
+    // A song that fails leaves the player "idle", and at that word Android ends the background playback and its
+    // notification. It isn't said while the next song is on its way.
+    if (!playing || player.processingState != ProcessingState.idle) _recovering = false;
+    final recovering = playing && !_held && player.processingState == ProcessingState.idle && (_recovering || event.errorCode != null);
     final starred = currentSong?.starred ?? false;
     final buttons = withSkipControls(
       [
@@ -2608,7 +2655,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           MediaAction.setRating,
         },
         androidCompactActionIndices: buttons.compact,
-        processingState: const {
+        processingState: recovering ? AudioProcessingState.loading : const {
           ProcessingState.idle: AudioProcessingState.idle,
           ProcessingState.loading: AudioProcessingState.loading,
           ProcessingState.buffering: AudioProcessingState.buffering,
