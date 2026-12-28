@@ -158,4 +158,174 @@ void main() {
     expect(audiobookUrl('ab-kept-1'), Uri.file('/books/kept/001.mp3').toString());
     expect(audiobookMime('ab-kept-1'), 'audio/mpeg'); // what a speaker is told it gets, when casting
   });
+
+  group('Audiobookshelf whose tokens end', () {
+    test('signing in keeps the token that ends and the one that renews it; an older server has one for good', () async {
+      Future<AbsAccount> signIn(Map user) => absSignIn('abs.example', 'me', 'pw', client: MockClient((req) async {
+        expect(req.headers['x-return-tokens'], 'true'); // else the renewing one comes only as a cookie
+        return http.Response(jsonEncode({'user': user}), 200);
+      }));
+      final three = await signIn({'username': 'me', 'accessToken': 'jwt', 'refreshToken': 'r'});
+      expect((three.token, three.refresh), ('jwt', 'r'));
+      final two = await signIn({'token': 'old', 'accessToken': 'jwt', 'refreshToken': 'r'}); // 2.26 to 2.x
+      expect((two.token, two.refresh), ('jwt', 'r'));
+      final before = await signIn({'token': 'old'});
+      expect((before.token, before.refresh), ('old', ''));
+      expect(signIn({'username': 'me'}), throwsA("That doesn't look like Audiobookshelf"));
+    });
+
+    test('kept over a restart, and gone after signing out', () async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      await c.read(absAccountProvider.notifier).signIn(const AbsAccount('https://three.example', 'jwt', user: 'me', refresh: 'r'));
+      final again = ProviderContainer();
+      addTearDown(again.dispose);
+      again.read(absAccountProvider);
+      await pumpEventQueue();
+      expect(again.read(absAccountProvider)?.refresh, 'r');
+      await again.read(absAccountProvider.notifier).signOut();
+      expect(await const FlutterSecureStorage().readAll(), isEmpty);
+      // back to an older server: nothing of the newer one stays
+      await c.read(absAccountProvider.notifier).signIn(const AbsAccount('https://three.example', 'jwt', user: 'me', refresh: 'r'));
+      await c.read(absAccountProvider.notifier).signIn(_a);
+      expect(await const FlutterSecureStorage().read(key: 'absRefresh'), isNull);
+    });
+
+    test('an hour later everything goes on: one new token for all requests, kept for the next start', () async {
+      final abs = _Abs3();
+      FlutterSecureStorage.setMockInitialValues({'absServer': abs.base, 'absToken': 'jwt1', 'absUser': 'hour', 'absRefresh': 'r1'});
+      final c = AbsClient(abs.account('hour'), client: abs.client);
+      expect(await c.books(), hasLength(1));
+      abs.end();
+      final other = AbsClient(abs.account('hour'), client: abs.client); // (made with the first token)
+      await Future.wait([c.books(), c.book(_id), other.books(), other.progress()]);
+      expect(abs.renewals, ['r1']);
+      expect(await const FlutterSecureStorage().read(key: 'absToken'), 'jwt2');
+      expect(await const FlutterSecureStorage().read(key: 'absRefresh'), 'r2');
+      abs.end();
+      await other.books();
+      expect(abs.renewals, ['r1', 'r2']);
+    });
+
+    test('a token no longer renewed, or one from before version 3: says to sign in again', () async {
+      final abs = _Abs3()..renews = false..end();
+      await expectLater(AbsClient(abs.account('ended'), client: abs.client).books(), throwsA(isA<AbsSignedOut>()));
+      final old = AbsClient(AbsAccount(abs.base, 'from-2.x', user: 'before'), client: abs.client);
+      await expectLater(old.books(), throwsA(isA<AbsSignedOut>()));
+      expect('${const AbsSignedOut()}', 'Audiobookshelf ended your sign-in: sign in again');
+      // away for a moment is not signed out
+      abs.down = true;
+      await expectLater(AbsClient(abs.account('away'), client: abs.client).books(), throwsA(isA<AbsError>()));
+    });
+
+    test('signed out while a new token is on its way: it is not kept', () async {
+      final abs = _Abs3();
+      final box = ProviderContainer();
+      addTearDown(box.dispose);
+      await box.read(absAccountProvider.notifier).signIn(abs.account('leaving'));
+      abs.end();
+      abs.onRenew = () => box.read(absAccountProvider.notifier).signOut();
+      await expectLater(AbsClient(abs.account('leaving'), client: abs.client).books(), throwsA(isA<AbsSignedOut>()));
+      expect(await const FlutterSecureStorage().readAll(), isEmpty);
+    });
+
+    test('a book plays on for longer than a token lasts, and its cover stays the same picture', () async {
+      final abs = _Abs3();
+      final c = AbsClient(abs.account('long'), client: abs.client);
+      final (session, tracks, _) = await c.play(_id);
+      expect(tracks.map((t) => t.url), ['${abs.base}/public/session/$session/track/1', '${abs.base}/public/session/$session/track/2']);
+      expect((await c.book(_id)).cover, '${abs.base}/api/items/$_id/cover');
+      // each device has a session of its own, and so has a download (which gets the files with the token)
+      final (_, files, _) = await c.play(_id, download: true);
+      expect(files.first.url, '${abs.base}/api/items/$_id/file/1?token=jwt1');
+      expect(abs.devices.toSet(), hasLength(2));
+      expect(abs.devices.first, isNot('encore-phone'));
+    });
+
+    test('Audiobookshelf started again while a book plays: a new session keeps your place and has its files', () async {
+      final abs = _Abs3();
+      final was = absClientFor;
+      absClientFor = (a) => AbsClient(a, client: abs.client);
+      var told = 0;
+      onBookAddresses = () async => told++;
+      addTearDown(() {
+        absClientFor = was;
+        onBookAddresses = null;
+      });
+      addTearDown(stopListening);
+      await listen(abs.account('restart'), Book.fromItem(_item, _a), play: (songs, i, pos) async {});
+      expect(audiobookUrl('ab-$_id-1'), endsWith('/session/s1/track/2'));
+      await saveBookPlace('ab-$_id-1', const Duration(seconds: 100));
+      expect(abs.places, {'s1': 3700});
+      expect(told, 0);
+
+      abs.sessions.clear();
+      await saveBookPlace('ab-$_id-1', const Duration(seconds: 115));
+      expect(audiobookUrl('ab-$_id-1'), endsWith('/session/s2/track/2'));
+      expect(abs.places['s2'], 3715);
+      expect(told, 1);
+      expect(await bookMoved('ab-$_id-1'), isFalse); // the session is there: a file that won't play is the file's doing
+
+      abs.sessions.clear(); // paused for days, then its next file doesn't play
+      expect(await bookMoved('ab-$_id-1'), isTrue);
+      expect(audiobookUrl('ab-$_id-1'), endsWith('/session/s3/track/2'));
+      expect(abs.places['s3'], 3715);
+    });
+  });
+}
+
+/// Audiobookshelf 3: tokens that end ([end]) and are renewed, and sessions with their files' addresses.
+class _Abs3 {
+  final base = 'https://three.example';
+  int _n = 1;
+  bool _ended = false, renews = true, down = false;
+  Future<void> Function()? onRenew;
+  final renewals = <String?>[], devices = <String>[], sessions = <String>{};
+  final places = <String, double>{};
+  int _sessions = 0;
+
+  AbsAccount account(String user) => AbsAccount(base, 'jwt1', user: user, refresh: 'r1');
+  void end() => _ended = true;
+
+  late final client = MockClient((req) async {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    if (down) return http.Response('', 502);
+    http.Response ok(Object? j) => http.Response(jsonEncode(j), 200);
+    final p = req.url.path;
+    if (p == '/auth/refresh') {
+      final r = req.headers['x-refresh-token'];
+      renewals.add(r);
+      await onRenew?.call();
+      if (!renews || r != 'r$_n') return http.Response(jsonEncode({'error': 'Invalid refresh token'}), 401);
+      _n++;
+      _ended = false;
+      return ok({'user': {'username': 'me', 'accessToken': 'jwt$_n', 'refreshToken': 'r$_n'}});
+    }
+    if (_ended || req.headers['Authorization'] != 'Bearer jwt$_n') return http.Response('Unauthorized', 401);
+    if (p == '/api/items/$_id/play') {
+      devices.add('${((jsonDecode(req.body) as Map)['deviceInfo'] as Map)['deviceId']}');
+      final s = 's${++_sessions}';
+      sessions.add(s);
+      return ok({
+        'id': s,
+        'currentTime': 0,
+        'audioTracks': [
+          for (final i in [1, 2]) {'index': i, 'startOffset': (i - 1) * 3600, 'duration': 3600, 'contentUrl': '/api/items/$_id/file/$i'},
+        ],
+      });
+    }
+    if (p.startsWith('/api/session/')) {
+      final s = p.split('/')[3];
+      if (!sessions.contains(s)) return http.Response('Not Found', 404);
+      places[s] = ((jsonDecode(req.body) as Map)['currentTime'] as num).toDouble();
+      return http.Response('OK', 200); // (words, not JSON)
+    }
+    return ok(switch (p) {
+      '/api/me' => {'mediaProgress': []},
+      '/api/libraries' => {'libraries': [{'id': 'lib1', 'mediaType': 'book'}]},
+      '/api/libraries/lib1/items' => {'results': [_item]},
+      '/api/items/$_id' => _item,
+      _ => <String, Object>{},
+    });
+  });
 }

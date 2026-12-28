@@ -206,4 +206,28 @@ void main() {
   test('settings untouched: Home has no Audiobooks switch to forget', () {
     expect(const Settings().homeSections.contains('audiobooks'), isFalse);
   });
+
+  testWidgets('Audiobookshelf ended the sign-in: Home and the Audiobooks page say so, and take the password again', (t) async {
+    for (final page in [const Scaffold(body: SingleChildScrollView(child: AudiobooksShelf())), const AudiobooksScreen()]) {
+      SharedPreferences.setMockInitialValues({});
+      prefs = await SharedPreferences.getInstance();
+      await t.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [absAccountProvider.overrideWith(_SignedIn.new), booksProvider.overrideWith((ref) async => throw const AbsSignedOut())],
+          child: MaterialApp(home: page),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.text('Sign in to Audiobookshelf again'), findsOneWidget);
+      await t.pump(const Duration(seconds: 1)); // and it stays while the list is tried again
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Sign in'));
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.widgetWithText(TextField, 'https://abs.example.test'), findsOneWidget); // only the password to type
+      expect(find.widgetWithText(TextField, 'demo'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(minutes: 5));
+    }
+  });
 }

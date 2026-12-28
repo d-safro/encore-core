@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -541,6 +542,7 @@ class _Titles extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final s = song;
+    final liked = s != null && ref.hearted(s);
     final row = Padding(
       padding: const EdgeInsets.fromLTRB(24, 12, 12, 0),
       child: Row(
@@ -582,11 +584,11 @@ class _Titles extends ConsumerWidget {
           ),
           if (s != null && !isPodcastId(s.id))
             IconButton(
-              tooltip: s.starred ? 'Unlike' : 'Like',
+              tooltip: liked ? 'Unlike' : 'Like',
               iconSize: 28,
               icon: Icon(
-                s.starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                color: s.starred ? cs.primary : null,
+                liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: liked ? cs.primary : null,
               ),
               onPressed: () => toggleStarSong(context, ref, s),
             ),
@@ -893,6 +895,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
   var (vol, maxVol) = await AudioDevice.volume();
   var output = await AudioDevice.output();
   if (!context.mounted) return;
+  final noPitch = desktopEffectMissing('pitch'), noSkipSilence = desktopEffectMissing('skipSilence');
   await showAppSheet(
     useRootNavigator: true,
     context: context,
@@ -975,7 +978,18 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     label('Speed  ${s.speed.toStringAsFixed(2)}×'),
                     Slider(value: s.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => n.update({'speed': v})),
                     label('Pitch  ${s.pitch.toStringAsFixed(2)}×'),
-                    Slider(value: s.pitch, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => n.update({'pitch': v})),
+                    Slider(
+                      value: s.pitch,
+                      min: 0.5,
+                      max: 2.0,
+                      divisions: 30,
+                      onChanged: noPitch != null ? null : (v) => n.update({'pitch': v}),
+                    ),
+                    if (noPitch != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                        child: Text(noPitch, style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Wrap(
@@ -1011,8 +1025,9 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     SwitchListTile(
                       secondary: const Icon(Icons.fast_forward_rounded),
                       title: const Text('Skip silence'),
-                      value: s.skipSilence,
-                      onChanged: (v) => n.update({'skipSilence': v}),
+                      subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
+                      value: s.skipSilence && noSkipSilence == null,
+                      onChanged: noSkipSilence != null ? null : (v) => n.update({'skipSilence': v}),
                     ),
                     ListTile(
                       leading: const Icon(Icons.surround_sound_rounded),
@@ -1093,12 +1108,41 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
 
   final _keys = <int, GlobalKey>{};
   int _current = -1;
+  Duration _at = Duration.zero; // where the song was at the last look
+  bool _byHand = false; // you scrolled the words yourself: they stay there until the sung line is near, or you jump
   // translated / romanized second lines: stays on from song to song
   String _mode = prefs.getString('lyricsTranslate') ?? 'off';
 
   void _setMode(String m) {
     setState(() => _mode = _mode == m ? 'off' : m);
     prefs.setString('lyricsTranslate', _mode);
+  }
+
+  /// Bring line [i] into view. The list only has the lines near the screen, so for one far off (lyrics opened well
+  /// into a song, a long jump) it first goes to about where that line is, going by the lines it has.
+  void _follow(int i, [int tries = 10]) {
+    if (!mounted || i != _current || !_scroll.hasClients) return;
+    final ctx = _keys[i]?.currentContext;
+    if (ctx != null) {
+      _byHand = false;
+      Scrollable.ensureVisible(ctx, alignment: 0.4, duration: motion(context, const Duration(milliseconds: 300)));
+      return;
+    }
+    if (_byHand || i < 0 || tries == 0) return;
+    int? first, last;
+    var top = 0.0, bottom = 0.0; // of the lines it has, in the list
+    for (final e in _keys.entries) {
+      final box = e.value.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      final at = RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset;
+      if (first == null || e.key < first) (first, top) = (e.key, at);
+      if (last == null || e.key > last) (last, bottom) = (e.key, at + box.size.height);
+    }
+    if (first == null || last == null) return;
+    final line = (bottom - top) / (last - first + 1), p = _scroll.position;
+    final to = i > last ? bottom + (i - last - 1) * line : top - (first - i) * line;
+    _scroll.jumpTo((to - p.viewportDimension * 0.4).clamp(p.minScrollExtent, p.maxScrollExtent));
+    WidgetsBinding.instance.addPostFrameCallback((_) => _follow(i, tries - 1));
   }
 
   /// The Translate / Romanize chips over the words, and why there's no translation when there isn't.
@@ -1161,8 +1205,14 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     final pos = ref.watch(positionProvider).value?.position ?? Duration.zero;
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
+    if ((pos - _at).abs() > const Duration(seconds: 3)) _byHand = false; // you jumped in the song
+    _at = pos;
     return lyrics.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
+      loading: () {
+        _current = -1; // the list starts at the top again
+        _byHand = false;
+        return const Center(child: CircularProgressIndicator());
+      },
       error: (e, _) => Center(child: Text('$e')),
       data: (l) {
         if (l.isEmpty) {
@@ -1198,12 +1248,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           }
           if (cur != _current) {
             _current = cur;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              final ctx = _keys[cur]?.currentContext;
-              if (ctx != null) {
-                Scrollable.ensureVisible(ctx, alignment: 0.4, duration: motion(context, const Duration(milliseconds: 300)));
-              }
-            });
+            WidgetsBinding.instance.addPostFrameCallback((_) => _follow(cur));
           }
         }
         return ShaderMask(
@@ -1214,7 +1259,10 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
             stops: [0, 0.08, 0.92, 1],
           ).createShader(r),
           blendMode: BlendMode.dstIn,
-          child: ListView.builder(
+          child: NotificationListener<UserScrollNotification>(onNotification: (n) {
+            if (n.direction != ScrollDirection.idle) _byHand = true;
+            return false;
+          }, child: ListView.builder(
             controller: _scroll,
             padding: EdgeInsets.symmetric(horizontal: 24, vertical: widget.compact ? 20 : 48),
             itemCount: l.lines.length + 2,
@@ -1279,7 +1327,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 ),
               );
             },
-          ),
+          )),
         );
       },
     );

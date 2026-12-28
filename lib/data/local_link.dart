@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/settings.dart' show prefs;
 import 'account.dart';
-import 'library.dart' show onWifiProvider, connectivityProvider;
+import 'library.dart' show connectivityProvider, loginRefusedProvider, onWifiProvider;
 import 'subsonic.dart';
 
 /// The server's address on your home network (optional, one per server), e.g.
@@ -76,6 +76,7 @@ class LocalLinkNotifier extends Notifier<bool> {
     final creds = ref.read(accountProvider).value;
     final address = ref.read(localAddressProvider);
     if (creds == null || address.isEmpty || _checking) return;
+    if (ref.read(loginRefusedProvider)) return; // it wouldn't answer this login there either
     _checking = true;
     final gen = _gen;
     final ok = ref.read(onWifiProvider) && await answers(creds, address);

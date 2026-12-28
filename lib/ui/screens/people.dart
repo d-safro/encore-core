@@ -12,7 +12,7 @@ import '../../data/my_library.dart';
 import '../../data/subsonic.dart' show friendlyError;
 import '../account_switcher.dart';
 import '../actions.dart';
-import 'account.dart' show changeName;
+import 'account.dart' show changeMyPassword, changeName;
 import '../sheets.dart';
 import '../widgets.dart';
 
@@ -260,7 +260,7 @@ class PeopleScreen extends ConsumerWidget {
               title: const Text('Set a new password'),
               onTap: () {
                 Navigator.pop(sheet);
-                _password(context, ref, p);
+                itsMe ? changeMyPassword(context, ref) : _password(context, ref, p);
               },
             ),
             if (!itsMe)

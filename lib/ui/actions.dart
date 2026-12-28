@@ -104,6 +104,32 @@ Future<void> toggleStarAlbum(BuildContext context, WidgetRef ref, Album a) async
   }
 }
 
+/// "Get" on an album: your server downloads the songs of it you don't have yet (⬇), to keep. Of an album you have part
+/// of, each missing song is hearted, since a heart on your own album downloads nothing. Never takes a heart off.
+Future<void> getMissingSongs(BuildContext context, WidgetRef ref, Album a) async {
+  final c = ref.read(clientProvider);
+  final ids = [for (final s in a.songs) if (s.isLookup) s.id];
+  if (c == null) return;
+  try {
+    if (a.isLookup) {
+      await c.star(albumId: a.id);
+    } else {
+      await c.starSongs(ids);
+      for (final id in ids) {
+        ref.read(heartsProvider.notifier).set(id, true);
+      }
+      for (final s in audioHandler.songs) {
+        if (ids.contains(s.id)) audioHandler.updateSong(s.copyWith(starred: true));
+      }
+    }
+    ref.invalidate(albumProvider(a.id));
+    ref.invalidate(starredProvider);
+    if (context.mounted) toast(context, 'Downloading ${a.isLookup ? '"${a.name}"' : nSongs(ids.length)} to your library');
+  } catch (e) {
+    if (context.mounted) toast(context, 'Couldn\'t get ${a.isLookup || ids.length == 1 ? 'it' : 'them'}: ${friendlyError(e)}');
+  }
+}
+
 Future<void> toggleStarArtist(BuildContext context, WidgetRef ref, Artist a) async {
   final c = ref.read(clientProvider);
   if (c == null) return;
@@ -869,6 +895,9 @@ Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<Strin
     ref.read(libraryMarksProvider.notifier).set(marked, false);
     for (final id in marked) {
       if (ref.read(heartsProvider)[id] ?? false) ref.read(heartsProvider.notifier).set(id, false); // its heart goes with it
+    }
+    for (final s in audioHandler.songs) {
+      if (s.starred && marked.contains(s.id)) audioHandler.updateSong(s); // in the player and the notification too
     }
     ref.invalidate(myLibraryProvider);
     ref.invalidate(starredProvider);

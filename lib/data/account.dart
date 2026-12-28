@@ -4,7 +4,6 @@ import 'dart:io' show Platform;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/settings.dart';
 import 'db.dart';
@@ -13,6 +12,7 @@ import 'library_pins.dart';
 import 'library.dart';
 import 'local_files.dart' show isLocalFileId;
 import 'models.dart' show isPodcastId;
+import 'safe_store.dart';
 import 'saved_covers.dart';
 import 'saved_lyrics.dart';
 import 'server_address.dart';
@@ -20,7 +20,7 @@ import 'subsonic.dart';
 import 'local_link.dart';
 import 'usb_link.dart';
 
-const _storage = FlutterSecureStorage();
+const _storage = SafeStore();
 
 /// The password store can't be used: on Linux, no keyring service (libsecret has nothing to talk to) or a
 /// locked one. Shown as it reads.
@@ -100,9 +100,12 @@ Future<String> currentDbFile() async {
 /// to another server, and brought back when you switch back.
 const _perServerKeys = {
   'queue', 'downloadPins', 'downloadQueue', 'localAddress', 'libraryPins', 'manualDownloads', 'pendingScrobbles', 'podcastSeen', 'recentSearch',
-  'searchHistory', 'smartShuffle', 'smartShuffleHidden', 'lyricsPicks', 'radioArt', 'jamUrl', 'jamToken', 'podcastDone',
+  'searchHistory', 'smartShuffle', 'smartShuffleHidden', 'lyricsPicks', 'radioArt', 'jamUrl', 'jamToken', 'podcastDone', 'episodePlaces',
   'playlistCovers', 'followedArtists', 'releaseCache', 'releaseSeen', 'showsCache', 'showsPrefs',
+  'remoteDone', // the last remote command done, as that server numbers them (data/devices.dart)
   'playlistTransitions', // that server's playlists (and synced through it: see data/sync.dart)
+  'notForMe', // yours, not the device's (playback/not_for_me.dart; synced too)
+  _accountSettings,
 };
 bool _perServer(String k) =>
     !k.contains('@') &&
@@ -113,9 +116,26 @@ bool _perServer(String k) =>
         k.startsWith('syncAt:') ||
         k.startsWith('syncSeen'));
 
+/// The settings (core/settings.dart) that are synced to your account (data/sync.dart), so they're the account's and
+/// not the device's: Home's sections and the skip buttons. Put aside under this key when you switch.
+const _accountSettings = 'accountSettings';
+const _accountSettingKeys = ['homeSections', 'skipBack', 'skipForward', 'skipButtons'];
+
+/// "Not for me" was one list for every account on the device until this is set: see [_swapPrefs].
+const _ownNotForMe = 'ownNotForMe';
+
 /// Puts the current server's settings aside under [fromId] (null: signed out of it, so they go) and brings
 /// back [toId]'s.
 Future<void> _swapPrefs(String? fromId, String toId) async {
+  if (prefs.getBool(_ownNotForMe) != true) {
+    // the accounts used here before start with the list they shared; not those whose server keeps theirs (sync)
+    final shared = prefs.getString('notForMe');
+    final used = {for (final k in prefs.getKeys()) if (k.contains('@')) k.substring(k.lastIndexOf('@') + 1)};
+    for (final id in used.where((id) => shared != null && !prefs.containsKey('syncLast:homeSections@$id'))) {
+      await prefs.setString('notForMe@$id', shared!);
+    }
+    await prefs.setBool(_ownNotForMe, true);
+  }
   for (final k in prefs.getKeys().where(_perServer).toList()) {
     if (fromId != null) await _put('$k@$fromId', prefs.get(k));
     await prefs.remove(k);
@@ -124,6 +144,16 @@ Future<void> _swapPrefs(String? fromId, String toId) async {
   for (final k in prefs.getKeys().where((k) => k.endsWith(suffix)).toList()) {
     await _put(k.substring(0, k.length - suffix.length), prefs.get(k));
     await prefs.remove(k);
+  }
+  // nothing of its own here for these: what was once agreed with its server isn't what this device has now, so it's
+  // asked as the first time (else the other account's values would look like a change made here, and be sent)
+  for (final v in [
+    if (!prefs.containsKey('notForMe')) 'notForMe',
+    if (!prefs.containsKey(_accountSettings)) ...['homeSections', 'playerSkip'],
+  ]) {
+    for (final mark in const ['syncLast', 'syncAt', 'syncSeen', 'syncSeenAt']) {
+      await prefs.remove('$mark:$v');
+    }
   }
 }
 
@@ -150,6 +180,13 @@ Future<void> _put(String k, Object? v) async {
   }
 }
 
+/// Another account change is still under way (see [AccountNotifier._alone]). Shown as it reads.
+class AccountsBusy implements Exception {
+  const AccountsBusy();
+  @override
+  String toString() => 'Encore is still changing accounts: try again in a moment';
+}
+
 /// The signed-in server. The password stays in Android's encrypted storage; requests use salted tokens.
 class AccountNotifier extends AsyncNotifier<Credentials?> {
   @override
@@ -159,6 +196,24 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     final pass = await _read('pass');
     if (server == null || user == null || pass == null) return null;
     return Credentials(server, user, pass);
+  }
+
+  bool _changing = false;
+
+  /// An account change is under way: the settings may be one account's and [state] still the other's.
+  bool get changing => _changing;
+
+  /// One account change at a time: each puts the settings, the library file and the password of the account in use
+  /// aside, so two at once (a double tap in the switcher) filed one account's under the other. A second one meanwhile
+  /// throws [AccountsBusy], with nothing changed.
+  Future<void> _alone(Future<void> Function() change) async {
+    if (_changing) throw const AccountsBusy();
+    _changing = true;
+    try {
+      await change();
+    } finally {
+      _changing = false;
+    }
   }
 
   /// Checks the login with the server first; throws a readable error if it fails. Signing in while
@@ -171,6 +226,11 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     } finally {
       c.close();
     }
+    await _alone(() => _signedIn(creds, beforeSwitch));
+  }
+
+  Future<void> _signedIn(Credentials creds, Future<void> Function()? beforeSwitch) async {
+    final pass = creds.password;
     final all = await savedAccounts();
     final current = state.value;
     final existing = all.where((a) => a.server == creds.base && a.user == creds.username).firstOrNull;
@@ -187,6 +247,10 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     }
     if (current == null) {
       await _remember(acct);
+      // the page was closed on another account's sign-in, not kept (see SafeStore): what's here is still that one's
+      final left = prefs.getString(_pageAccount);
+      if (left != null && left != acct.id) await _swapSettings(left, acct.id);
+      if (!SafeStore.keeps) await prefs.setString(_pageAccount, acct.id);
       if (libraryDb.file != acct.db) {
         final old = libraryDb;
         libraryDb = await LibraryDb.open(file: acct.db);
@@ -196,7 +260,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
       state = AsyncData(acct.creds);
       Future.microtask(() => ref.read(syncProvider.notifier).sync()); // build the offline copy in the background
     } else {
-      await switchTo(acct, beforeSwitch: beforeSwitch);
+      await _switch(acct, _idOf(current), beforeSwitch);
     }
   }
 
@@ -231,7 +295,10 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   /// nothing changed when it can't.
   /// [reachedAt]: where the address in use is reached now (the client's base: its home-network address, a USB
   /// cable...), for asking it too. [connect]: how the check reaches the server (tests).
-  Future<void> changeAddress(String address, {String? reachedAt, ConnectTo? connect}) async {
+  Future<void> changeAddress(String address, {String? reachedAt, ConnectTo? connect}) =>
+      _alone(() => _changeAddress(address, reachedAt, connect));
+
+  Future<void> _changeAddress(String address, String? reachedAt, ConnectTo? connect) async {
     final cur = state.value;
     if (cur == null) throw const AddressRefused(AddressProblem.notAnAddress, 'Not signed in');
     final to = normalizeServerAddress(address);
@@ -275,6 +342,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   static Future<void> _moveLocal(SavedAccount from, SavedAccount to) async {
     final (a, b) = (from.id, to.id);
     if (prefs.getString(_mainDbOwner) == a) await prefs.setString(_mainDbOwner, b);
+    if (prefs.getString(_pageAccount) == a) await prefs.setString(_pageAccount, b);
     // the library file keeps its name (so do its downloads' folder): noted, for signing in here again later
     await prefs.remove('$_libraryFileOf$a');
     if (to.db != _mainDb) await prefs.setString('$_libraryFileOf$b', to.db);
@@ -301,6 +369,20 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     state = AsyncData(acct.creds);
   }
 
+  /// The password was changed on another device: checks the new one with the server (the way it's reached now) and
+  /// keeps it. Throws a readable error when the server doesn't take it.
+  Future<void> newPassword(String pass) async {
+    final cur = state.value;
+    if (cur == null) return;
+    final c = SubsonicClient(Credentials(cur.server, cur.username, pass), via: ref.container.read(clientProvider)?.base);
+    try {
+      await c.ping();
+    } finally {
+      c.close();
+    }
+    if (identical(state.value, cur)) await passwordChanged(pass);
+  }
+
   /// Saves [a] as the server in use (throws [KeyringUnavailable] when the password store can't be used).
   Future<void> _remember(SavedAccount a) => _secure(() async {
     await _storage.write(key: 'server', value: a.server);
@@ -310,11 +392,11 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 
   /// Use another saved server: its own library copy, downloads, queue and pins come back.
   /// [beforeSwitch] stops playback first (the player lives in the UI layer).
-  Future<void> switchTo(SavedAccount a, {Future<void> Function()? beforeSwitch}) async {
+  Future<void> switchTo(SavedAccount a, {Future<void> Function()? beforeSwitch}) => _alone(() async {
     final cur = state.value;
     if (cur != null && cur.base == a.server && cur.username == a.user) return;
     await _switch(a, cur == null ? null : _idOf(cur), beforeSwitch);
-  }
+  });
 
   static String _idOf(Credentials c) => SavedAccount(c.base, c.username, '', '').id;
 
@@ -323,7 +405,8 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   Future<void> _switch(SavedAccount a, String? fromId, Future<void> Function()? beforeSwitch) async {
     await _remember(a); // first: a password store that can't be used stops it before anything changed
     await beforeSwitch?.call();
-    await _swapPrefs(fromId, a.id);
+    await _swapSettings(fromId, a.id);
+    if (!SafeStore.keeps) await prefs.setString(_pageAccount, a.id);
     final old = libraryDb;
     libraryDb = await LibraryDb.open(file: a.db);
     await old.close();
@@ -334,9 +417,20 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     }
   }
 
+  Future<void> _swapSettings(String? fromId, String toId) async {
+    final settings = ref.read(settingsProvider.notifier);
+    final mine = ref.read(settingsProvider).toJson();
+    await prefs.setString(_accountSettings, jsonEncode({for (final k in _accountSettingKeys) k: mine[k]}));
+    await _swapPrefs(fromId, toId);
+    final its = prefs.getString(_accountSettings);
+    if (its != null) settings.update((jsonDecode(its) as Map).cast<String, dynamic>());
+  }
+
   /// Signs out of this server. Another saved one, if any, takes its place. Its downloads stay on the device,
   /// in its own library file, for when you sign in to it again.
-  Future<void> signOut({Future<void> Function()? beforeSwitch}) async {
+  Future<void> signOut({Future<void> Function()? beforeSwitch}) => _alone(() => _signOut(beforeSwitch));
+
+  Future<void> _signOut(Future<void> Function()? beforeSwitch) async {
     final cur = state.value;
     final all = await savedAccounts();
     final rest = all.where((a) => cur == null || !(a.server == cur.base && a.user == cur.username)).toList();
@@ -352,6 +446,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     await _secure(_storage.deleteAll);
     await ref.read(dbProvider).clearLibrary();
     await forgetServerPrefs();
+    await prefs.remove(_pageAccount);
     // nothing of that server's (its downloads list and queue, pins, Jam...) carries on in memory: the next
     // server signed in to starts clean
     _rebuild();
@@ -375,6 +470,9 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 }
 
 const _mainDb = 'encore.db';
+
+/// The id of the account signed in to on a page that can't keep sign-ins (see [SafeStore]).
+const _pageAccount = 'pageAccount';
 
 /// `accountCard:<account id>`: what the account switcher shows about a saved account (data/accounts.dart).
 const accountCardKey = 'accountCard:';
@@ -400,6 +498,12 @@ final clientProvider = Provider<SubsonicClient?>((ref) {
     creds,
     via: wired ? UsbLinkNotifier.cableBase(creds) : (home ? ref.watch(localAddressProvider) : null),
   );
+  // (through the container: a request can end after this was built again)
+  final container = ref.container;
+  c.refused = () => container.read(loginRefusedProvider);
+  c.onRefused = () {
+    if (!container.read(loginRefusedProvider)) container.read(serverReachableProvider.notifier).check();
+  };
   ref.onDispose(c.close);
   return c;
 });

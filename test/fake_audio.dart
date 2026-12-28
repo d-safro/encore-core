@@ -1,8 +1,8 @@
 // A pretend sound system for tests of the player (playback/handler.dart): just_audio's players are real, what
 // they talk to is this. It plays nothing and only keeps what it was asked: which songs each player holds, where
 // it is, whether it plays and how loud. A test moves the playing song along by hand ([FakePlayer.at],
-// [FakePlayer.next]) and can make a player stop answering ([FakeAudio.stall]), like a stream at an address
-// that's gone.
+// [FakePlayer.next]), can make a player stop answering ([FakeAudio.stall]), like a stream at an address
+// that's gone, and can make songs fail ([FakePlayer.fail], [FakeAudio.broken]).
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -14,6 +14,15 @@ class FakeAudio extends JustAudioPlatform {
 
   /// How long every song is.
   Duration songLength = const Duration(minutes: 3);
+
+  /// Songs (their ids) that can't be played: a player that gets to one fails.
+  final broken = <String>{};
+
+  /// The addresses the queue's songs were last loaded from, in order.
+  List<Uri> addresses = [];
+
+  /// While set, new players wait for it to be done (the computer's take a moment to start).
+  Completer<void>? starting;
 
   final _stalled = <(bool blend, String what)>{};
 
@@ -48,6 +57,7 @@ class FakeAudio extends JustAudioPlatform {
 
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
+    await starting?.future;
     final p = FakePlayer(request.id, this);
     made.add(p);
     return p;
@@ -94,6 +104,8 @@ class FakePlayer extends AudioPlayerPlatform {
 
   final _waiting = <Completer<void>>[];
   Completer<void>? _playingUntil;
+  int? _errorCode;
+  String? _errorMessage;
 
   /// An answer from the platform: at once, or (stalled) when the test says so. A player stopped for good
   /// meanwhile then answers that it was cut off.
@@ -124,6 +136,8 @@ class FakePlayer extends AudioPlayerPlatform {
       icyMetadata: null,
       currentIndex: index,
       androidAudioSessionId: null,
+      errorCode: _errorCode,
+      errorMessage: _errorMessage,
     ));
   }
 
@@ -139,6 +153,17 @@ class FakePlayer extends AudioPlayerPlatform {
   void next() {
     index++;
     position = Duration.zero;
+    if (_audio.broken.contains(song)) return fail();
+    _emit();
+  }
+
+  /// The song it's on can't be played (any further). Said as the phone's player and the browser's do: an error
+  /// among the events (which just_audio drops), then an idle event that carries it.
+  void fail([String message = 'Source error']) {
+    _events.addError(PlatformException(code: '0', message: message));
+    _errorCode = 0;
+    _errorMessage = message;
+    state = ProcessingStateMessage.idle;
     _emit();
   }
 
@@ -170,9 +195,20 @@ class FakePlayer extends AudioPlayerPlatform {
     index = request.initialIndex ?? 0;
     position = request.initialPosition ?? Duration.zero;
     asked.add('load ${songs.join(' ')}');
+    if (songs.length > 1) {
+      _audio.addresses = [
+        for (final m in (request.audioSourceMessage as ConcatenatingAudioSourceMessage).children)
+          Uri.parse((m as UriAudioSourceMessage).uri),
+      ];
+    }
+    _errorCode = _errorMessage = null;
     state = ProcessingStateMessage.loading;
     _emit();
     await _reply('load');
+    if (_audio.broken.contains(song)) {
+      fail();
+      throw PlatformException(code: '0', message: 'Source error');
+    }
     state = ProcessingStateMessage.ready;
     _emit();
     return LoadResponse(duration: _audio.songLength);
@@ -204,7 +240,7 @@ class FakePlayer extends AudioPlayerPlatform {
     await _reply('seek');
     position = request.position ?? Duration.zero;
     index = request.index ?? index;
-    _emit();
+    _audio.broken.contains(song) ? fail() : _emit();
     return SeekResponse();
   }
 
@@ -265,7 +301,20 @@ class FakePlayer extends AudioPlayerPlatform {
     return DisposeResponse();
   }
 
-  // settings the tests don't look at
+  // settings the tests don't look at (the first three: the phone's equalizer and extra loudness)
+  @override
+  Future<AudioEffectSetEnabledResponse> audioEffectSetEnabled(AudioEffectSetEnabledRequest request) async =>
+      AudioEffectSetEnabledResponse();
+  @override
+  Future<AndroidLoudnessEnhancerSetTargetGainResponse> androidLoudnessEnhancerSetTargetGain(
+    AndroidLoudnessEnhancerSetTargetGainRequest request,
+  ) async => AndroidLoudnessEnhancerSetTargetGainResponse();
+  @override
+  Future<AndroidEqualizerGetParametersResponse> androidEqualizerGetParameters(
+    AndroidEqualizerGetParametersRequest request,
+  ) async => AndroidEqualizerGetParametersResponse(
+    parameters: AndroidEqualizerParametersMessage(minDecibels: -15, maxDecibels: 15, bands: []),
+  );
   @override
   Future<SetPitchResponse> setPitch(SetPitchRequest request) async => SetPitchResponse();
   @override

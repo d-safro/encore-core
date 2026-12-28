@@ -211,9 +211,14 @@ bool refusesPasswordChange(Object e) =>
     e is SubsonicException && RegExp(r'answered (501|404|410)\b').hasMatch(e.message);
 
 extension PasswordCalls on SubsonicClient {
-  /// Your new password ([password]). Sent in a form POST, hex-encoded, so it's in no address a proxy logs.
-  Future<void> changePassword(String password) => callPost('changePassword', {
-    'username': creds.username,
-    'password': 'enc:${utf8.encode(password).map((b) => b.toRadixString(16).padLeft(2, '0')).join()}',
-  });
+  /// Your new password ([password]), with the one you have now ([current]): being signed in isn't enough for Conductor
+  /// (servers that don't ask for it leave it alone). Sent in a form POST, hex-encoded, so it's in no address a proxy logs.
+  Future<void> changePassword(String password, {required String current}) {
+    String hex(String p) => 'enc:${utf8.encode(p).map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+    return callPost('changePassword', {
+      'username': creds.username,
+      'password': hex(password),
+      'currentPassword': hex(current),
+    });
+  }
 }

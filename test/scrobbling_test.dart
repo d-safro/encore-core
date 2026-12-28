@@ -22,6 +22,10 @@ void main() {
     expect(friendlyError(TimeoutException('slow')), startsWith('The server didn\'t answer in time'));
     expect(friendlyError(SubsonicException(40, 'Wrong username or password')), 'Wrong username or password');
     expect(friendlyError(Exception('Something odd')), 'Something odd');
+    // as Dart words a self-signed certificate; any other failure is about http:// or https:// as before
+    const refused = OSError('CERTIFICATE_VERIFY_FAILED: self signed certificate(handshake.cc:393)');
+    expect(friendlyError(const HandshakeException('Handshake error in client', refused)), contains('doesn\'t trust the server\'s security certificate'));
+    expect(friendlyError(const HandshakeException('Connection terminated')), contains('http:// or https://'));
   });
   test('reads what is linked', () {
     final s = Scrobbling.fromResponse({

@@ -156,7 +156,7 @@ class AccountScreen extends ConsumerWidget {
                   leading: const Icon(Icons.lock_outline_rounded),
                   title: const Text('Change password'),
                   subtitle: const Text('Your other devices ask for it again'),
-                  onTap: () => _changePassword(context, ref),
+                  onTap: () => changeMyPassword(context, ref),
                 ),
               if (can.downloads) const _DeleteDownloadsTile(),
               SectionTitle('Accounts on this $deviceWord'),
@@ -377,7 +377,8 @@ Future<void> signOutHere(BuildContext context, WidgetRef ref) async {
   await audioHandler.enterServer();
 }
 
-Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
+/// The password of the account in use: asks for the one now and the new one, and keeps the new one here too.
+Future<void> changeMyPassword(BuildContext context, WidgetRef ref) async {
   final creds = ref.read(accountProvider).value;
   final c = ref.read(clientProvider);
   if (creds == null || c == null) return;
@@ -430,7 +431,7 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
       _error = null;
     });
     try {
-      await widget.client.changePassword(_new.text);
+      await widget.client.changePassword(_new.text, current: _now.text);
     } catch (e) {
       if (refusesPasswordChange(e)) {
         final id = SavedAccount(widget.creds.base, widget.creds.username, '', '').id;

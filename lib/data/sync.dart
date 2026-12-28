@@ -188,6 +188,7 @@ class SyncNotifierService extends Notifier<DateTime?> {
   }
 
   void _look() {
+    if (ref.read(accountProvider.notifier).changing) return; // looked at again once it's done
     final live = ref.read(liveEventsProvider)?.healthy == true;
     if (live) _noteLocalChanges();
     if (syncShouldAsk(live: live, changedHere: _changedHere(), lastAsked: _askedAt)) syncNow();
@@ -228,12 +229,17 @@ class SyncNotifierService extends Notifier<DateTime?> {
       _again = true; // asked again meanwhile (an event): once more when this one's done
       return;
     }
+    // switched to another account while waiting for the server: what's here is that one's
+    bool left() => ref.read(accountProvider.notifier).changing || !identical(ref.read(clientProvider), c);
+    if (left()) return; // (the new account's client starts it again)
     _busy = true;
     try {
       _noteLocalChanges();
       final r = await c.call('syncGet');
+      if (left()) return;
       final values = ((r['sync'] as Map?)?['values'] as Map?)?.cast<String, dynamic>() ?? const {};
       for (final v in syncedValues) {
+        if (left()) return;
         final srv = (values[v.key] as Map?)?.cast<String, dynamic>();
         final local = v.read(ref);
         final localText = local == null ? null : jsonEncode(local);
@@ -244,6 +250,7 @@ class SyncNotifierService extends Notifier<DateTime?> {
         Future<void> send(String text) async {
           final at = DateTime.now().millisecondsSinceEpoch;
           final r = await c.call('syncSet', {'key': v.key, 'value': text, 'at': at, 'id': deviceId()});
+          if (left()) return;
           final kept = ((r['sync'] as Map?)?['value'] as Map?)?['at'];
           await _agreed(v.key, text, (kept as num?)?.toInt() ?? at);
         }
