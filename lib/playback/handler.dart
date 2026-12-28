@@ -15,6 +15,7 @@ import 'automix.dart';
 import 'autoplay.dart';
 import 'cast.dart';
 import 'dj.dart';
+import 'episode_places.dart';
 import 'upnp.dart';
 import 'skip.dart';
 import 'sound.dart';
@@ -1529,8 +1530,32 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   // ── Podcasts ──
   /// Play an episode (and [then] after it), from where you stopped last time.
   Future<void> playEpisode(PodcastEpisode e, {List<PodcastEpisode> then = const []}) async {
+    if (player.playing) _savePodcast(); // it may be the one playing (paused, its place was saved then)
+    var place = e;
+    final mine = episodePlaces()[e.id];
+    if (mine != null && mine.position != e.position) {
+      // heard here since: the page it was tapped on still has the place from when it loaded
+      final run = ++_episodeRun, gen = _queueGen;
+      final now = await _serverPlace(e.id);
+      if (run != _episodeRun || gen != _queueGen) return; // something else was picked meanwhile
+      place = now != null && serverPlaceWins(mine, now.position)
+          ? now
+          : PodcastEpisode(id: e.id, duration: e.duration, position: mine.position, played: mine.played);
+    }
     await playSongs([e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())]);
-    if (e.inProgress) await player.seek(Duration(milliseconds: e.position));
+    if (place.inProgress) await player.seek(Duration(milliseconds: place.position));
+  }
+
+  int _episodeRun = 0;
+
+  /// The episode as the server has it now, with your place (null: it can't say).
+  Future<PodcastEpisode?> _serverPlace(String id) async {
+    if (container.read(offlineProvider)) return null;
+    try {
+      return await container.read(clientProvider)?.podcastEpisode(id).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _savePodcast() async {
@@ -1543,22 +1568,30 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     final c = container.read(clientProvider);
     if (c == null || container.read(offlineProvider)) return;
-    _podSavedAt = DateTime.now();
+    final now = _podSavedAt = DateTime.now();
     final pos = player.position.inMilliseconds;
     final len = (player.duration ?? Duration(seconds: s.duration ?? 0)).inMilliseconds;
+    final played = len > 0 && pos >= len * 0.95;
+    if (played ? _podDone == s.id : pos <= 5000) return;
+    _podDone = played ? s.id : null;
+    final place = EpisodePlace(played ? 0 : pos, played: played, at: now.millisecondsSinceEpoch);
+    keepEpisodePlace(s.id, place);
+    await _sendPlace(c, s.id, place);
+  }
+
+  /// Tells the server your place in an episode.
+  Future<void> _sendPlace(SubsonicClient c, String id, EpisodePlace place) async {
     try {
-      if (len > 0 && pos >= len * 0.95) {
-        if (_podDone != s.id) {
-          _podDone = s.id;
-          await c.podcastProgress(s.id, played: true);
-          // remembered, so the phone's copy can go after a week (see cleanPlayedEpisodes)
-          final done = (jsonDecode(prefs.getString('podcastDone') ?? '{}') as Map).cast<String, dynamic>();
-          done[s.id] = DateTime.now().millisecondsSinceEpoch;
-          await prefs.setString('podcastDone', jsonEncode(done));
-        }
-      } else if (pos > 5000) {
-        await c.podcastProgress(s.id, positionMs: pos);
+      if (place.played) {
+        await c.podcastProgress(id, played: true);
+        // remembered, so the phone's copy can go after a week (see cleanPlayedEpisodes)
+        final done = (jsonDecode(prefs.getString('podcastDone') ?? '{}') as Map).cast<String, dynamic>();
+        done[id] = place.at;
+        await prefs.setString('podcastDone', jsonEncode(done));
+      } else {
+        await c.podcastProgress(id, positionMs: place.position);
       }
+      episodePlaceSent(id, place);
     } catch (_) {}
   }
 
