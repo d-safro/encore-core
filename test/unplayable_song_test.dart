@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:audio_service/audio_service.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
+import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart' show UriAudioSource;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -108,6 +110,27 @@ class _App {
     await wait(30);
     container.dispose();
   }
+}
+
+/// Audiobookshelf 3 with a book of three 3-minute files: they're at addresses in the listening session.
+class _Books {
+  final sessions = <String>{};
+  int opened = 0, answersAfter = 0; // seconds
+  late final client = MockClient((r) async {
+    await Future<void>.delayed(Duration(seconds: answersAfter));
+    final p = r.url.pathSegments;
+    if (p.last == 'play') {
+      sessions.add('s${++opened}');
+      return http.Response(jsonEncode({
+        'id': 's$opened',
+        'currentTime': 230,
+        'audioTracks': [
+          for (var i = 1; i <= 3; i++) {'index': i, 'startOffset': (i - 1) * 180, 'duration': 180, 'contentUrl': '/api/items/b1/file/$i'},
+        ],
+      }), 200);
+    }
+    return http.Response('', sessions.contains(p[2]) ? 200 : 404); // /api/session/<id>/sync or close
+  });
 }
 
 void main() {
@@ -262,6 +285,93 @@ void main() {
     expect(a.playing, isFalse);
     expect(a.notices, ['Couldn\'t play "Dune (1/3)"']);
     await a.close();
+  });
+
+  group('a file of an audiobook fails because Audiobookshelf no longer has its session:', () {
+    late _Books books;
+    late _App a;
+    setUp(() async {
+      books = _Books();
+      final was = absClientFor;
+      absClientFor = (x) => AbsClient(x, client: books.client);
+      addTearDown(() => absClientFor = was);
+      a = _App(audio);
+      // its second file of three, at 0:50
+      await a.now(() => listen(
+        const AbsAccount('https://books.test', 'jwt', user: 'me', refresh: 'r'),
+        const Book(id: 'b1', title: 'Dune', duration: 540, position: 230),
+        play: (songs, i, at) async {
+          await a.player.playSongs(songs, index: i);
+          await a.player.seek(at);
+        },
+      ));
+      await a.wait(2);
+      expect(a.showing, 'ab-b1-1');
+      expect(audio.heard, 'main:2');
+      expect(audio.addresses[1].path, '/public/session/s1/track/2');
+      a.states.clear();
+      books.sessions.clear();
+    });
+    tearDown(() async {
+      a._do(stopListening);
+      await a.close();
+    });
+
+    test('it goes on from a new session, where it was', () async {
+      await a.now(() => audio.main.at(const Duration(seconds: 90)));
+      await a.now(() => audio.main.fail());
+      await a.wait(5);
+      expect(audio.heard, 'main:2');
+      expect(a.showing, 'ab-b1-1');
+      expect(audio.main.songs, ['1', '2', '3']);
+      expect(
+        [for (final s in a.player.player.audioSources) (s as UriAudioSource).uri.path],
+        [for (var i = 1; i <= 3; i++) '/public/session/s2/track/$i'],
+      );
+      expect(audio.main.position.inSeconds, inInclusiveRange(89, 96));
+      expect(a.notices, isEmpty);
+      expect(a.states, isNot(contains((true, AudioProcessingState.idle))));
+    });
+
+    test('and when the file is what is wrong, it stops there and says so', () async {
+      audio.broken.add('2');
+      await a.now(() => audio.main.fail());
+      await a.wait(5);
+      expect(a.showing, 'ab-b1-1');
+      expect(a.playing, isFalse);
+      expect(a.notices, ['Couldn\'t play "Dune (2/3)"']);
+      expect(books.opened, 2);
+    });
+
+    test('paused while Audiobookshelf is being asked: it stays paused, and Play goes on in the new session', () async {
+      books.answersAfter = 2;
+      await a.now(() => audio.main.at(const Duration(seconds: 90)));
+      await a.now(() => audio.main.fail());
+      await a.wait(1);
+      await a.now(() => a.player.pause());
+      await a.wait(10);
+      expect(audio.heard, '');
+      expect(a.playing, isFalse);
+      expect(a.notices, isEmpty);
+      await a.now(() => a.player.play());
+      await a.wait(2);
+      expect(audio.heard, 'main:2');
+      expect(audio.addresses[1].path, '/public/session/s2/track/2');
+      expect(audio.main.position.inSeconds, inInclusiveRange(89, 95));
+    });
+
+    test('music is played while Audiobookshelf is being asked: that plays on, undisturbed', () async {
+      books.answersAfter = 2;
+      await a.now(() => audio.main.fail());
+      await a.wait(1);
+      await a.playSecond();
+      final asked = audio.main.asked.length;
+      await a.wait(12);
+      expect(audio.heard, 'main:s2');
+      expect(a.showing, 's2');
+      expect(a.notices, isEmpty);
+      expect(audio.main.asked.skip(asked), isEmpty);
+    });
   });
 
   test('songs before it are taken out of the queue while the server is being asked: the right one plays next', () async {

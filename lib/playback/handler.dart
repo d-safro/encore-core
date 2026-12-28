@@ -244,7 +244,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     container.listen(downloadsProvider.select((d) => d.files.length), (prev, next) {
       if (next > (prev ?? 0)) useDownloadedFiles();
     });
-    onBookAddresses = refreshStreams; // an audiobook's files are at a new address on Audiobookshelf
+    // an audiobook's files are at a new address on Audiobookshelf (it may have been left for music meanwhile)
+    onBookAddresses = () async {
+      if (_songs.any((s) => isAudiobookId(s.id))) await refreshStreams();
+    };
     // a USB cable to the server's computer plugged in or out: queued songs stream the new way
     container.listen(clientProvider.select((c) => c?.base), (prev, next) {
       if (prev != null && next != null && prev != next) refreshStreams();
@@ -1487,7 +1490,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final cur = player.currentIndex;
     _rearranging = true;
     try {
-      for (var i = 0; i < _songs.length; i++) {
+      for (final i in _entries(cur)) {
         final s = _songs[i];
         if (!files.containsKey(s.id) || _onPhone.contains(s.id) || (i == cur && !includeCurrent)) continue;
         final wasPlaying = i == cur && player.playing;
@@ -1506,6 +1509,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
   }
 
+  /// The queue's entries in the order to set them up again. After a song failed as it played, that one ([cur]) is the last:
+  /// the player loads the queue as it is as soon as that one is there, and changes to it meanwhile went wrong (the next
+  /// entry was left out, and the rest then played under the wrong names).
+  List<int> _entries(int? cur) {
+    final last = player.playing && !_loading && player.processingState == ProcessingState.idle ? cur : null;
+    return [for (var i = 0; i < _songs.length; i++) if (i != last) i, if (last != null && last < _songs.length) last];
+  }
+
   /// The way to the server changed (a USB cable plugged in or out): songs queued to stream are set up again
   /// with the new address. The playing one carries on from where it is (unplugged, its old address is gone).
   Future<void> refreshStreams() async {
@@ -1519,7 +1530,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     const limit = Duration(seconds: 15);
     _rearranging = true;
     try {
-      for (var i = 0; i < _songs.length; i++) {
+      for (final i in _entries(cur)) {
         final s = _songs[i];
         if (_onPhone.contains(s.id)) continue; // plays from the phone either way
         final wasPlaying = i == cur && player.playing;
