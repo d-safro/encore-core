@@ -57,9 +57,10 @@ void main() {
   }
 
   /// The app opens on a network that's told after [after] ms (null: never).
-  EncoreAudioHandler open(ConnectivityResult network, {int? after = 50}) => time.run((_) {
+  /// With [signedIn] false it opens on the sign-in page.
+  EncoreAudioHandler open(ConnectivityResult network, {int? after = 50, bool signedIn = true}) => time.run((_) {
     final container = ProviderContainer(overrides: [
-      clientProvider.overrideWith((ref) => SubsonicClient(
+      clientProvider.overrideWith((ref) => !signedIn ? null : SubsonicClient(
         const Credentials('https://music.test', 'me', 'pw'),
         httpClient: MockClient((_) async => http.Response(jsonEncode({'subsonic-response': {'status': 'ok'}}), 200)),
       )),
@@ -118,6 +119,12 @@ void main() {
     await wait(300);
     time.run((_) => h.saveNow()); // as when quitting, or swiped away
     await wait(100);
+    expect(saved(), (3, 1, 10000));
+  });
+
+  test("on the sign-in page (a browser that can't keep the sign-in): the queue from last time stays for after it", () async {
+    open(ConnectivityResult.wifi, signedIn: false);
+    await wait(7000); // while you type
     expect(saved(), (3, 1, 10000));
   });
 

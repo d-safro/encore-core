@@ -2532,11 +2532,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Remember the queue and position now (before quitting).
   Future<void> saveNow() => _saveQueue();
 
-  /// The queue from last time isn't back yet: what's saved is still the real one.
+  /// The queue from last time isn't back yet: what's saved is still the real one. (So it is on the sign-in page of a
+  /// browser that can't keep the sign-in: it comes back once you've signed in again, see SafeStore.)
   bool _restoring = false;
 
   Future<void> _saveQueue() async {
-    if (_restoring && _songs.isEmpty) return;
+    if (_songs.isEmpty && (_restoring || container.read(clientProvider) == null)) return;
     // a queue that couldn't load (no server at start-up, not downloaded): its place stays as it was
     final i = _held ? _restoredIndex : player.currentIndex ?? 0;
     final pos = _held ? _restoredPosition.inMilliseconds : player.position.inMilliseconds;
