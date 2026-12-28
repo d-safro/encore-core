@@ -1634,7 +1634,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           : PodcastEpisode(id: e.id, duration: e.duration, position: mine.position, played: mine.played);
     }
     await playSongs([e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())]);
-    if (place.inProgress) await player.seek(Duration(milliseconds: place.position));
+    // (only this episode: when it won't play, what's after it in the queue does, and that has its own place)
+    if (!place.inProgress || currentSong?.id != e.id) return;
+    final at = Duration(milliseconds: place.position);
+    if (_held) {
+      _restoredPosition = at; // nothing loaded: Play tries again, from there
+    } else {
+      await player.seek(at);
+    }
   }
 
   int _episodeRun = 0;

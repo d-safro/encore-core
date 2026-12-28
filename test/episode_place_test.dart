@@ -179,6 +179,27 @@ void main() {
     });
   });
 
+  test('an episode that won\'t play: the one after it isn\'t started at the other\'s place', () async {
+    audio.broken.add('pe-9');
+    server['pe-9'] = (0, false);
+    await now(() => player.playEpisode(listed('pe-9', at: _min * 20), then: [listed('pe-2')]));
+    await wait(2);
+    expect(player.currentSong!.id, 'pe-2');
+    expect(main().position.inMinutes, 0);
+  });
+
+  test('an episode that won\'t play at all: Play tries it again from where you stopped', () async {
+    audio.broken.add('pe-9');
+    server['pe-9'] = (0, false);
+    await now(() => player.playEpisode(listed('pe-9', at: _min * 20)));
+    await wait(2);
+    expect(audio.heard, '');
+    audio.broken.clear();
+    await now(() => player.play());
+    expect(main().song, 'pe-9');
+    expect(main().position.inMinutes, 20);
+  });
+
   group('a downloaded episode heard while the server is away', () {
     test('its place, and one heard to the end, reach the server when it\'s back', () async {
       await away(true);
