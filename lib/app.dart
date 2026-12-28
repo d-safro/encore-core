@@ -80,6 +80,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (s && atLogin) return '/home';
       return null;
     },
+    // an address that isn't a page of the app (Android can pass on a file's, opened with Encore): Home when the
+    // app starts there, else it stays on the page it's on
+    onException: (_, _, router) {
+      if (router.routerDelegate.currentConfiguration.isEmpty) router.go('/home');
+    },
     routes: [
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       GoRoute(

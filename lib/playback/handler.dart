@@ -2850,6 +2850,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           if (playing) MediaControl.pause else MediaControl.play,
           MediaControl.skipToNext,
           MediaControl.custom(
+            // (the full heart also tells a paired watch that the song is liked: the phone app's WearRemoteService)
             androidIcon: starred ? 'drawable/ic_heart_filled' : 'drawable/ic_heart',
             label: starred ? 'Unlike' : 'Like',
             name: 'toggleStar',
