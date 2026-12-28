@@ -2397,9 +2397,23 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (_songs.isEmpty) await _restoreQueue();
   }
 
+  /// Done once it's known which network this is. The songs' addresses are made for it (the streaming quality), and
+  /// at start-up it isn't known yet: that counted as mobile data. Without an answer it's not waited for long.
+  late final Future<void> _networkKnown = () async {
+    final known = Completer<void>();
+    // (stays listened to, which is also what keeps the answer up to date)
+    container.listen(connectivityProvider, (_, r) {
+      if ((r.hasValue || r.hasError) && !known.isCompleted) known.complete();
+    }, fireImmediately: true);
+    await known.future.timeout(const Duration(seconds: 2), onTimeout: () {});
+  }();
+
   Future<void> _restoreQueue() async {
     final raw = prefs.getString('queue');
     if (raw == null || container.read(clientProvider) == null) return;
+    final gen = _queueGen;
+    await _networkKnown;
+    if (gen != _queueGen || _songs.isNotEmpty) return; // something else plays already
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
       final songs = (j['songs'] as List).map((e) => Song.fromJson((e as Map).cast<String, dynamic>())).toList();
