@@ -62,6 +62,10 @@ String friendlyError(Object e) {
   }
   if (e is TimeoutException) return 'The server didn\'t answer in time. Check the address and your connection.';
   if (e is HandshakeException || e is TlsException) {
+    if ('$e'.contains('CERTIFICATE_VERIFY_FAILED')) {
+      return 'This $deviceWord doesn\'t trust the server\'s security certificate: it\'s self-made, out of date or for '
+          'another address.${isDesktop ? ' If you made it yourself, add it to the ones this computer trusts.' : ''}';
+    }
     return 'The secure connection failed: check whether the address starts with http:// or https://.';
   }
   if (e is http.ClientException) return 'Couldn\'t connect: ${e.message}';

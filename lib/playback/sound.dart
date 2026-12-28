@@ -45,6 +45,9 @@ abstract class DesktopSound {
   /// How loud the sound is right now: (peak, average) in dB below full scale (0 is as loud as it gets, -120
   /// is silence), measured over the last few hundredths of a second. Null when nothing plays.
   Future<(double, double)?> level() async => null;
+
+  /// Why this computer can't do a sound effect ('pitch' or 'skipSilence'), in plain words; null when it can.
+  String? effectMissing(String effect) => null;
 }
 
 class NoDesktopSound extends DesktopSound {
@@ -84,6 +87,7 @@ String get desktopDevice => encoreHost.sound.device;
 Future<void> setDesktopDevice(String id) => encoreHost.sound.setDevice(id);
 (String, String) desktopOutput() => encoreHost.sound.output();
 Future<void> openKdeSettings(String which) => encoreHost.sound.openSettings(which);
+String? desktopEffectMissing(String effect) => encoreHost.sound.effectMissing(effect);
 
 // ── Shared with the desktop app (from its desktop_audio.dart) ──
 

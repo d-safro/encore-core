@@ -2,6 +2,7 @@
 // player (playback/handler.dart) on a pretend sound system (fake_audio.dart) and pretend time, and listen to
 // what comes out: outside a blend it's one song, from the main player, whatever goes wrong meanwhile (a stream
 // that stops answering after the server's address changed, a skip in the middle of a blend, a new queue).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:encore_core/core/settings.dart';
@@ -164,6 +165,34 @@ void main() {
     prefs = await SharedPreferences.getInstance();
     JustAudioPlatform.instance = audio = FakeAudio();
   });
+
+  // The way to the server is found out at start-up (home or away, a USB cable), while the queue of last time is
+  // still being loaded.
+  for (final playerIsThere in [false, true]) {
+    test('the queue of last time keeps its place when the address changes as it loads '
+        '(${playerIsThere ? 'the player is loading it' : 'the player is still starting'})', () async {
+      await prefs.setString('queue', jsonEncode({
+        'songs': [for (final s in _App.songs(3)) s.toJson()],
+        'index': 1,
+        'position': 42000,
+      }));
+      final starting = audio.starting = Completer<void>();
+      audio.stall('load');
+      final a = await _App.start(audio);
+      if (playerIsThere) await a.now(starting.complete);
+      await a.now(() => a.container.read(_address.notifier).changeTo('http://home.test'));
+      await a.wait(0.5);
+      if (!playerIsThere) await a.now(starting.complete);
+      await a.now(audio.answer);
+      await a.wait(0.5);
+      expect(a.showing, 's2');
+      expect(a.player.player.position, around(42));
+      await a.now(a.player.play);
+      expect(audio.heard, 'main:s2');
+      expect(a.main.position, around(42));
+      await a.close();
+    });
+  }
 
   group('a crossfade', () {
     test('blends the two songs, then the main player carries the next one on alone', () async {
