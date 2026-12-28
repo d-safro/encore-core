@@ -104,6 +104,8 @@ const _perServerKeys = {
   'playlistCovers', 'followedArtists', 'releaseCache', 'releaseSeen', 'showsCache', 'showsPrefs',
   'remoteDone', // the last remote command done, as that server numbers them (data/devices.dart)
   'playlistTransitions', // that server's playlists (and synced through it: see data/sync.dart)
+  'notForMe', // yours, not the device's (playback/not_for_me.dart; synced too)
+  _accountSettings,
 };
 bool _perServer(String k) =>
     !k.contains('@') &&
@@ -114,9 +116,26 @@ bool _perServer(String k) =>
         k.startsWith('syncAt:') ||
         k.startsWith('syncSeen'));
 
+/// The settings (core/settings.dart) that are synced to your account (data/sync.dart), so they're the account's and
+/// not the device's: Home's sections and the skip buttons. Put aside under this key when you switch.
+const _accountSettings = 'accountSettings';
+const _accountSettingKeys = ['homeSections', 'skipBack', 'skipForward', 'skipButtons'];
+
+/// "Not for me" was one list for every account on the device until this is set: see [_swapPrefs].
+const _ownNotForMe = 'ownNotForMe';
+
 /// Puts the current server's settings aside under [fromId] (null: signed out of it, so they go) and brings
 /// back [toId]'s.
 Future<void> _swapPrefs(String? fromId, String toId) async {
+  if (prefs.getBool(_ownNotForMe) != true) {
+    // the accounts used here before start with the list they shared; not those whose server keeps theirs (sync)
+    final shared = prefs.getString('notForMe');
+    final used = {for (final k in prefs.getKeys()) if (k.contains('@')) k.substring(k.lastIndexOf('@') + 1)};
+    for (final id in used.where((id) => shared != null && !prefs.containsKey('syncLast:homeSections@$id'))) {
+      await prefs.setString('notForMe@$id', shared!);
+    }
+    await prefs.setBool(_ownNotForMe, true);
+  }
   for (final k in prefs.getKeys().where(_perServer).toList()) {
     if (fromId != null) await _put('$k@$fromId', prefs.get(k));
     await prefs.remove(k);
@@ -125,6 +144,16 @@ Future<void> _swapPrefs(String? fromId, String toId) async {
   for (final k in prefs.getKeys().where((k) => k.endsWith(suffix)).toList()) {
     await _put(k.substring(0, k.length - suffix.length), prefs.get(k));
     await prefs.remove(k);
+  }
+  // nothing of its own here for these: what was once agreed with its server isn't what this device has now, so it's
+  // asked as the first time (else the other account's values would look like a change made here, and be sent)
+  for (final v in [
+    if (!prefs.containsKey('notForMe')) 'notForMe',
+    if (!prefs.containsKey(_accountSettings)) ...['homeSections', 'playerSkip'],
+  ]) {
+    for (final mark in const ['syncLast', 'syncAt', 'syncSeen', 'syncSeenAt']) {
+      await prefs.remove('$mark:$v');
+    }
   }
 }
 
@@ -170,6 +199,9 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   }
 
   bool _changing = false;
+
+  /// An account change is under way: the settings may be one account's and [state] still the other's.
+  bool get changing => _changing;
 
   /// One account change at a time: each puts the settings, the library file and the password of the account in use
   /// aside, so two at once (a double tap in the switcher) filed one account's under the other. A second one meanwhile
@@ -354,7 +386,12 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   Future<void> _switch(SavedAccount a, String? fromId, Future<void> Function()? beforeSwitch) async {
     await _remember(a); // first: a password store that can't be used stops it before anything changed
     await beforeSwitch?.call();
+    final settings = ref.read(settingsProvider.notifier);
+    final mine = ref.read(settingsProvider).toJson();
+    await prefs.setString(_accountSettings, jsonEncode({for (final k in _accountSettingKeys) k: mine[k]}));
     await _swapPrefs(fromId, a.id);
+    final its = prefs.getString(_accountSettings);
+    if (its != null) settings.update((jsonDecode(its) as Map).cast<String, dynamic>());
     final old = libraryDb;
     libraryDb = await LibraryDb.open(file: a.db);
     await old.close();
