@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -90,7 +91,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (item == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('Nothing playing')),
+        body: const EmptyState(
+          Icons.music_off_outlined,
+          'Nothing playing',
+          hint: 'Play a song, an album or a playlist and it shows here.',
+          scrolls: true,
+        ),
       );
     }
     final look = AppLook.of(context);
@@ -749,25 +755,47 @@ class _BottomRow extends ConsumerWidget {
           // where the sound plays takes the room the four buttons leave, and its name ends in "…" there (a long
           // headphone name on a narrow phone, or large text, pushed Queue off the edge)
           Flexible(
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant,
-              ),
-              onPressed: () => showSoundPanel(context, ref),
-              icon: Icon(switch (output?.$2) {
-                'bluetooth' => Icons.bluetooth_audio_rounded,
-                'headphones' => Icons.headphones_rounded,
-                'tv' => Icons.tv_rounded,
-                _ => Icons.speaker_rounded,
-              }, size: 20),
-              label: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  output?.$1 ?? (isWeb ? 'This browser' : (isDesktop ? 'This computer' : 'This phone')),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final name = output?.$1 ?? (isWeb ? 'This browser' : (isDesktop ? 'This computer' : 'This phone'));
+                final colour = output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant;
+                final icon = Icon(switch (output?.$2) {
+                  'bluetooth' => Icons.bluetooth_audio_rounded,
+                  'headphones' => Icons.headphones_rounded,
+                  'tv' => Icons.tv_rounded,
+                  _ => Icons.speaker_rounded,
+                }, size: 20);
+                // Room for only a few letters of the name (a small phone with large text showed "This…"): the
+                // icon alone says more, and the name is what it's called to a screen reader and on a long press.
+                final style = Theme.of(context).textTheme.labelLarge;
+                final p = TextPainter(
+                  text: TextSpan(text: name, style: style),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout();
+                final wanted = p.width, letter = p.height * 0.55;
+                p.dispose();
+                const around = 52.0; // the button's padding, its icon and the gap after it
+                if (box.maxWidth - around < math.min(wanted, letter * 7)) {
+                  return IconButton(
+                    key: const ValueKey('output-icon'),
+                    tooltip: 'Playing on $name',
+                    color: colour,
+                    icon: icon,
+                    onPressed: () => showSoundPanel(context, ref),
+                  );
+                }
+                return TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: colour),
+                  onPressed: () => showSoundPanel(context, ref),
+                  icon: icon,
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 150),
+                    child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                );
+              },
             ),
           ),
           Row(
@@ -1382,6 +1410,12 @@ class QueueScreen extends ConsumerWidget {
     final songs = audioHandler.songs;
     final online = ref.watch(repoProvider).online;
     final remaining = songs.skip(current).fold<int>(0, (n, s) => n + (s.duration ?? 0));
+    // Next in queue: the songs you added yourself, right after the playing one (rows current+1 to queuedEnd-1)
+    var queuedEnd = current + 1;
+    while (queuedEnd < songs.length && audioHandler.isQueued(songs[queuedEnd].id)) {
+      queuedEnd++;
+    }
+    final hasQueued = queuedEnd > current + 1;
     // the whole window on a desktop: the buttons go in the column with the songs, not at the window's far edge
     final inColumn = isDesktop && !embedded;
     final actions = <Widget>[
@@ -1417,7 +1451,7 @@ class QueueScreen extends ConsumerWidget {
         centerTitle: embedded ? true : null,
         toolbarHeight: embedded ? 60 : null,
         titleTextStyle: embedded ? Theme.of(context).textTheme.titleSmall : null,
-        title: Text('Queue · ${nSongs(songs.length)}'),
+        title: PageTitle('Queue · ${nSongs(songs.length)}', short: 'Queue'),
         actions: inColumn ? null : actions,
       ),
       // the whole window (the full-screen player's Queue on a desktop): a readable column, not rows 1,500 px wide
@@ -1457,9 +1491,14 @@ class QueueScreen extends ConsumerWidget {
               },
               itemBuilder: (_, i) {
                 final s = songs[i];
-                // autoplay's songs come under their own heading, apart from what you chose
+                // autoplay's songs come under their own heading, apart from what you chose; the songs you added
+                // yourself under Next in queue, and the rest of what's playing under Next from …
                 final auto = audioHandler.isAutoplay(s.id);
-                final heading = auto && (i == 0 || !audioHandler.isAutoplay(songs[i - 1].id));
+                final headings = <Widget>[
+                  if (hasQueued && i == current + 1) const _NextInQueueHeading(),
+                  if (hasQueued && i == queuedEnd && !auto) const _NextFromHeading(),
+                  if (auto && (i == 0 || !audioHandler.isAutoplay(songs[i - 1].id))) _AutoplayHeading(dim: i < current),
+                ];
                 final tile = Dismissible(
                   key: ValueKey('q-$i-${s.id}'),
                   direction: DismissDirection.endToStart,
@@ -1492,11 +1531,11 @@ class QueueScreen extends ConsumerWidget {
                     ),
                   ),
                 );
-                if (!heading) return tile;
+                if (headings.isEmpty) return tile;
                 return Column(
                   key: ValueKey('qh-$i-${s.id}'),
                   mainAxisSize: MainAxisSize.min,
-                  children: [_AutoplayHeading(dim: i < current), tile],
+                  children: [...headings, tile],
                 );
               },
             ),
@@ -1512,6 +1551,60 @@ class QueueScreen extends ConsumerWidget {
 String autoplayLabel() {
   final seed = audioHandler.autoplaySeed;
   return seed == null ? 'Autoplay' : 'Autoplay · Songs like ${seed.title}';
+}
+
+/// The heading over the songs you added yourself (Play next, Add to queue), with a way to clear just them.
+class _NextInQueueHeading extends StatelessWidget {
+  const _NextInQueueHeading();
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
+      child: Row(
+        children: [
+          Icon(Icons.queue_music, size: 18, color: cs.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Next in queue', style: t.titleSmall)),
+          // only these songs (the bar's Clear empties the whole queue and stops)
+          Tooltip(
+            message: 'Take out the songs you added',
+            child: TextButton(onPressed: () => audioHandler.clearQueued(), child: const Text('Clear')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The heading over the rest of what's playing, after the songs you added: "Next from" the album or playlist.
+class _NextFromHeading extends StatelessWidget {
+  const _NextFromHeading();
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final radio = audioHandler.radioSeed;
+    final name = radio != null ? 'Song radio · ${radio.title}' : audioHandler.playContext?.name ?? '';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      child: Row(
+        children: [
+          Icon(Icons.album_outlined, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              name.isEmpty ? 'Next up' : 'Next from $name',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.titleSmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The heading over autoplay's songs in the queue.

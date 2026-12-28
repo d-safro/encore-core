@@ -1136,23 +1136,27 @@ class RadioScreen extends ConsumerWidget {
             )
           : null,
       body: AsyncView(ref.watch(radiosProvider), (List<InternetRadio> list) {
+        if (list.isEmpty) {
+          // (the phone's Add station is the button at the bottom of the page)
+          return EmptyState(
+            Icons.cell_tower_rounded,
+            'No radio stations yet',
+            hint: !online
+                ? "Can't reach your server. Your stations are kept there."
+                : isDesktop
+                ? 'Find a station by name, or paste its address.'
+                : 'Tap Add station to find one by name, or paste its address.',
+            action: online && isDesktop
+                ? FilledButton.tonalIcon(
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: const Text('Add station'),
+                    onPressed: add,
+                  )
+                : null,
+            scrolls: true,
+          );
+        }
         if (isDesktop) {
-          if (list.isEmpty) {
-            return EmptyState(
-              Icons.cell_tower_rounded,
-              'No radio stations yet',
-              hint: online
-                  ? 'Find a station by name, or paste its address.'
-                  : "Can't reach your server. Your stations are kept there.",
-              action: online
-                  ? FilledButton.tonalIcon(
-                      icon: const Icon(Icons.add_rounded, size: 20),
-                      label: const Text('Add station'),
-                      onPressed: add,
-                    )
-                  : null,
-            );
-          }
           // the stations side by side as cards: one a row put the name at one edge of a wide window and its
           // menu at the other
           return GridView.builder(
@@ -1173,17 +1177,6 @@ class RadioScreen extends ConsumerWidget {
             },
           );
         }
-        if (list.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(32),
-              child: Text(
-                'No radio stations yet. ${isDesktop ? 'Click' : 'Tap'} Add station to find one or paste its address.',
-                textAlign: TextAlign.center,
-              ),
-            ),
-          );
-        }
         return RefreshIndicator(
           onRefresh: () async => ref.invalidate(radiosProvider),
           child: ListView(
@@ -1199,7 +1192,7 @@ class RadioScreen extends ConsumerWidget {
                         : null,
                   ),
                   subtitle: Text(
-                    r.homePageUrl.isNotEmpty ? r.homePageUrl : r.streamUrl,
+                    tidyAddress(r.homePageUrl.isNotEmpty ? r.homePageUrl : r.streamUrl),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1465,7 +1458,9 @@ class _AddStationScreenState extends ConsumerState<AddStationScreen> {
                 }
                 if (snap.hasError) return Center(child: Text('${snap.error}'));
                 final list = snap.data ?? const <RadioBrowserStation>[];
-                if (list.isEmpty) return const Center(child: Text('No stations found'));
+                if (list.isEmpty) {
+                  return const EmptyState(Icons.search_off_rounded, 'No stations found', hint: 'Try other words.', scrolls: true);
+                }
                 return ListView(
                   children: [
                     Padding(

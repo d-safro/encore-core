@@ -112,7 +112,6 @@ class JamNotifier extends Notifier<JamState> {
 
   bool get _live => ref.read(liveEventsProvider)?.healthy == true;
   final addedBy = <String, String>{}; // song id -> guest name
-  final _guestAdds = <String>[]; // songs guests added, in order (they play after each other)
 
   @override
   JamState build() {
@@ -126,7 +125,6 @@ class JamNotifier extends Notifier<JamState> {
       _token = null;
       _ack = 0;
       addedBy.clear();
-      _guestAdds.clear();
       friendsListening = false;
     });
     final listen = prefs.getBool('jamListen') ?? true;
@@ -269,7 +267,6 @@ class JamNotifier extends Notifier<JamState> {
     _stopLoops();
     _token = null;
     addedBy.clear();
-    _guestAdds.clear();
     prefs.remove('jamToken');
     prefs.remove('jamUrl');
     friendsListening = false;
@@ -444,15 +441,8 @@ class JamNotifier extends Notifier<JamState> {
         final songs = await ref.read(repoProvider).resolveSongs([id]);
         if (songs.isEmpty) return;
         if (by.isNotEmpty) addedBy[id] = by;
-        // after the playing song and after songs guests added before (still to come), like Spotify Jam
-        final q = audioHandler.songs;
-        var at = cur + 1;
-        for (var i = cur + 1; i < q.length; i++) {
-          if (_guestAdds.contains(q[i].id)) at = i + 1;
-        }
-        _guestAdds.add(id);
-        if (_guestAdds.length > 500) _guestAdds.removeAt(0);
-        await audioHandler.insertSongs(at, songs);
+        // into Next in queue, after the songs added before (by guests or by you) still to come, like Spotify Jam
+        await audioHandler.addLast(songs);
         if (!audioHandler.player.playing && audioHandler.songs.length == 1) await audioHandler.play();
       case 'move':
         final from = _find(id, (cmd['from'] as num?)?.toInt() ?? -1);
