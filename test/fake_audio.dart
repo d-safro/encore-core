@@ -15,6 +15,9 @@ class FakeAudio extends JustAudioPlatform {
   /// How long every song is.
   Duration songLength = const Duration(minutes: 3);
 
+  /// While set, new players wait for it to be done (the computer's take a moment to start).
+  Completer<void>? starting;
+
   final _stalled = <(bool blend, String what)>{};
 
   /// From now on the main player's (or, with [blend], the crossfade's second player's) requests of this kind
@@ -48,6 +51,7 @@ class FakeAudio extends JustAudioPlatform {
 
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
+    await starting?.future;
     final p = FakePlayer(request.id, this);
     made.add(p);
     return p;

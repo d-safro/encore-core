@@ -1202,6 +1202,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     for (var i = index, tries = 0; i < list.length && tries < 6; i++) {
       if (offline && !_onDevice(list[i])) continue; // can't stream it: don't even try
       tries++;
+      _restoredIndex = i; // where it is until it's loaded: the player still says song 1, 0:00 (or the old queue's)
+      _restoredPosition = i == index ? position ?? Duration.zero : Duration.zero;
       try {
         await player.setAudioSources(
           list.map(_source).toList(),
@@ -1419,8 +1421,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> refreshStreams() async {
     // a blend can't carry on across it: its song changes are ignored while the queue is rebuilt (_rearranging)
     _cancelFade();
-    final cur = player.currentIndex;
-    final pos = player.position;
+    // (while a queue is being loaded, as at start-up, the player doesn't say its place yet)
+    final cur = _loading ? _restoredIndex : player.currentIndex;
+    final pos = _loading ? _restoredPosition : player.position;
     // a step that never returns (the playing stream is at the old address) mustn't leave the player deaf to
     // song changes for good: they're ignored for as long as this runs. Without an answer it stops there
     const limit = Duration(seconds: 15);
