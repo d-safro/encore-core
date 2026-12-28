@@ -99,6 +99,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   // ── Autoplay (see autoplay.dart): when what you chose runs out, songs like it keep coming ──
   final Set<String> _autoplay = {}; // queue songs autoplay added (not what you chose)
   bool isAutoplay(String id) => _autoplay.contains(id);
+
+  // ── Next in queue: the songs you put in the queue yourself (Play next, Add to queue), like Spotify's ──
+  // They wait right after the playing song, ahead of the rest of the album or playlist, in the order you
+  // added them (Play next puts one at the top of them). One leaves this list when it starts playing.
+  final Set<String> _queued = {};
+  bool isQueued(String id) => _queued.contains(id);
+
+  /// Where the songs you added stop: the place after the last of them (right after the playing song when
+  /// there are none). Add to queue puts songs here.
+  int get _queuedEnd => _queuedEndAfter(_at ?? -1);
+
+  int _queuedEndAfter(int at) {
+    var k = at + 1;
+    while (k < _songs.length && _queued.contains(_songs[k].id)) {
+      k++;
+    }
+    return k;
+  }
   Song? autoplaySeed; // the song the latest autoplay songs are like, for "Songs like …"
   bool _autoFilling = false;
   int _queueGen = 0; // goes up when a new queue replaces the old one (a slow fetch for the old one is dropped)
@@ -935,6 +953,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
     }
     if (_autoplay.remove(f.id)) _autoplay.add(real.id);
+    if (_queued.remove(f.id)) _queued.add(real.id);
     if (_suggested.remove(f.id)) _suggested.add(real.id);
     _broadcastQueue();
     _scheduleSave();
@@ -1122,7 +1141,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     Song? radio,
     PlayContext? context,
     String? source,
+    bool keepQueued = true,
   }) async {
+    // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
+    // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
+    final carried = _songs.isEmpty || !keepQueued ? const <Song>[] : _songs.sublist((_at ?? -1) + 1, _queuedEnd);
     radioSeed = radio;
     radioStation = null;
     _newQueue();
@@ -1134,6 +1157,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     ];
     var list = [for (final k in kept) songs[k]];
     if (list.isEmpty) {
+      _queued.addAll(carried.map((s) => s.id)); // nothing new plays: the queue stays as it was
       if (songs.isNotEmpty) {
         playerNotices.add(
           !container.read(offlineProvider)
@@ -1162,6 +1186,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _original = null;
       _shuffleKind = ShuffleKind.off;
     }
+    final start = index.clamp(0, list.length - 1);
+    final keep = carried.where((s) => s.id != list[start].id).toList();
+    if (keep.isNotEmpty) {
+      list = [...list]..insertAll(start + 1, keep);
+      _original?.addAll(keep);
+      _queued.addAll(keep.map((s) => s.id));
+    }
     _songs
       ..clear()
       ..addAll(list);
@@ -1180,6 +1211,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _queueGen++;
     _queueHistory.clear(); // what you played before isn't what this is about
     _autoplay.clear();
+    _queued.clear();
     autoplaySeed = null;
   }
 
@@ -1255,22 +1287,25 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _scheduleSave();
   }
 
-  Future<void> playNext(List<Song> songs) => insertSongs((_at ?? -1) + 1, songs);
+  /// Right after the playing song: the top of Next in queue.
+  Future<void> playNext(List<Song> songs) => insertSongs((_at ?? -1) + 1, songs, queued: true);
 
-  /// Put songs into the queue at [at] (clamped to after the playing song and the end).
-  Future<void> insertSongs(int at, List<Song> songs) async {
+  /// Put songs into the queue at [at] (clamped to after the playing song and the end). [queued]: you added
+  /// them yourself (Play next, Add to queue), so they go under Next in queue.
+  Future<void> insertSongs(int at, List<Song> songs, {bool queued = false}) async {
     final add = songs.where(usable).toList();
     if (add.isEmpty) return;
     if (_songs.isEmpty || radioStation != null) return playSongs(add);
     final held = _held;
     at = at.clamp((_at ?? -1) + 1, _songs.length);
-    // you chose it now: autoplay's own copy of it (still to come) goes, so it isn't there twice
+    // you chose it now: autoplay's own copy of it (still to come) goes, so it isn't there twice; and a song
+    // already waiting in Next in queue moves to where you put it now
     final ids = add.map((s) => s.id).toSet();
     final cur = _at ?? -1;
     _rearranging = true;
     try {
       for (var k = _songs.length - 1; k > cur; k--) {
-        if (ids.contains(_songs[k].id) && _autoplay.contains(_songs[k].id)) {
+        if (ids.contains(_songs[k].id) && (_autoplay.contains(_songs[k].id) || (queued && _queued.contains(_songs[k].id)))) {
           _songs.removeAt(k);
           if (!held) await player.removeAudioSourceAt(k);
           if (k < at) at--;
@@ -1280,6 +1315,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _rearranging = false;
     }
     _autoplay.removeAll(ids);
+    if (queued) _queued.addAll(ids);
     _original?.addAll(add);
     _songs.insertAll(at, add);
     if (held) return _heldChanged(); // after the held song: its place stays
@@ -1288,19 +1324,37 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _scheduleSave();
   }
 
+  /// Add to queue: at the end of Next in queue, so after the songs you added before but ahead of the rest of
+  /// the album or playlist (and of autoplay's songs), like Spotify's queue.
   Future<void> addLast(List<Song> songs) async {
     final add = songs.where(usable).toList();
     if (add.isEmpty) return;
     if (_songs.isEmpty) return playSongs(add);
-    // what you add goes before autoplay's songs, like Spotify's queue
-    final firstAuto = _songs.indexWhere((s) => _autoplay.contains(s.id), (_at ?? -1) + 1);
-    if (firstAuto >= 0) return insertSongs(firstAuto, add);
-    _original?.addAll(add);
-    _songs.addAll(add);
-    if (_held) return _heldChanged();
-    await player.addAudioSources(add.map(_source).toList());
+    return insertSongs(_queuedEnd, add, queued: true); // one already there moves to the end (insertSongs)
+  }
+
+  /// Empty Next in queue (the songs you added yourself); what you were playing goes on.
+  Future<void> clearQueued() async {
+    final cur = _at ?? -1;
+    final held = _held;
+    final gone = <String>{};
+    _rearranging = true;
+    try {
+      for (var k = _songs.length - 1; k > cur; k--) {
+        if (_queued.contains(_songs[k].id)) {
+          gone.add(_songs.removeAt(k).id);
+          if (!held) await player.removeAudioSourceAt(k);
+        }
+      }
+    } finally {
+      _rearranging = false;
+    }
+    _queued.clear();
+    _original?.removeWhere((s) => gone.contains(s.id));
+    if (held) return _heldChanged();
     _broadcastQueue();
     _scheduleSave();
+    _keepGoing();
   }
 
   @override
@@ -1310,6 +1364,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final at = _at ?? -1;
     final gone = _songs.removeAt(index);
     _suggested.remove(gone.id);
+    if (!_songs.any((s) => s.id == gone.id)) _queued.remove(gone.id);
     if (_autoplay.remove(gone.id) && index > at) _countSkip(gone.id); // not for you
     final o = _original?.indexWhere((s) => s.id == gone.id) ?? -1;
     if (o >= 0) _original!.removeAt(o);
@@ -1329,6 +1384,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (from == to || from < 0 || to < 0 || from >= _songs.length || to >= _songs.length) return;
     final s = _songs.removeAt(from);
     _songs.insert(to, s);
+    _queuedAfterMove(to);
     if (!_loaded) {
       _restoredIndex = placeAfterMove(_restoredIndex, from, to);
       return _heldChanged();
@@ -1336,6 +1392,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     await player.moveAudioSource(from, to);
     _broadcastQueue();
     _scheduleSave();
+  }
+
+  /// A song dragged to [to]: dropped among the songs you added, it's one of them; dragged out of them into
+  /// the rest of the queue (or back before the playing song), it isn't any more.
+  void _queuedAfterMove(int to) {
+    final id = _songs[to].id;
+    final cur = _at ?? -1;
+    final wasQueued = _queued.contains(id);
+    bool q(int k) => k > cur && k < _songs.length && _queued.contains(_songs[k].id);
+    final now = to > cur && (q(to - 1) || (to - 1 == cur && (wasQueued || q(to + 1))));
+    now ? _queued.add(id) : _queued.remove(id);
   }
 
   Future<void> clearQueue() async {
@@ -1856,22 +1923,30 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     await _dropAutoplay(); // autoplay's songs follow the new order; they're lined up again after it
     if (i >= _songs.length) return;
     final cur = _songs[i];
+    // Next in queue (the songs you added) isn't shuffled or unshuffled: it stays right after the playing song
+    final mine = _songs.sublist(i + 1, _queuedEndAfter(i));
+    final mineIds = {for (final s in mine) s.id};
     if (k == ShuffleKind.off) {
       // back to the original order, continuing from the song that's playing; picks leave the queue
-      final orig = _original ?? _songs.where((s) => !_suggested.contains(s.id)).toList();
+      final orig = (_original ?? _songs.where((s) => !_suggested.contains(s.id)).toList())
+          .where((s) => !mineIds.contains(s.id))
+          .toList();
       final at = orig.indexWhere((s) => s.id == cur.id);
       _suggested.removeWhere((id) => id != cur.id);
       _original = null;
       _pickPool.clear();
       _shuffleKind = k;
-      await _replaceAround(i, at >= 0 ? orig.sublist(0, at) : const [], at >= 0 ? orig.sublist(at + 1) : orig);
+      await _replaceAround(
+        i,
+        at >= 0 ? orig.sublist(0, at) : const [],
+        [...mine, ...(at >= 0 ? orig.sublist(at + 1) : orig)],
+      );
     } else if (_shuffleKind == ShuffleKind.off) {
-      // a fresh shuffle of everything except the song that's playing
+      // a fresh shuffle of everything except the song that's playing (and the songs you added)
       _original = [..._songs];
-      final rest = [..._songs]..removeAt(i);
-      rest.shuffle();
+      final rest = [..._songs.sublist(0, i), ..._songs.sublist(i + 1 + mine.length)]..shuffle();
       _shuffleKind = k;
-      await _replaceAround(i, const [], rest);
+      await _replaceAround(i, const [], [...mine, ...rest]);
     } else if (k == ShuffleKind.on) {
       _shuffleKind = k;
       await _removePicks();
@@ -1948,7 +2023,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     (int, int) where() {
       final i = min(player.currentIndex ?? 0, _songs.length - 1);
-      var last = i;
+      var last = max(i, _queuedEndAfter(i) - 1); // never among the songs you added (Next in queue)
       for (var k = _songs.length - 1; k > i; k--) {
         if (_suggested.contains(_songs[k].id)) {
           last = k;
@@ -2092,6 +2167,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final s = _songs[i];
     if (s.id == _lastSongId) return; // same song, maybe moved by a queue edit: not a new track
     _lastSongId = s.id;
+    if (_queued.remove(s.id)) _broadcastQueue(); // a song you added is playing: it leaves Next in queue
     if (s.isLookup && autoGet && fetcher.playsAtOnce(s.id)) {
       // not here yet, but the server plays it at once while it gets it: nothing to wait for
       if (_waitingFor != null) _stopWaiting();
@@ -2311,6 +2387,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (_original != null) 'original': _original!.map((s) => s.id).toList(),
         'suggested': _suggested.toList(),
         'autoplay': _autoplay.toList(),
+        'queued': _queued.toList(),
         if (playContext != null) 'context': playContext!.toJson(),
         if (playSource != null) 'source': playSource,
       }),
@@ -2382,6 +2459,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
       _suggested.addAll(((j['suggested'] as List?) ?? const []).map((e) => '$e').where(byId.containsKey));
       _autoplay.addAll(((j['autoplay'] as List?) ?? const []).map((e) => '$e').where(byId.containsKey));
+      _queued.addAll(((j['queued'] as List?) ?? const []).map((e) => '$e').where(byId.containsKey));
+      _queued.remove(songs[index].id); // it was playing: not waiting any more
       playContext = PlayContext.fromJson(j['context']);
       playSource = j['source'] as String? ?? playContext?.key;
       await _load(songs, index, position: position, quiet: true);
@@ -2516,11 +2595,37 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return play();
     }
     _userMoved(index > (player.currentIndex ?? 0));
+    index = await _keepQueuedAhead(index);
     // the playing song picked again in the middle of its blend: it starts again and plays on by itself
     // (any other song is a song change, which ends the blend or takes over from it: _onIndex)
     if (index == player.currentIndex && _fadeFrom != null) _cancelFade();
     await player.seek(Duration.zero, index: index);
     player.play();
+  }
+
+  /// A song further down picked (past songs you added that haven't played): those stay ahead, right after
+  /// it, so you still hear them, like Spotify's queue. Returns where the picked song is now.
+  Future<int> _keepQueuedAhead(int index) async {
+    final cur = player.currentIndex ?? -1;
+    final ahead = [for (var k = cur + 1; k < index; k++) if (_queued.contains(_songs[k].id)) k];
+    if (ahead.isEmpty || _queued.contains(_songs[index].id) && ahead.length == index - cur - 1) {
+      return index; // the next one of them, or one of them with only them before it: they play from there
+    }
+    _rearranging = true;
+    try {
+      // from the last: each goes right after the picked song, which moves up one place each time
+      for (var j = 0; j < ahead.length; j++) {
+        final from = ahead[ahead.length - 1 - j];
+        final to = index - j;
+        _songs.insert(to, _songs.removeAt(from));
+        await player.moveAudioSource(from, to);
+      }
+    } finally {
+      _rearranging = false;
+    }
+    _broadcastQueue();
+    _scheduleSave();
+    return index - ahead.length;
   }
 
   @override
