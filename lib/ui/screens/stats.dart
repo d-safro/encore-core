@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/account.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
+import '../../data/review.dart' show thousands;
 import '../../playback/handler.dart';
 import '../widgets.dart';
 import 'review.dart' show reviewTitle;
@@ -61,10 +62,10 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
               child: DesktopWidth(
                 child: SegmentedButton<String>(
                   segments: const [
-                    ButtonSegment(value: 'week', label: Text('Week')),
-                    ButtonSegment(value: 'month', label: Text('Month')),
-                    ButtonSegment(value: 'year', label: Text('Year')),
-                    ButtonSegment(value: 'all', label: Text('All time')),
+                    ButtonSegment(value: 'week', label: OneLine('Week')),
+                    ButtonSegment(value: 'month', label: OneLine('Month')),
+                    ButtonSegment(value: 'year', label: OneLine('Year')),
+                    ButtonSegment(value: 'all', label: OneLine('All time')),
                   ],
                   selected: {_period},
                   showSelectedIcon: false,
@@ -163,10 +164,11 @@ class _Body extends StatelessWidget {
                     spacing: 24,
                     runSpacing: 12,
                     children: [
-                      _Num('${s.plays}', 'plays'),
-                      _Num('${s.songCount}', 'songs'),
-                      _Num('${s.artistCount}', 'artists'),
-                      if (s.newArtists != null && countedFrom == null) _Num('${s.newArtists}', 'new artists'),
+                      // "1,284", as Curtain Call writes the same numbers
+                      _Num(thousands(s.plays), 'plays'),
+                      _Num(thousands(s.songCount), 'songs'),
+                      _Num(thousands(s.artistCount), 'artists'),
+                      if (s.newArtists != null && countedFrom == null) _Num(thousands(s.newArtists!), 'new artists'),
                     ],
                   ),
                   if (countedFrom != null)

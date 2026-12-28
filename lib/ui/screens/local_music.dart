@@ -39,7 +39,7 @@ class _LocalMusicScreenState extends ConsumerState<LocalMusicScreen> {
     final where = isDesktop ? 'this computer' : 'this phone';
     return Scaffold(
       appBar: AppBar(
-        title: Text(isDesktop ? 'On this computer' : 'On this device'),
+        title: PageTitle(isDesktop ? 'On this computer' : 'On this device'),
         actions: [
           IconButton(
             tooltip: 'Look again',

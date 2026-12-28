@@ -403,7 +403,12 @@ class _MoodTile extends StatelessWidget {
               Icon(_icons[mood], color: on[i]),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(label, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: on[i])),
+                // (on a phone 360 wide "Melancholy" broke as "Melanchol" over "y")
+                child: OneLine(
+                  label,
+                  alignment: AlignmentDirectional.centerStart,
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(color: on[i]),
+                ),
               ),
               Icon(Icons.play_arrow_rounded, color: on[i]),
             ],
