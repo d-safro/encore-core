@@ -252,6 +252,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     container.listen(downloadsProvider.select((d) => d.files.length), (prev, next) {
       if (next > (prev ?? 0)) useDownloadedFiles();
     });
+    onBookAddresses = refreshStreams; // an audiobook's files are at a new address on Audiobookshelf
     // a USB cable to the server's computer plugged in or out: queued songs stream the new way
     container.listen(clientProvider.select((c) => c?.base), (prev, next) {
       if (prev != null && next != null && prev != next) refreshStreams();
@@ -1534,6 +1535,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// (offline, only downloaded songs can).
   Future<void> _skipToPlayable() async {
     final cur = player.currentIndex;
+    if (cur != null && cur < _songs.length && isAudiobookId(_songs[cur].id) && await bookMoved(_songs[cur].id)) {
+      if (player.playing) player.play();
+      return;
+    }
     final files = container.read(downloadsProvider).files;
     if (cur != null && cur < _songs.length && files.containsKey(_songs[cur].id) && !_onPhone.contains(_songs[cur].id)) {
       await useDownloadedFiles(includeCurrent: true);

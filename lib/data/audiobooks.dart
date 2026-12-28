@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
-import '../core/platform.dart';
+import 'devices.dart' show deviceId;
 import 'models.dart';
 
 /// Audiobooks from Audiobookshelf (media-stack's books stack): its libraries, books and chapters, played
@@ -18,8 +18,12 @@ import 'models.dart';
 const _store = FlutterSecureStorage();
 
 class AbsAccount {
-  const AbsAccount(this.base, this.token, {this.user = ''});
+  const AbsAccount(this.base, this.token, {this.user = '', this.refresh = ''});
   final String base, token, user;
+
+  /// What gets the next [token], which ends after an hour or so (Audiobookshelf 2.26 and later). '' for an older
+  /// one, whose token never ends; version 3 no longer takes those.
+  final String refresh;
   Map<String, String> get headers => {'Authorization': 'Bearer $token'};
   Uri url(String path, [Map<String, String>? q]) => Uri.parse('$base$path').replace(queryParameters: q);
   /// Pictures and audio carry the token in the address (players and image loaders can't send headers).
@@ -32,23 +36,99 @@ String absBase(String typed) {
   return b;
 }
 
+/// Audiobookshelf doesn't take this sign-in any more: its version 3 ended the ones from before, the password was
+/// changed, or Encore wasn't used with it for a month.
+class AbsSignedOut implements Exception {
+  const AbsSignedOut();
+  @override
+  String toString() => 'Audiobookshelf ended your sign-in: sign in again';
+}
+
+/// Audiobookshelf answered with an error.
+class AbsError implements Exception {
+  const AbsError(this.status);
+  final int status;
+  @override
+  String toString() => 'Audiobookshelf answered $status';
+}
+
 /// Sign in: Audiobookshelf answers with a token kept on this device.
 Future<AbsAccount> absSignIn(String address, String user, String password, {http.Client? client}) async {
   final base = absBase(address);
   final h = client ?? http.Client();
   try {
     final r = await h
-        .post(Uri.parse('$base/login'), headers: {'Content-Type': 'application/json'},
+        .post(Uri.parse('$base/login'), headers: {'Content-Type': 'application/json', 'x-return-tokens': 'true'},
             body: jsonEncode({'username': user, 'password': password}))
         .timeout(const Duration(seconds: 15));
     if (r.statusCode == 401) throw 'Wrong username or password';
-    if (r.statusCode != 200) throw 'Audiobookshelf answered ${r.statusCode}';
-    final token = '${((jsonDecode(r.body) as Map)['user'] as Map?)?['token'] ?? ''}';
-    if (token.isEmpty) throw "That doesn't look like Audiobookshelf";
-    return AbsAccount(base, token, user: user);
+    if (r.statusCode != 200) throw AbsError(r.statusCode);
+    final a = _signedIn(base, user, r);
+    if (a == null) throw "That doesn't look like Audiobookshelf";
+    return a;
   } finally {
     if (client == null) h.close();
   }
+}
+
+/// The sign-in in Audiobookshelf's answer to a login or a renewal: the token that ends and the one that renews it, or
+/// before 2.26 the one that never ends. Null: neither.
+AbsAccount? _signedIn(String base, String user, http.Response r) {
+  Object? j;
+  try {
+    j = jsonDecode(r.body);
+  } on FormatException {
+    return null; // some other page
+  }
+  final u = j is Map && j['user'] is Map ? j['user'] as Map : const {};
+  final access = '${u['accessToken'] ?? ''}', refresh = '${u['refreshToken'] ?? ''}', old = '${u['token'] ?? ''}';
+  if (access.isNotEmpty && refresh.isNotEmpty) return AbsAccount(base, access, user: user, refresh: refresh);
+  return old.isEmpty ? null : AbsAccount(base, old, user: user);
+}
+
+/// The sign-in kept on this device.
+Future<AbsAccount?> _kept() async {
+  final b = await _store.read(key: 'absServer'), t = await _store.read(key: 'absToken');
+  if (b == null || t == null) return null;
+  return AbsAccount(b, t, user: await _store.read(key: 'absUser') ?? '', refresh: await _store.read(key: 'absRefresh') ?? '');
+}
+
+/// The account signed in, with its newest tokens: whoever still has the ones from before goes on with these.
+AbsAccount? _newest;
+int _signIns = 0; // goes up with each sign-in and sign-out: a renewal under way for the one before is dropped
+Future<AbsAccount>? _renewing; // one at a time: each ends the tokens before it
+
+bool _same(AbsAccount a, AbsAccount b) => a.base == b.base && a.user == b.user;
+
+/// [old] with new tokens. Throws [AbsSignedOut] when Audiobookshelf doesn't renew it any more.
+Future<AbsAccount> _renew(AbsAccount old, http.Client h) async {
+  if (old.refresh.isEmpty) throw const AbsSignedOut();
+  final a = await (_renewing ??= _renewNow(old, h).whenComplete(() => _renewing = null));
+  return _same(a, old) ? a : throw const AbsSignedOut();
+}
+
+Future<AbsAccount> _renewNow(AbsAccount old, http.Client h) async {
+  final signIn = _signIns;
+  final r = await h
+      .post(Uri.parse('${old.base}/auth/refresh'), headers: {'x-refresh-token': old.refresh})
+      .timeout(const Duration(seconds: 20));
+  if (r.statusCode == 401 || r.statusCode == 404) {
+    // renewed by another page of the browser meanwhile?
+    final kept = await _kept();
+    if (kept != null && _same(kept, old) && kept.refresh.isNotEmpty && kept.refresh != old.refresh) return _newest = kept;
+    throw const AbsSignedOut();
+  }
+  if (r.statusCode != 200) throw AbsError(r.statusCode);
+  final a = _signedIn(old.base, old.user, r);
+  if (a == null || a.refresh.isEmpty) throw const AbsSignedOut();
+  if (signIn != _signIns) throw const AbsSignedOut();
+  _newest = a;
+  try {
+    // (the one that renews first: the other can be got with it)
+    await _store.write(key: 'absRefresh', value: a.refresh);
+    await _store.write(key: 'absToken', value: a.token);
+  } catch (_) {} // (the password store can't be used now: they're good until the app closes)
+  return a;
 }
 
 class AbsAccountNotifier extends Notifier<AbsAccount?> {
@@ -59,19 +139,27 @@ class AbsAccountNotifier extends Notifier<AbsAccount?> {
   }
 
   Future<void> _load() async {
-    final b = await _store.read(key: 'absServer'), t = await _store.read(key: 'absToken');
-    if (b != null && t != null) state = AbsAccount(b, t, user: await _store.read(key: 'absUser') ?? '');
+    final a = await _kept();
+    if (a == null || state != null) return;
+    final n = _newest; // (the queue from last time may have renewed it already)
+    state = _newest = n != null && _same(n, a) ? n : a;
   }
 
   Future<void> signIn(AbsAccount a) async {
     await _store.write(key: 'absServer', value: a.base);
     await _store.write(key: 'absToken', value: a.token);
     await _store.write(key: 'absUser', value: a.user);
-    state = a;
+    a.refresh.isEmpty
+        ? await _store.delete(key: 'absRefresh')
+        : await _store.write(key: 'absRefresh', value: a.refresh);
+    _signIns++;
+    state = _newest = a;
   }
 
   Future<void> signOut() async {
-    for (final k in ['absServer', 'absToken', 'absUser']) {
+    _signIns++;
+    _newest = null;
+    for (final k in ['absServer', 'absToken', 'absUser', 'absRefresh']) {
       await _store.delete(key: k);
     }
     state = null;
@@ -126,7 +214,8 @@ class Book {
       narrator: '${meta['narratorName'] ?? ''}',
       description: '${meta['description'] ?? ''}',
       duration: d(media['duration']),
-      cover: a.media('/api/items/${j['id']}/cover'),
+      // (newer ones show covers to anyone; an address with a token that ends would be a new picture every hour)
+      cover: a.refresh.isEmpty ? a.media('/api/items/${j['id']}/cover') : '${a.base}/api/items/${j['id']}/cover',
       progress: d(p['progress']),
       position: d(p['currentTime']),
       finished: p['isFinished'] == true,
@@ -139,24 +228,40 @@ class Book {
 }
 
 class AbsClient {
-  AbsClient(this.a, {http.Client? client}) : _h = client ?? http.Client();
-  final AbsAccount a;
+  AbsClient(this._a, {http.Client? client}) : _h = client ?? http.Client();
+  AbsAccount _a;
   final http.Client _h;
 
-  Future<Object?> _get(String path, [Map<String, String>? q]) async {
-    final r = await _h.get(a.url(path, q), headers: a.headers).timeout(const Duration(seconds: 20));
-    if (r.statusCode == 401) throw 'Signed out of Audiobookshelf: sign in again in Settings';
-    if (r.statusCode != 200) throw 'Audiobookshelf answered ${r.statusCode}';
-    return jsonDecode(utf8.decode(r.bodyBytes));
+  /// The account, with its newest tokens.
+  AbsAccount get a {
+    final n = _newest;
+    return n != null && _same(n, _a) ? n : _a;
   }
 
-  Future<Object?> _post(String path, Map body) async {
-    final r = await _h
-        .post(a.url(path), headers: {...a.headers, 'Content-Type': 'application/json'}, body: jsonEncode(body))
-        .timeout(const Duration(seconds: 20));
-    if (r.statusCode != 200) throw 'Audiobookshelf answered ${r.statusCode}';
-    return r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+  /// A request, asked again with new tokens when the ones it had have ended.
+  Future<http.Response> _ask(Future<http.Response> Function(AbsAccount a) go) async {
+    for (var tries = 0;; tries++) {
+      final used = a;
+      final r = await go(used).timeout(const Duration(seconds: 20));
+      if (r.statusCode == 401 && tries == 2) throw const AbsSignedOut();
+      if (r.statusCode == 401) {
+        if (identical(used, a)) await renew(); // (else another request got new ones meanwhile)
+        continue;
+      }
+      if (r.statusCode != 200) throw AbsError(r.statusCode);
+      return r;
+    }
   }
+
+  /// The tokens have ended: gets new ones, or throws [AbsSignedOut].
+  Future<void> renew() async => _a = await _renew(a, _h);
+
+  Future<Object?> _get(String path, [Map<String, String>? q]) async =>
+      jsonDecode(utf8.decode((await _ask((a) => _h.get(a.url(path, q), headers: a.headers))).bodyBytes));
+
+  Future<http.Response> _post(String path, Map body) => _ask(
+    (a) => _h.post(a.url(path), headers: {...a.headers, 'Content-Type': 'application/json'}, body: jsonEncode(body)),
+  );
 
   /// Your place in each book you've started.
   Future<Map<String, Map>> progress() async {
@@ -182,19 +287,27 @@ class AbsClient {
 
   Future<Book> book(String id) async => Book.fromItem(await _get('/api/items/$id', {'expanded': '1', 'include': 'progress'}) as Map, a);
 
-  /// Start listening: Audiobookshelf's play session, with the book's audio files.
-  Future<(String, List<BookTrack>, double)> play(String id) async {
-    final r = await _post('/api/items/$id/play', {
-      'deviceInfo': {'clientName': 'Encore', 'deviceId': 'encore-${isDesktop ? 'desktop' : 'phone'}'},
+  /// Start listening: Audiobookshelf's play session, with the book's audio files. Where the token ends after an hour,
+  /// the player gets their addresses in the session (they work for as long as it's open, without a token); a
+  /// [download] gets the files' own, with the token (see [withToken]).
+  Future<(String, List<BookTrack>, double)> play(String id, {bool download = false}) async {
+    final answer = await _post('/api/items/$id/play', {
+      // (a session ends the one before it of the same device: each has its own, and a download doesn't end the
+      // one you're listening in)
+      'deviceInfo': {'clientName': 'Encore', 'deviceId': 'encore-${deviceId()}${download ? '-download' : ''}'},
       'forceDirectPlay': true,
       'forceTranscode': false,
       'supportedMimeTypes': ['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/flac', 'audio/ogg', 'audio/opus', 'audio/x-m4b'],
       'mediaPlayer': 'encore',
-    }) as Map;
+    });
+    final r = jsonDecode(utf8.decode(answer.bodyBytes)) as Map;
+    String address(Map t) => a.refresh.isEmpty || download || t['index'] == null
+        ? a.media('${t['contentUrl']}')
+        : '${a.base}/public/session/${r['id']}/track/${t['index']}';
     double d(Object? v) => v is num ? v.toDouble() : 0;
     final tracks = [
       for (final t in (r['audioTracks'] as List? ?? const []))
-        if (t is Map) BookTrack(d(t['startOffset']), d(t['duration']), a.media('${t['contentUrl']}'), '${t['mimeType'] ?? ''}'),
+        if (t is Map) BookTrack(d(t['startOffset']), d(t['duration']), address(t), '${t['mimeType'] ?? ''}'),
     ]..sort((x, y) => x.start.compareTo(y.start));
     return ('${r['id']}', tracks, d(r['currentTime']));
   }
@@ -205,6 +318,12 @@ class AbsClient {
   Future<void> close(String session, double at, double duration) =>
       _post('/api/session/$session/close', {'currentTime': at, 'duration': duration});
 
+  /// A file's address ([play]'s) with the newest token.
+  Uri withToken(String url) {
+    final u = Uri.parse(url);
+    return u.queryParameters['token'] == null ? u : u.replace(queryParameters: {...u.queryParameters, 'token': a.token});
+  }
+
   void dispose() => _h.close();
 }
 
@@ -214,8 +333,9 @@ class _Listening {
   _Listening(this.client, this.book, this.session, this.tracks);
   final AbsClient client;
   final Book book;
-  final String session;
+  String session;
   final List<BookTrack> tracks;
+  Future<bool>? reopening;
   double lastAt = 0;
   DateTime lastSync = DateTime.now();
 }
@@ -317,9 +437,9 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
       if (t.mime.isNotEmpty) _mimes[_trackId(id, i)] = t.mime;
     }
   }
-  final b = await _store.read(key: 'absServer'), t = await _store.read(key: 'absToken');
-  if (b == null || t == null) return;
-  final a = AbsAccount(b, t);
+  final a = await _kept();
+  if (a == null) return;
+  _newest ??= a;
   for (final id in ids.take(1)) { // one book at a time is what a queue holds
     final c = absClientFor(a);
     try {
@@ -349,9 +469,48 @@ Future<void> saveBookPlace(String songId, Duration position) async {
   final listened = now.difference(n.lastSync).inMilliseconds / 1000;
   n.lastSync = now;
   n.lastAt = at;
+  await _sync(n, listened.clamp(0, 60).toDouble());
+}
+
+/// A file of the book playing won't play. True: Audiobookshelf had ended the session it was in, and it plays from a
+/// new one now.
+Future<bool> bookMoved(String songId) async {
+  final n = _now;
+  return n != null && songId.startsWith('ab-${n.book.id}-') && await _sync(n, 0);
+}
+
+Future<bool> _sync(_Listening n, double listened) async {
   try {
-    await n.client.sync(n.session, at, listened.clamp(0, 60).toDouble(), n.book.duration);
+    await n.client.sync(n.session, n.lastAt, listened, n.book.duration);
+  } on AbsError catch (e) {
+    if (e.status == 404) return n.reopening ??= _reopen(n).whenComplete(() => n.reopening = null);
   } catch (_) {}
+  return false;
+}
+
+/// Set by the player: the addresses of the book playing changed ([audiobookUrl]).
+Future<void> Function()? onBookAddresses;
+
+/// Audiobookshelf no longer has the session (it started again, or the book was paused for a day or two): a new one,
+/// for your place and for the addresses of the files in it. True when those changed.
+Future<bool> _reopen(_Listening n) async {
+  try {
+    final (session, tracks, _) = await n.client.play(n.book.id);
+    n.session = session;
+    if (!identical(n, _now)) return false;
+    var moved = false;
+    for (final (i, t) in tracks.indexed) {
+      final id = _trackId(n.book.id, i), was = _urls[id];
+      if (was == null || was.startsWith('file:') || was == t.url) continue;
+      _urls[id] = t.url;
+      moved = true;
+    }
+    await n.client.sync(session, n.lastAt, 0, n.book.duration).catchError((_) {});
+    if (moved) await onBookAddresses?.call();
+    return moved;
+  } catch (_) {
+    return false; // away: the next time your place is saved
+  }
 }
 
 Future<void> stopListening() async {
@@ -364,6 +523,9 @@ Future<void> stopListening() async {
   n.client.dispose();
 }
 
+/// Tried again as usual, but not without a sign-in: it says so at once.
+Duration? _retry(int tries, Object e) => e is AbsSignedOut ? null : ProviderContainer.defaultRetry(tries, e);
+
 final booksProvider = FutureProvider.autoDispose<List<Book>>((ref) async {
   final a = ref.watch(absAccountProvider);
   if (a == null) return const [];
@@ -373,7 +535,7 @@ final booksProvider = FutureProvider.autoDispose<List<Book>>((ref) async {
   } finally {
     c.dispose();
   }
-});
+}, retry: _retry);
 
 final bookProvider = FutureProvider.autoDispose.family<Book, String>((ref, id) async {
   final a = ref.watch(absAccountProvider);
@@ -384,7 +546,7 @@ final bookProvider = FutureProvider.autoDispose.family<Book, String>((ref, id) a
   } finally {
     c.dispose();
   }
-});
+}, retry: _retry);
 
 /// "1 h 05 min", "12 min".
 String bookLength(double s) {

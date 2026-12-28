@@ -106,7 +106,7 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
     final c = client ?? AbsClient(a);
     final h = http ?? HttpClient();
     try {
-      final (session, tracks, at) = await c.play(b.id);
+      final (session, tracks, at) = await c.play(b.id, download: true);
       // closed where the session says you are: closing a session saves its time as your place in the book
       c.close(session, at, b.duration).catchError((_) {});
       final full = await c.book(b.id).catchError((_) => b);
@@ -116,10 +116,17 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
       final local = <BookTrack>[];
       for (final (i, t) in tracks.indexed) {
         final f = File(p.join(d.path, '${i.toString().padLeft(3, '0')}.${_ext(t.mime, t.url)}'));
-        await resumableDownload(h, Uri.parse(t.url), f, cancelled: () => _stop.contains(b.id), onProgress: (got, all) {
+        Future<void> get() => resumableDownload(h, c.withToken(t.url), f, cancelled: () => _stop.contains(b.id), onProgress: (got, all) {
           final part = all == null || all == 0 ? 0.0 : got / all;
           _progress(b.id, total == 0 ? 0 : (done + part * t.duration) / total);
         });
+        try {
+          await get();
+        } on DownloadFailed catch (e) {
+          if (e.status != 401) rethrow;
+          await c.renew(); // the token ended in the middle of the book
+          await get();
+        }
         done += t.duration;
         local.add(BookTrack(t.start, t.duration, f.path, t.mime));
       }

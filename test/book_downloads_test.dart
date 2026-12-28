@@ -6,6 +6,7 @@ import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/book_downloads.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -105,6 +106,86 @@ void main() {
     expect(c.read(bookDownloadsProvider).kept, contains('b1'));
     expect(rw.closed, [1234]); // the session the download opened is closed where you were, not at 0
   });
+
+  group('Audiobookshelf 3, whose token ends in the middle of a download', () {
+    late HttpServer s;
+    late _Abs3 abs;
+    setUp(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      abs = _Abs3('http://127.0.0.1:${s.port}');
+      s.listen(abs.serve);
+    });
+    tearDown(() => s.close(force: true));
+
+    Future<BookDownloads> download() async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final a = AbsAccount(abs.base, 'jwt1', user: 'dl', refresh: 'r1');
+      await c.read(bookDownloadsProvider.notifier).download(a, const Book(id: 'b1', title: 'Dune', duration: 1500), client: AbsClient(a, client: abs.client));
+      return c.read(bookDownloadsProvider);
+    }
+
+    test('the rest is downloaded with a new one', () async {
+      final d = await download();
+      expect(d.failed, isEmpty);
+      expect(d.kept['b1']!.tracks, hasLength(2));
+      expect(abs.asked, ['/file0 jwt1', '/file1 jwt1', '/file1 jwt2']);
+      expect(abs.renewed, 1);
+    });
+
+    test('and says so when there is none', () async {
+      abs.renews = false;
+      final d = await download();
+      expect(d.kept, isEmpty);
+      expect(d.failed['b1'], contains('sign in again'));
+    });
+  });
+}
+
+/// Audiobookshelf 3 with [http]'s files: the token ends once the first of them is downloaded.
+class _Abs3 {
+  _Abs3(this.base);
+  final String base;
+  String token = 'jwt1';
+  int renewed = 0;
+  bool renews = true;
+  final asked = <String>[];
+
+  late final client = MockClient((req) async {
+    final p = req.url.path;
+    if (p == '/auth/refresh') {
+      if (!renews) return http.Response('', 401);
+      renewed++;
+      token = 'jwt${renewed + 1}';
+      return http.Response(jsonEncode({'user': {'accessToken': token, 'refreshToken': 'r${renewed + 1}'}}), 200);
+    }
+    if (req.headers['Authorization'] != 'Bearer $token') return http.Response('', 401);
+    return http.Response(jsonEncode(switch (p) {
+      '/api/items/b1/play' => {
+          'id': 's1',
+          'currentTime': 0,
+          'audioTracks': [
+            {'index': 1, 'startOffset': 0, 'duration': 600, 'contentUrl': '/file0', 'mimeType': 'audio/mpeg'},
+            {'index': 2, 'startOffset': 600, 'duration': 900, 'contentUrl': '/file1', 'mimeType': 'audio/mpeg'},
+          ],
+        },
+      '/api/items/b1' => {'id': 'b1', 'media': {'duration': 1500, 'metadata': {'title': 'Dune'}}},
+      _ => <String, Object>{},
+    }), 200);
+  });
+
+  void serve(HttpRequest req) {
+    final given = req.uri.queryParameters['token'];
+    asked.add('${req.uri.path} $given');
+    if (given != token) {
+      req.response.statusCode = 401;
+    } else {
+      req.response.add(List.filled(1000, 7));
+      if (req.uri.path == '/file0') token = 'ended';
+    }
+    req.response.close();
+  }
 }
 
 /// The mocked Audiobookshelf, with its file addresses on the test's file server.
@@ -114,7 +195,7 @@ class _Rewrite extends AbsClient {
   final String base;
   final Future<(String, List<BookTrack>, double)> Function(String) real;
   @override
-  Future<(String, List<BookTrack>, double)> play(String id) async {
+  Future<(String, List<BookTrack>, double)> play(String id, {bool download = false}) async {
     final (s, t, at) = await real(id);
     return (s, [for (final (i, x) in t.indexed) BookTrack(x.start, x.duration, '$base/file$i', x.mime)], at);
   }

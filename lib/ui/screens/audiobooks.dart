@@ -132,6 +132,22 @@ class _AudiobooksScreenState extends ConsumerState<AudiobooksScreen> {
   }
 }
 
+/// Audiobookshelf doesn't take the sign-in any more: says so, and signs in again.
+class _SignInAgain extends ConsumerWidget {
+  const _SignInAgain();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ListTile(
+    leading: const Icon(Icons.lock_outline_rounded),
+    title: const Text('Sign in to Audiobookshelf again'),
+    subtitle: const Text(absEnded),
+    trailing: FilledButton(onPressed: () => showAbsSignIn(context, ref), child: const Text('Sign in')),
+  );
+}
+
+/// Why the sign-in to Audiobookshelf has to be done again.
+const absEnded = 'Audiobookshelf ended your sign-in. It does so once after its update to version 3, and when you '
+    "change your password or don't use it for a month. Your books and your places in them are still there.";
+
 /// No server (offline, or Audiobookshelf away): the books on this device.
 class _OfflineBooks extends ConsumerWidget {
   const _OfflineBooks(this.why);
@@ -141,7 +157,9 @@ class _OfflineBooks extends ConsumerWidget {
     final kept = ref.watch(bookDownloadsProvider).kept.values.toList();
     return ListView(
       children: [
-        ListTile(
+        if (why is AbsSignedOut)
+          const _SignInAgain()
+        else ListTile(
           leading: const Icon(Icons.cloud_off_rounded),
           title: Text(kept.isEmpty ? '$why' : 'Audiobookshelf isn\'t answering: your downloaded books'),
         ),
@@ -181,7 +199,17 @@ class AudiobooksShelf extends ConsumerWidget {
     } else {
       return const SizedBox.shrink(); // still loading
     }
+    if (all.error is AbsSignedOut) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [books.isEmpty ? const SectionTitle('Audiobooks') : _shelf(context, books), const _SignInAgain()],
+      );
+    }
     if (books.isEmpty) return const SizedBox.shrink();
+    return _shelf(context, books);
+  }
+
+  Widget _shelf(BuildContext context, List<Book> books) {
     return Shelf(
       title: 'Audiobooks',
       subtitle: books.first.started ? 'Continue listening' : null,
@@ -270,7 +298,7 @@ class AudiobookScreen extends ConsumerWidget {
         error: (e) {
           // offline: the copy kept on this device, if any
           final k = ref.watch(bookDownloadsProvider).kept[id];
-          return k == null ? Center(child: Text('$e')) : _BookPage(k.book);
+          return k != null ? _BookPage(k.book) : Center(child: e is AbsSignedOut ? const _SignInAgain() : Text('$e'));
         },
         (Book b) => _BookPage(b),
         onRetry: () => ref.invalidate(bookProvider(id)),
@@ -377,7 +405,9 @@ class _BookPage extends ConsumerWidget {
 
 /// Settings › Audiobooks (and the Audiobooks page signed out): sign in to Audiobookshelf.
 Future<void> showAbsSignIn(BuildContext context, WidgetRef ref) async {
-  final addr = TextEditingController(), user = TextEditingController(), pass = TextEditingController();
+  final was = ref.read(absAccountProvider); // signed in before: only the password again
+  final addr = TextEditingController(text: was?.base), user = TextEditingController(text: was?.user);
+  final pass = TextEditingController();
   String? problem;
   var busy = false;
   await showDialog<void>(

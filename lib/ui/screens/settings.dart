@@ -37,7 +37,7 @@ import '../download_quality.dart';
 import '../../core/host.dart';
 import '../../data/local_link.dart';
 import '../../data/usb_link.dart';
-import 'audiobooks.dart' show showAbsSignIn;
+import 'audiobooks.dart' show absEnded, showAbsSignIn;
 import '../widgets.dart';
 import 'fix_details.dart';
 import 'account.dart';
@@ -236,6 +236,7 @@ class SettingsScreen extends ConsumerWidget {
           _Section('Audiobooks'),
           Builder(builder: (context) {
             final abs = ref.watch(absAccountProvider);
+            final ended = abs != null && ref.watch(booksProvider.select((b) => b.error is AbsSignedOut));
             return abs == null
                 ? ListTile(
                     leading: const Icon(Icons.headphones_outlined),
@@ -247,8 +248,9 @@ class SettingsScreen extends ConsumerWidget {
                 : ListTile(
                     leading: const Icon(Icons.account_circle_outlined),
                     title: Text('Audiobookshelf · ${abs.user}'),
-                    subtitle: Text('${abs.base}\nYour books are on Home'),
+                    subtitle: Text(ended ? '${abs.base}\n$absEnded ${isDesktop ? 'Click' : 'Tap'} to sign in again.' : '${abs.base}\nYour books are on Home'),
                     isThreeLine: true,
+                    onTap: ended ? () => showAbsSignIn(context, ref) : null,
                     trailing: TextButton(
                       onPressed: () => ref.read(absAccountProvider.notifier).signOut(),
                       child: const Text('Sign out'),
