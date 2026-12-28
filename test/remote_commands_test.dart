@@ -162,4 +162,65 @@ void main() {
       expect(app.now, (1, false));
     });
   }
+
+  group('opened again, the app does not repeat what it did', () {
+    for (final (name, from) in [('numbered from 1', 0), ('numbered from the clock', 1_790_000_000_000)]) {
+      test(name, () async {
+        server.seq = from;
+        var app = _App(time);
+        await app.open(server);
+        server.press('next');
+        server.press('play');
+        await app.wait(2);
+        expect(app.now, (1, true));
+        await app.kill();
+
+        app = _App(time);
+        await app.open(server);
+        await app.wait(3);
+        expect(app.now, (0, false), reason: 'nobody pressed anything');
+        server.press('next');
+        await app.wait(2);
+        expect(app.now, (1, false), reason: 'a new press is done');
+      });
+    }
+
+    test('what was pressed while it was closed is done', () async {
+      var app = _App(time);
+      await app.open(server);
+      server.press('next');
+      await app.wait(2);
+      await app.kill();
+      server.press('skipTo', {'index': 3});
+      app = _App(time);
+      await app.open(server);
+      await app.wait(2);
+      expect(app.now, (3, true));
+    });
+
+    test('a server that started again, with lower numbers than before, is still listened to', () async {
+      server.seq = 1_790_000_000_000;
+      var app = _App(time);
+      await app.open(server);
+      server.press('next');
+      await app.wait(2);
+      expect(app.now, (1, false));
+
+      // the app stayed open
+      server.restart();
+      await app.wait(40);
+      server.press('next');
+      await app.wait(2);
+      expect(app.now, (2, false));
+      await app.kill();
+
+      // and one opened later
+      server.restart();
+      app = _App(time);
+      await app.open(server);
+      server.press('next');
+      await app.wait(2);
+      expect(app.now, (1, false));
+    });
+  });
 }

@@ -168,6 +168,9 @@ abstract final class DeviceCommand {
   static const skipTo = 'skipTo'; // {index}
 }
 
+/// The last command done here: its number and its time (see [DevicesNotifier]). Kept per account (account.dart).
+const _doneKey = 'remoteDone';
+
 class DevicesNotifier extends Notifier<DevicesState> {
   SubsonicClient? _client;
   int _run = 0; // bumps when the server changes, so an old loop stops
@@ -225,6 +228,7 @@ class DevicesNotifier extends Notifier<DevicesState> {
         _take(r['devices'], null);
         state = DevicesState(supported: true, devices: state.devices, serverNow: state.serverNow, clockSkew: state.clockSkew);
         _startPublishing();
+        _ack = 0; // what waits there is asked for anew: a server that started again may number from 1 again
         wait = const Duration(seconds: 5);
         _wake.wake(); // the first look at once (commands sent while this device was away)
         while (run == _run) {
@@ -244,7 +248,9 @@ class DevicesNotifier extends Notifier<DevicesState> {
           _take(poll['devices'], now);
           for (final cmd in (poll['commands'] as List? ?? const [])) {
             if (cmd is! Map) continue;
-            _ack = max(_ack, (cmd['seq'] as num?)?.toInt() ?? 0);
+            final seq = (cmd['seq'] as num?)?.toInt() ?? 0;
+            _ack = max(_ack, seq);
+            if (_doneBefore(seq, (cmd['at'] as num?)?.toInt() ?? 0)) continue;
             await _run1(cmd.cast<String, dynamic>());
           }
         }
@@ -263,6 +269,17 @@ class DevicesNotifier extends Notifier<DevicesState> {
       await Future.delayed(wait);
       if (wait < const Duration(minutes: 1)) wait *= 2;
     }
+  }
+
+  /// Whether this command was done already, by the app before it was closed and opened again too: an older server
+  /// gives out again what it was told is done. If not, it's noted as done now. Its number alone doesn't tell (a
+  /// server that started again may count from 1 again), so the server's time it was sent at goes with it
+  /// (0: it didn't say, so there's no telling, and it's done).
+  bool _doneBefore(int seq, int at) {
+    final last = [for (final x in prefs.getStringList(_doneKey) ?? const <String>[]) int.tryParse(x) ?? 0];
+    if (at > 0 && last.length == 2 && seq <= last[0] && at <= last[1]) return true;
+    prefs.setStringList(_doneKey, ['$seq', '$at']);
+    return false;
   }
 
   void _take(Object? raw, int? serverNow) {
