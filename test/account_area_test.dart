@@ -72,11 +72,15 @@ class _Jam extends JamNotifier {
 class _Player extends EncoreAudioHandler {
   _Player(super.container);
   String? playing;
+
+  /// How long the server takes to take the queue being left.
+  Duration slow = Duration.zero;
   final log = <String>[];
   @override
   Future<void> leaveServer() async {
     log.add('leave');
     if (playing != null) await prefs.setString('queue', playing!);
+    if (slow > Duration.zero) await Future<void>.delayed(slow);
     playing = null;
   }
 
@@ -237,6 +241,31 @@ void main() {
     expect(player.playing, 'queue of kids');
     expect(_Jam.ended, 0);
   });
+
+  for (final (second, gap) in [('kids', 0), ('kids', 40), ('kids', 150), ('sam', 40)]) {
+    testWidgets('a second tap ($second, $gap ms later) while it switches changes nothing', (t) async {
+      final (c, player) = await pump(t, '/switcher');
+      player
+        ..playing = 'queue of demo'
+        ..slow = const Duration(milliseconds: 100);
+      await prefs.setString('libraryPins', 'pins of demo');
+      final kids = (await t.runAsync(savedAccounts))!.firstWhere((a) => a.user == 'kids');
+      final demo = (await t.runAsync(savedAccounts))!.firstWhere((a) => a.user == 'demo');
+      await prefs.setString('queue@${kids.id}', 'queue of kids');
+      await prefs.setString('libraryPins@${kids.id}', 'pins of kids');
+      final (first, again) = (t.getCenter(find.text('kids')), t.getCenter(find.text(second)));
+      await t.tapAt(first);
+      for (var i = 0; i < gap ~/ 10; i++) {
+        await t.pump(const Duration(milliseconds: 10));
+      }
+      await t.tapAt(again);
+      await settle(t);
+      expect(c.read(accountProvider).value?.username, 'kids');
+      expect((player.playing, prefs.getString('libraryPins')), ('queue of kids', 'pins of kids'));
+      expect((prefs.getString('queue@${demo.id}'), prefs.getString('libraryPins@${demo.id}')), ('queue of demo', 'pins of demo'));
+      await t.runAsync(() => libraryDb.downloads()); // its library file is open
+    });
+  }
 
   testWidgets('hosting a Jam: switching asks first, and ends the Jam only when you say so', (t) async {
     final (c, _) = await pump(t, '/switcher', hostingJam: true);

@@ -151,6 +151,13 @@ Future<void> _put(String k, Object? v) async {
   }
 }
 
+/// Another account change is still under way (see [AccountNotifier._alone]). Shown as it reads.
+class AccountsBusy implements Exception {
+  const AccountsBusy();
+  @override
+  String toString() => 'Encore is still changing accounts: try again in a moment';
+}
+
 /// The signed-in server. The password stays in Android's encrypted storage; requests use salted tokens.
 class AccountNotifier extends AsyncNotifier<Credentials?> {
   @override
@@ -160,6 +167,21 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     final pass = await _read('pass');
     if (server == null || user == null || pass == null) return null;
     return Credentials(server, user, pass);
+  }
+
+  bool _changing = false;
+
+  /// One account change at a time: each puts the settings, the library file and the password of the account in use
+  /// aside, so two at once (a double tap in the switcher) filed one account's under the other. A second one meanwhile
+  /// throws [AccountsBusy], with nothing changed.
+  Future<void> _alone(Future<void> Function() change) async {
+    if (_changing) throw const AccountsBusy();
+    _changing = true;
+    try {
+      await change();
+    } finally {
+      _changing = false;
+    }
   }
 
   /// Checks the login with the server first; throws a readable error if it fails. Signing in while
@@ -172,6 +194,11 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     } finally {
       c.close();
     }
+    await _alone(() => _signedIn(creds, beforeSwitch));
+  }
+
+  Future<void> _signedIn(Credentials creds, Future<void> Function()? beforeSwitch) async {
+    final pass = creds.password;
     final all = await savedAccounts();
     final current = state.value;
     final existing = all.where((a) => a.server == creds.base && a.user == creds.username).firstOrNull;
@@ -197,7 +224,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
       state = AsyncData(acct.creds);
       Future.microtask(() => ref.read(syncProvider.notifier).sync()); // build the offline copy in the background
     } else {
-      await switchTo(acct, beforeSwitch: beforeSwitch);
+      await _switch(acct, _idOf(current), beforeSwitch);
     }
   }
 
@@ -232,7 +259,10 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   /// nothing changed when it can't.
   /// [reachedAt]: where the address in use is reached now (the client's base: its home-network address, a USB
   /// cable...), for asking it too. [connect]: how the check reaches the server (tests).
-  Future<void> changeAddress(String address, {String? reachedAt, ConnectTo? connect}) async {
+  Future<void> changeAddress(String address, {String? reachedAt, ConnectTo? connect}) =>
+      _alone(() => _changeAddress(address, reachedAt, connect));
+
+  Future<void> _changeAddress(String address, String? reachedAt, ConnectTo? connect) async {
     final cur = state.value;
     if (cur == null) throw const AddressRefused(AddressProblem.notAnAddress, 'Not signed in');
     final to = normalizeServerAddress(address);
@@ -311,11 +341,11 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 
   /// Use another saved server: its own library copy, downloads, queue and pins come back.
   /// [beforeSwitch] stops playback first (the player lives in the UI layer).
-  Future<void> switchTo(SavedAccount a, {Future<void> Function()? beforeSwitch}) async {
+  Future<void> switchTo(SavedAccount a, {Future<void> Function()? beforeSwitch}) => _alone(() async {
     final cur = state.value;
     if (cur != null && cur.base == a.server && cur.username == a.user) return;
     await _switch(a, cur == null ? null : _idOf(cur), beforeSwitch);
-  }
+  });
 
   static String _idOf(Credentials c) => SavedAccount(c.base, c.username, '', '').id;
 
@@ -337,7 +367,9 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 
   /// Signs out of this server. Another saved one, if any, takes its place. Its downloads stay on the device,
   /// in its own library file, for when you sign in to it again.
-  Future<void> signOut({Future<void> Function()? beforeSwitch}) async {
+  Future<void> signOut({Future<void> Function()? beforeSwitch}) => _alone(() => _signOut(beforeSwitch));
+
+  Future<void> _signOut(Future<void> Function()? beforeSwitch) async {
     final cur = state.value;
     final all = await savedAccounts();
     final rest = all.where((a) => cur == null || !(a.server == cur.base && a.user == cur.username)).toList();

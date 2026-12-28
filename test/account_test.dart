@@ -135,6 +135,29 @@ void main() {
     expect(prefs.getKeys().where((k) => k.contains('@')), isEmpty); // nothing of a's kept aside either
   });
 
+  test('two account changes at once: only the first is made, and nothing gets mixed up', () async {
+    final c = container();
+    await signIn(c, 'a');
+    await prefs.setString('queue', 'queue of a');
+    await signIn(c, 'b');
+    await prefs.setString('queue', 'queue of b');
+    final all = await savedAccounts();
+    final a = all.firstWhere((x) => x.user == 'a'), b = all.firstWhere((x) => x.user == 'b');
+    final n = c.read(accountProvider.notifier);
+    Future<void> slow() => Future<void>.delayed(const Duration(milliseconds: 50));
+    final first = n.switchTo(a, beforeSwitch: slow);
+    for (final again in [() => n.switchTo(a), n.signOut, () => n.signIn(server, 'c', 'pw')]) {
+      await expectLater(again(), throwsA(isA<AccountsBusy>()));
+    }
+    await first;
+    expect(c.read(accountProvider).value?.username, 'a');
+    expect((prefs.getString('queue'), prefs.getString('queue@${b.id}')), ('queue of a', 'queue of b'));
+    expect([for (final x in await savedAccounts()) x.user], ['a', 'b']);
+    await libraryDb.downloads(); // its library file is open
+    await n.switchTo(b); // and the next change goes on as ever
+    expect(prefs.getString('queue'), 'queue of b');
+  });
+
   test("after signing out of the last server, another server doesn't get its downloads", () async {
     final c = container();
     await signIn(c, 'a');
