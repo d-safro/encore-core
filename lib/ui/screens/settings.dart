@@ -59,6 +59,7 @@ class SettingsScreen extends ConsumerWidget {
     final n = ref.read(settingsProvider.notifier);
     final sync = ref.watch(syncProvider);
     void set(String k, Object v) => n.update({k: v});
+    final noSkipSilence = desktopEffectMissing('skipSilence');
     final privateUntil = ref.watch(privateSessionProvider);
     final privateOn = privateSessionOn(privateUntil, DateTime.now());
 
@@ -374,8 +375,9 @@ class SettingsScreen extends ConsumerWidget {
           SwitchListTile(
             secondary: const Icon(Icons.fast_forward_outlined),
             title: const Text('Skip silence'),
-            value: s.skipSilence,
-            onChanged: (v) => set('skipSilence', v),
+            subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
+            value: s.skipSilence && noSkipSilence == null,
+            onChanged: noSkipSilence != null ? null : (v) => set('skipSilence', v),
           ),
           // the skip back / forward buttons (player, notification, car, watch, desktop keys)
           ListTile(

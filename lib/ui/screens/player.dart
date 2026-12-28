@@ -860,6 +860,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
   var (vol, maxVol) = await AudioDevice.volume();
   var output = await AudioDevice.output();
   if (!context.mounted) return;
+  final noPitch = desktopEffectMissing('pitch'), noSkipSilence = desktopEffectMissing('skipSilence');
   await showAppSheet(
     useRootNavigator: true,
     context: context,
@@ -942,7 +943,18 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     label('Speed  ${s.speed.toStringAsFixed(2)}×'),
                     Slider(value: s.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => n.update({'speed': v})),
                     label('Pitch  ${s.pitch.toStringAsFixed(2)}×'),
-                    Slider(value: s.pitch, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => n.update({'pitch': v})),
+                    Slider(
+                      value: s.pitch,
+                      min: 0.5,
+                      max: 2.0,
+                      divisions: 30,
+                      onChanged: noPitch != null ? null : (v) => n.update({'pitch': v}),
+                    ),
+                    if (noPitch != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                        child: Text(noPitch, style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: Wrap(
@@ -978,8 +990,9 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     SwitchListTile(
                       secondary: const Icon(Icons.fast_forward_rounded),
                       title: const Text('Skip silence'),
-                      value: s.skipSilence,
-                      onChanged: (v) => n.update({'skipSilence': v}),
+                      subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
+                      value: s.skipSilence && noSkipSilence == null,
+                      onChanged: noSkipSilence != null ? null : (v) => n.update({'skipSilence': v}),
                     ),
                     ListTile(
                       leading: const Icon(Icons.surround_sound_rounded),
