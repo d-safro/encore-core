@@ -1442,8 +1442,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _scheduleSave();
   }
 
-  /// Replace a song's details everywhere in the queue (after a heart or rating change).
+  /// Replace a song's details everywhere in the queue (after a heart or rating change). Its heart is the one known
+  /// now: [s] can come from a page loaded before the like (rated there).
   void updateSong(Song s) {
+    s = _hearted(s);
     for (var i = 0; i < _songs.length; i++) {
       if (_songs[i].id == s.id) _songs[i] = s;
     }
@@ -2282,8 +2284,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       done = 'Added to ${ctx.name}';
     } else if (c != null && ctx?.kind == 'starred') {
       await c.star(id: s.id);
-      updateSong(s.copyWith(starred: true));
       container.read(heartsProvider.notifier).set(s.id, true);
+      updateSong(s.copyWith(starred: true));
       done = 'Added to Liked songs';
     }
     markKept(s);
@@ -2844,8 +2846,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final starred = rating.hasHeart();
     try {
       starred ? await c.star(id: s.id) : await c.unstar(id: s.id);
-      updateSong(s.copyWith(starred: starred));
       container.read(heartsProvider.notifier).set(s.id, starred);
+      updateSong(s.copyWith(starred: starred));
     } catch (_) {} // offline: the heart stays as it was
   }
 

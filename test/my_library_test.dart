@@ -129,6 +129,16 @@ class NoDownloads extends DownloadsNotifier {
 const _mine = Song(id: 'tr-1', title: 'One', artist: 'Alpha');
 const _theirs = Song(id: 'tr-2', title: 'Two', artist: 'Alpha', inLibrary: false);
 
+/// A player with [_mine], liked, in its queue.
+class _Queue extends EncoreAudioHandler {
+  _Queue(super.container);
+  final updated = <String>[];
+  @override
+  List<Song> get songs => [_mine.copyWith(starred: true), _theirs];
+  @override
+  void updateSong(Song s) => updated.add(s.id);
+}
+
 /// Syncs counted, not made (there's no server to copy).
 class CountedSync extends SyncNotifier {
   static int made = 0;
@@ -269,6 +279,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.mine, {'tr-1'});
     expect(find.byType(NotMineBadge), findsNothing);
+  });
+
+  testWidgets('taking out a liked song that\'s in the queue: its heart goes there too', (tester) async {
+    late WidgetRef page;
+    await _pump(tester, FakeConductor(), (context, ref) {
+      page = ref;
+      return TextButton(
+        onPressed: () => removeFromMyLibrary(context, ref, [_mine.id], '"One"'),
+        child: const Text('take out'),
+      );
+    });
+    final queue = audioHandler = _Queue(ProviderScope.containerOf(tester.element(find.text('take out'))));
+    page.read(heartsProvider.notifier).set(_mine.id, true);
+    await tester.tap(find.text('take out'));
+    await tester.pumpAndSettle();
+    expect(page.read(heartsProvider)[_mine.id], isFalse);
+    expect(queue.updated, [_mine.id], reason: 'the player puts the heart known now on it (hearts_in_player_test)');
   });
 
   testWidgets('someone sharing the library is told a shared song stays', (tester) async {

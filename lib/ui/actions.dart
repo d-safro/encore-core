@@ -896,6 +896,9 @@ Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<Strin
     for (final id in marked) {
       if (ref.read(heartsProvider)[id] ?? false) ref.read(heartsProvider.notifier).set(id, false); // its heart goes with it
     }
+    for (final s in audioHandler.songs) {
+      if (s.starred && marked.contains(s.id)) audioHandler.updateSong(s); // in the player and the notification too
+    }
     ref.invalidate(myLibraryProvider);
     ref.invalidate(starredProvider);
     undoToast(context, 'Took $what out of your library', () async {

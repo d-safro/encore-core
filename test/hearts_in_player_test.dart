@@ -82,6 +82,18 @@ void main() {
     expect(hearts(), {'x': false, 'a': true, 'b': true});
   });
 
+  test('rated on the page: the heart stays as it is, and the notification takes it off when pressed', () async {
+    await player.playSongs(page);
+    await player.customAction('toggleStar'); // liked there: the page's own list doesn't know
+    expect(hearts()['a'], isTrue);
+    player.updateSong(page[0].copyWith(userRating: 5)); // as rateSong does with the page's song
+    expect((player.currentSong?.starred, player.currentSong?.userRating), (true, 5));
+    expect(player.mediaItem.value?.rating?.hasHeart(), isTrue);
+    await player.customAction('toggleStar');
+    expect(asked, ['star a', 'unstar a']);
+    expect(hearts()['a'], isFalse);
+  });
+
   test('liked while shuffled: still liked in the old order, when shuffle is switched off', () async {
     await player.playSongs(page);
     await player.setShuffleKind(ShuffleKind.on);
