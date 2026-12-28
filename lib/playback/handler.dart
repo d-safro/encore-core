@@ -2545,6 +2545,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     await player.play();
   }
+
+  /// [play], done once the music has begun. (play() itself lasts as long as the music does: one who does things in
+  /// turn, like the remote's presses, would wait until it's paused.)
+  Future<void> startPlaying() => Future.any([play(), player.playingStream.firstWhere((on) => on)]);
+
   @override
   Future<void> pause() {
     _stopDj();
@@ -2613,7 +2618,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       // a queue that couldn't load yet (no server at start-up): it's tried again from the song picked
       _restoredIndex = index;
       _restoredPosition = Duration.zero;
-      return play();
+      return startPlaying();
     }
     _userMoved(index > (player.currentIndex ?? 0));
     index = await _keepQueuedAhead(index);

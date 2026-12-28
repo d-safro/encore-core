@@ -356,11 +356,11 @@ class DevicesNotifier extends Notifier<DevicesState> {
     try {
       switch (cmd['type']) {
         case DeviceCommand.play:
-          await h.play();
+          await h.startPlaying();
         case DeviceCommand.pause:
           await h.pause();
         case DeviceCommand.toggle:
-          h.playbackState.value.playing ? await h.pause() : await h.play();
+          h.playbackState.value.playing ? await h.pause() : await h.startPlaying();
         case DeviceCommand.next:
           await h.skipToNext();
         case DeviceCommand.previous:
