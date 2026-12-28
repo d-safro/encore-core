@@ -78,6 +78,12 @@ void main() {
   /// The formats asked of the server for the queue (null: the original file).
   List<String?> formats() => [for (final u in audio.addresses) u.queryParameters['format']];
 
+  /// The queue kept for the next time: how many songs, the one it's at, and where in it.
+  (int, int, int) saved() {
+    final j = jsonDecode(prefs.getString('queue')!) as Map;
+    return ((j['songs'] as List).length, j['index'] as int, j['position'] as int);
+  }
+
   test('on Wi-Fi: the original files, as chosen for Wi-Fi', () async {
     final h = open(ConnectivityResult.wifi);
     await wait(500);
@@ -105,5 +111,31 @@ void main() {
     await wait(800);
     expect(h.songs.map((s) => s.id), ['n1', 'n2']);
     expect(audio.heard, 'main:n1');
+  });
+
+  test('closed before the network is known: the queue from last time is still there the next time', () async {
+    final h = open(ConnectivityResult.wifi, after: null);
+    await wait(300);
+    time.run((_) => h.saveNow()); // as when quitting, or swiped away
+    await wait(100);
+    expect(saved(), (3, 1, 10000));
+  });
+
+  test('another account is switched to before the network is known: this one keeps its queue', () async {
+    final h = open(ConnectivityResult.wifi, after: 1000);
+    await wait(300);
+    time.run((_) => h.leaveServer());
+    await wait(2000);
+    expect(saved(), (3, 1, 10000));
+    expect(h.songs, isEmpty);
+  });
+
+  test('Play is pressed before the network is known: the queue plays once it is', () async {
+    final h = open(ConnectivityResult.wifi, after: 1000);
+    await wait(300);
+    time.run((_) => h.play());
+    await wait(2000);
+    expect(audio.heard, 'main:s2');
+    expect(audio.main.position.inSeconds, 10);
   });
 }

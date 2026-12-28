@@ -2509,7 +2509,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Remember the queue and position now (before quitting).
   Future<void> saveNow() => _saveQueue();
 
+  /// The queue from last time isn't back yet: what's saved is still the real one.
+  bool _restoring = false;
+
   Future<void> _saveQueue() async {
+    if (_restoring && _songs.isEmpty) return;
     // a queue that couldn't load (no server at start-up, not downloaded): its place stays as it was
     final i = _held ? _restoredIndex : player.currentIndex ?? 0;
     final pos = _held ? _restoredPosition.inMilliseconds : player.position.inMilliseconds;
@@ -2582,9 +2586,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final raw = prefs.getString('queue');
     if (raw == null || container.read(clientProvider) == null) return;
     final gen = _queueGen;
-    await _networkKnown;
-    if (gen != _queueGen || _songs.isNotEmpty) return; // something else plays already
+    _restoring = true;
     try {
+      await _networkKnown;
+      if (gen != _queueGen || _songs.isNotEmpty) return; // something else plays already
       final j = jsonDecode(raw) as Map<String, dynamic>;
       final songs = (j['songs'] as List).map((e) => Song.fromJson((e as Map).cast<String, dynamic>())).toList();
       if (songs.isEmpty) return;
@@ -2618,6 +2623,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _rebroadcast();
     } catch (_) {
       _songs.clear();
+    } finally {
+      _restoring = false;
     }
   }
 
