@@ -1567,7 +1567,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return saveBookPlace(s.id, player.position);
     }
     final c = container.read(clientProvider);
-    if (c == null || container.read(offlineProvider)) return;
+    if (c == null) return;
     final now = _podSavedAt = DateTime.now();
     final pos = player.position.inMilliseconds;
     final len = (player.duration ?? Duration(seconds: s.duration ?? 0)).inMilliseconds;
@@ -1576,6 +1576,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _podDone = played ? s.id : null;
     final place = EpisodePlace(played ? 0 : pos, played: played, at: now.millisecondsSinceEpoch);
     keepEpisodePlace(s.id, place);
+    if (container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
     await _sendPlace(c, s.id, place);
   }
 
@@ -1592,7 +1593,39 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         await c.podcastProgress(id, positionMs: place.position);
       }
       episodePlaceSent(id, place);
+    } on SubsonicException catch (e) {
+      if (e.code == 70) keepEpisodePlace(id, null); // the server doesn't have it any more
     } catch (_) {}
+  }
+
+  bool _sendingPlaces = false;
+
+  /// Places in episodes that the server couldn't be told (it was away) are sent now. A place further on, from
+  /// another device meanwhile, stays.
+  Future<void> _sendPlaces() async {
+    final c = container.read(clientProvider);
+    if (c == null || _sendingPlaces) return;
+    _sendingPlaces = true;
+    try {
+      for (final id in [for (final e in episodePlaces().entries) if (!e.value.sent) e.key]) {
+        PodcastEpisode? there;
+        try {
+          there = await c.podcastEpisode(id);
+        } on SubsonicException catch (e) {
+          if (e.code == 0) return; // no answer: the next time. (Else an older server that can't say)
+        }
+        if (container.read(clientProvider) != c) return; // on to another server
+        final mine = episodePlaces()[id];
+        if (mine == null || mine.sent) continue; // told meanwhile
+        there != null && serverPlaceWins(mine, there.position)
+            ? keepEpisodePlace(id, EpisodePlace(there.position, played: there.played, at: mine.at, sent: true))
+            : await _sendPlace(c, id, mine);
+      }
+    } catch (_) {
+      // no answer: the next time
+    } finally {
+      _sendingPlaces = false;
+    }
   }
 
   // ── Mixes ──
@@ -2340,8 +2373,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   bool _flushing = false;
 
-  /// Plays that happened offline are sent when the server is reachable again (and when the app starts).
+  /// Plays that happened offline are sent when the server is reachable again (and when the app starts), and so
+  /// are your places in episodes.
   Future<void> flushOfflineScrobbles() async {
+    unawaited(_sendPlaces());
     final list = prefs.getStringList('pendingScrobbles') ?? [];
     final c = container.read(clientProvider);
     if (list.isEmpty || c == null || _flushing) return; // once at a time: twice would count plays twice

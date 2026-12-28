@@ -1,6 +1,6 @@
-// Your place in a podcast episode: tapped again on a page that stayed open, it goes on where you stopped.
-// The real player (playback/handler.dart) on a pretend sound system and pretend time, with a pretend
-// server that keeps the places.
+// Your place in a podcast episode: tapped again on a page that stayed open, it goes on where you stopped; what
+// you hear offline is remembered, and told to the server when it's back. The real player (playback/handler.dart)
+// on a pretend sound system and pretend time, with a pretend server that keeps the places.
 import 'dart:convert';
 
 import 'package:encore_core/core/settings.dart';
@@ -58,6 +58,11 @@ void main() {
     time.run((_) => what());
     await wait();
   }
+
+  Future<void> away(bool v) => now(() {
+    container.read(_away.notifier).set(v);
+    if (!v) player.flushOfflineScrobbles(); // as app.dart does when the server is back
+  });
 
   FakePlayer main() => audio.made.lastWhere((p) => !p.gone && p.songs.isNotEmpty);
 
@@ -122,6 +127,11 @@ void main() {
     await now(() => player.pause());
   }
 
+  Future<void> music() => now(() => player.playSongs(const [
+    Song(id: 's1', title: 's1', duration: 180),
+    Song(id: 's2', title: 's2', duration: 180),
+  ]));
+
   group('tapped again on a page that stayed open', () {
     test('it goes on where you stopped', () async {
       await hear('pe-1', _min * 20);
@@ -166,6 +176,68 @@ void main() {
       await now(() => player.playEpisode(listed('pe-1', at: _min * 10)));
       expect(main().position.inMinutes, 10);
       expect(asked, isNot(contains('getPodcastEpisode')));
+    });
+  });
+
+  group('a downloaded episode heard while the server is away', () {
+    test('its place, and one heard to the end, reach the server when it\'s back', () async {
+      await away(true);
+      await hear('pe-1', _min * 20);
+      await hear('pe-2', _min * 59);
+      await music();
+      expect(prefs.getString('podcastDone'), isNull);
+      await away(false);
+      await wait(5);
+      expect(server['pe-1']!.$1, greaterThanOrEqualTo(1200000));
+      expect(server['pe-2']!.$2, isTrue);
+      expect(jsonDecode(prefs.getString('podcastDone')!), contains('pe-2')); // its download can go after a week
+      // told once
+      asked.clear();
+      await away(true);
+      await away(false);
+      await wait(5);
+      expect(asked, isNot(contains('setPodcastProgress')));
+    });
+
+    test('tapped again while still away: from where you stopped', () async {
+      await away(true);
+      await hear('pe-1', _min * 20);
+      await music();
+      await now(() => player.playEpisode(listed('pe-1')));
+      expect(main().position.inMinutes, 20);
+    });
+
+    test('further on another device meanwhile: that place stays', () async {
+      await away(true);
+      await hear('pe-1', _min * 20);
+      await music();
+      server['pe-1'] = (2400000, false);
+      await away(false);
+      await wait(5);
+      expect(server['pe-1'], (2400000, false));
+      await now(() => player.playEpisode(listed('pe-1')));
+      expect(main().position.inMinutes, 40);
+    });
+
+    test('an older server that can\'t be asked about one episode is told all the same', () async {
+      knowsEpisodes = false;
+      await away(true);
+      await hear('pe-1', _min * 20);
+      await music();
+      await away(false);
+      await wait(5);
+      expect(server['pe-1']!.$1, greaterThanOrEqualTo(1200000));
+    });
+
+    test('the server is gone again before it was told: the next time, then', () async {
+      await away(true);
+      await hear('pe-1', _min * 20);
+      await music();
+      await now(() => player.flushOfflineScrobbles());
+      expect(server['pe-1']!.$1, 0);
+      await away(false);
+      await wait(5);
+      expect(server['pe-1']!.$1, greaterThanOrEqualTo(1200000));
     });
   });
 }
