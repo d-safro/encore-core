@@ -1004,8 +1004,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _onDevice(s) || // always, also offline
       (container.read(clientProvider) != null && !container.read(offlineProvider));
 
-  /// Plays with no server: a file on this device (local_files.dart), or a download.
-  bool _onDevice(Song s) => isLocalFileId(s.id) || container.read(downloadsProvider).files.containsKey(s.id);
+  /// Plays with no server: a file on this device (local_files.dart), or a download (a book's are its own:
+  /// data/book_downloads.dart).
+  bool _onDevice(Song s) =>
+      isLocalFileId(s.id) ||
+      container.read(downloadsProvider).files.containsKey(s.id) ||
+      (isAudiobookId(s.id) && (audiobookUrl(s.id)?.startsWith('file:') ?? false));
 
   final Set<String> _onPhone = {}; // queue songs whose source is the downloaded file
 
