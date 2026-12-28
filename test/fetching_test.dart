@@ -169,6 +169,38 @@ void main() {
       expect(f.playsAtOnce('dz-t-2'), isFalse, reason: 'another server: nothing is known');
     });
 
+    test('the next song is got ready ahead, once, where the server plays songs at once', () async {
+      final readied = <String>[];
+      final g = SongFetcher(ask: server.call, getReady: (id) async => readied.add(id), clock: () => now);
+      addTearDown(g.reset);
+      server.instant = true;
+      await g.loadRules();
+      g.ahead('dz-t-1');
+      g.ahead('dz-t-1');
+      g.ahead('42'); // one of your own songs: nothing to get ready
+      expect(readied, ['dz-t-1']);
+      // one the server said it can't play at once, or that's here already: not asked
+      server.playing['dz-t-2'] = 'failed';
+      server.status['dz-t-3'] = ('ready', 's3');
+      await g.want(['dz-t-2', 'dz-t-3']);
+      g.ahead('dz-t-2');
+      g.ahead('dz-t-3');
+      expect(readied, ['dz-t-1']);
+      // a server that doesn't play songs at once: nothing is got ready
+      final h = SongFetcher(ask: server.call, getReady: (id) async => readied.add(id), clock: () => now);
+      addTearDown(h.reset);
+      server.instant = false;
+      await h.loadRules();
+      h.ahead('dz-t-4');
+      expect(readied, ['dz-t-1']);
+      // forgotten with the server: asked again
+      g.reset();
+      server.instant = true;
+      await g.loadRules();
+      g.ahead('dz-t-1');
+      expect(readied, ['dz-t-1', 'dz-t-1']);
+    });
+
     test('a server that doesn\'t say (music-lookup, an older Conductor) plays nothing at once', () {
       final r = LookupReport.fromJson({
         'song': [
