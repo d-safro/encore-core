@@ -85,6 +85,12 @@ void main() {
     }
   });
 
+  testWidgets('Discover: a mood\'s name stays on one line on a narrow phone', (t) async {
+    if (!asPhone) return;
+    await pumpPhone(t, '/discover', size: const Size(360, 740));
+    expect(_whole(t, find.widgetWithText(OneLine, 'Melancholy')), isTrue);
+  });
+
   testWidgets('Your listening writes its numbers as Curtain Call does', (t) async {
     if (!asPhone) return;
     await pumpPhone(t, '/stats');

@@ -1269,14 +1269,19 @@ class PageTitle extends StatelessWidget {
   }
 }
 
-/// A name that stays on one line in a narrow, fixed place (a segment of a segmented button): where it doesn't
+/// A name that stays on one line in a narrow, fixed place (a segment of a segmented button, a mood's tile): where it doesn't
 /// fit it's drawn smaller, not broken in the middle of a word ("Mont" over "h", on a small phone with large text).
 class OneLine extends StatelessWidget {
-  const OneLine(this.text, {super.key});
+  const OneLine(this.text, {super.key, this.style, this.alignment = Alignment.center});
   final String text;
+  final TextStyle? style;
+  final AlignmentGeometry alignment;
   @override
-  Widget build(BuildContext context) =>
-      FittedBox(fit: BoxFit.scaleDown, child: Text(text, maxLines: 1, softWrap: false));
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: alignment,
+    child: Text(text, maxLines: 1, softWrap: false, style: style),
+  );
 }
 
 /// Fades [child]'s left and right ends out over [width]: for a row that scrolls sideways under the screen's
