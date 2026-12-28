@@ -705,11 +705,15 @@ class LikedArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [cs.primary, cs.tertiary]),
-      ),
-      child: heart <= 0 ? null : Center(child: Icon(Icons.favorite_rounded, color: cs.onPrimary, size: heart)),
+    // (BigGradient: behind Liked songs' header this is as wide as the page)
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        BigGradient(
+          LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [cs.primary, cs.tertiary]),
+        ),
+        if (heart > 0) Center(child: Icon(Icons.favorite_rounded, color: cs.onPrimary, size: heart)),
+      ],
     );
   }
 }

@@ -823,7 +823,12 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                 ),
                 Expanded(
                   // faders, as on a mixing desk: one even track (Material's fill from the bottom made 0 dB look
-                  // half turned up), the knob shows the level; not spread across a wide window
+                  // half turned up), the knob shows the level; not spread across a wide window, nor (on a computer)
+                  // down a tall one, where a fader ran the height of the screen
+                  child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: isDesktop ? 420 : double.infinity),
                   child: DesktopColumn(
                     max: 720,
                     child: SliderTheme(
@@ -869,6 +874,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                     ],
                   ),
                     ),
+                  ),
+                  ),
                   ),
                 ),
               ],

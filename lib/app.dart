@@ -548,9 +548,9 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     final typography = Typography.material2021(platform: TargetPlatform.android);
     var text = (dark ? typography.white : typography.black)
         .apply(fontFamily: font, bodyColor: cs.onSurface, displayColor: cs.onSurface);
-    if (font != null && !isDesktop) {
+    if (font != null) {
       // Inter is drawn to sit close at reading sizes. Material's letter spacing is made for Roboto, and on Inter
-      // it left every row and paragraph looking loosely typed (the phone's own typeface keeps Material's).
+      // it left every row and paragraph looking loosely typed (the system's own typeface keeps Material's).
       TextStyle? set(TextStyle? st, double spacing) => st?.copyWith(letterSpacing: spacing);
       text = text.copyWith(
         titleMedium: set(text.titleMedium, 0),
@@ -671,6 +671,8 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
+        // desktop: a message is a small box in the middle, not a bar as wide as the window
+        width: isDesktop ? 520 : null,
         backgroundColor: cs.inverseSurface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(r(12))),
       ),

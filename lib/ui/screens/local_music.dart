@@ -81,6 +81,26 @@ class _LocalMusicScreenState extends ConsumerState<LocalMusicScreen> {
                 ),
               ),
             )
+          // nothing found (and no playlists kept here): the same kind of empty page as everywhere else, saying
+          // where Encore looked (it was one small grey line at the top of an empty page)
+          : l.loaded && !l.scanning && l.tracks.isEmpty && ref.watch(devicePlaylistsProvider).isEmpty
+          ? EmptyState(
+              isDesktop ? Icons.computer_rounded : Icons.library_music_outlined,
+              'No music found on $where',
+              hint: isDesktop
+                  ? 'Music files in your Music folder, and in the folders you pick in Settings, show here when they '
+                        "aren't in your server's library. They play offline and stay private."
+                  : "Music files on $where that aren't in your server's library show here. They play offline "
+                        'and stay private.',
+              action: isDesktop
+                  ? OutlinedButton.icon(
+                      onPressed: () => context.push('/settings'),
+                      icon: const Icon(Icons.folder_open_rounded),
+                      label: const Text('Folders to look in'),
+                    )
+                  : null,
+              scrolls: true,
+            )
           : ListView.builder(
               itemCount: songs.length + 2,
               itemBuilder: (context, i) {
