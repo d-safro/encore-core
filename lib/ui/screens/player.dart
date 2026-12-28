@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -95,7 +96,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (item == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: const Center(child: Text('Nothing playing')),
+        body: const EmptyState(
+          Icons.music_off_outlined,
+          'Nothing playing',
+          hint: 'Play a song, an album or a playlist and it shows here.',
+          scrolls: true,
+        ),
       );
     }
     final look = AppLook.of(context);
@@ -754,25 +760,47 @@ class _BottomRow extends ConsumerWidget {
           // where the sound plays takes the room the four buttons leave, and its name ends in "…" there (a long
           // headphone name on a narrow phone, or large text, pushed Queue off the edge)
           Flexible(
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant,
-              ),
-              onPressed: () => showSoundPanel(context, ref),
-              icon: Icon(switch (output?.$2) {
-                'bluetooth' => Icons.bluetooth_audio_rounded,
-                'headphones' => Icons.headphones_rounded,
-                'tv' => Icons.tv_rounded,
-                _ => Icons.speaker_rounded,
-              }, size: 20),
-              label: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  output?.$1 ?? (isWeb ? 'This browser' : (isDesktop ? 'This computer' : 'This phone')),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final name = output?.$1 ?? (isWeb ? 'This browser' : (isDesktop ? 'This computer' : 'This phone'));
+                final colour = output != null && output.$2 != 'speaker' ? cs.primary : cs.onSurfaceVariant;
+                final icon = Icon(switch (output?.$2) {
+                  'bluetooth' => Icons.bluetooth_audio_rounded,
+                  'headphones' => Icons.headphones_rounded,
+                  'tv' => Icons.tv_rounded,
+                  _ => Icons.speaker_rounded,
+                }, size: 20);
+                // Room for only a few letters of the name (a small phone with large text showed "This…"): the
+                // icon alone says more, and the name is what it's called to a screen reader and on a long press.
+                final style = Theme.of(context).textTheme.labelLarge;
+                final p = TextPainter(
+                  text: TextSpan(text: name, style: style),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                )..layout();
+                final wanted = p.width, letter = p.height * 0.55;
+                p.dispose();
+                const around = 52.0; // the button's padding, its icon and the gap after it
+                if (box.maxWidth - around < math.min(wanted, letter * 7)) {
+                  return IconButton(
+                    key: const ValueKey('output-icon'),
+                    tooltip: 'Playing on $name',
+                    color: colour,
+                    icon: icon,
+                    onPressed: () => showSoundPanel(context, ref),
+                  );
+                }
+                return TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: colour),
+                  onPressed: () => showSoundPanel(context, ref),
+                  icon: icon,
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 150),
+                    child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                );
+              },
             ),
           ),
           Row(
@@ -1428,7 +1456,7 @@ class QueueScreen extends ConsumerWidget {
         centerTitle: embedded ? true : null,
         toolbarHeight: embedded ? 60 : null,
         titleTextStyle: embedded ? Theme.of(context).textTheme.titleSmall : null,
-        title: Text('Queue · ${nSongs(songs.length)}'),
+        title: PageTitle('Queue · ${nSongs(songs.length)}', short: 'Queue'),
         actions: inColumn ? null : actions,
       ),
       // the whole window (the full-screen player's Queue on a desktop): a readable column, not rows 1,500 px wide

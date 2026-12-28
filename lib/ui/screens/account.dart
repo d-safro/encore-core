@@ -60,6 +60,9 @@ class AccountScreen extends ConsumerWidget {
     final others = [...?ref.watch(accountsProvider).value?.where((e) => !e.current)];
     final kind = ref.watch(serverKindProvider).value ?? '';
     final canChangePassword = ref.watch(passwordChangeProvider);
+    // what "This account" has under it (see the heading)
+    final hasLibrary = ref.watch(myLibraryProvider).value != null;
+    final hasDownloads = ref.watch(downloadsProvider.select((d) => d.files.isNotEmpty || d.pins.isNotEmpty));
     // a picture and a name of your own, where the server keeps them (Conductor's encore.account); else greyed out
     // with why
     final editable = ref.watch(accountExtensionProvider).value == true;
@@ -144,7 +147,9 @@ class AccountScreen extends ConsumerWidget {
                   title: const Text('Change picture and name'),
                   subtitle: Text(why),
                 ),
-              const SectionTitle('This account'),
+              // (a server that keeps no library of your own and can't change a password, with nothing downloaded,
+              // left the heading over nothing)
+              if (hasLibrary || canChangePassword || (can.downloads && hasDownloads)) const SectionTitle('This account'),
               const LibraryTiles(),
               if (canChangePassword)
                 ListTile(

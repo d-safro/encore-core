@@ -102,8 +102,9 @@ class _Tabs extends StatelessWidget {
         Tab(text: 'Genres', height: 36),
       ],
     );
-    // desktop: on the left under the title, like the rest of the page
-    return isDesktop ? Align(alignment: Alignment.centerLeft, child: bar) : bar;
+    // desktop: on the left under the title, like the rest of the page. The phone: seven tabs are wider than the
+    // screen, and the ones that run off its edges fade out there
+    return isDesktop ? Align(alignment: Alignment.centerLeft, child: bar) : EdgeFade(child: bar);
   }
 }
 
@@ -583,7 +584,9 @@ class _GenresTab extends ConsumerWidget {
         children: [
           for (final g in genres)
             ListTile(
-              leading: const Cover('', size: 46, radius: 8, icon: Icons.label_outline), // a tile, like the other tabs' rows
+              // a tile, like the other tabs' rows, in the genre's own colour (the desktop's tiles have it too): the
+              // same gray tile on every row gave the eye nothing to find a genre by
+              leading: _GenreTile(g.name),
               title: Text(g.name),
               subtitle: Text(
                 [if (g.albumCount > 0) plural(g.albumCount, 'album'), if (g.songCount > 0) nSongs(g.songCount)].join(' · '),
@@ -593,6 +596,25 @@ class _GenresTab extends ConsumerWidget {
         ],
       );
     }, onRetry: () => ref.invalidate(genresProvider));
+  }
+}
+
+/// The phone's tile at the start of a genre's row, in the genre's colour.
+class _GenreTile extends StatelessWidget {
+  const _GenreTile(this.name);
+  final String name;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        color: genreColor(name, cs.brightness),
+        borderRadius: BorderRadius.circular(AppLook.of(context).r(8)),
+      ),
+      child: Icon(Icons.label_outline, size: 22, color: cs.onSurface.withValues(alpha: 0.85)),
+    );
   }
 }
 

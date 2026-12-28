@@ -155,12 +155,26 @@ class FollowingScreen extends StatelessWidget {
                   ),
                 ),
               )
-            : const TabBar(
-                tabs: [
-                  Tab(text: 'Artists'),
-                  Tab(text: 'New releases'),
-                  Tab(text: 'Shows'),
-                ],
+            // the phone: the Library's tabs too, from the left under the title. Spread across the page, a third
+            // of a small phone with large text was too narrow for "New releases" (it read "New rel")
+            : const PreferredSize(
+                preferredSize: Size.fromHeight(52),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: EdgeFade(
+                    child: TabBar(
+                      isScrollable: true,
+                      tabAlignment: TabAlignment.start,
+                      padding: EdgeInsets.only(right: 8),
+                      labelPadding: EdgeInsets.symmetric(horizontal: 16),
+                      tabs: [
+                        Tab(text: 'Artists', height: 36),
+                        Tab(text: 'New releases', height: 36),
+                        Tab(text: 'Shows', height: 36),
+                      ],
+                    ),
+                  ),
+                ),
               ),
       ),
       body: const TabBarView(children: [_ArtistsTab(), _ReleasesTab(), _ShowsTab()]),

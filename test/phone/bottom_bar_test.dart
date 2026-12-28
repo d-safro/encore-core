@@ -6,7 +6,8 @@ import 'package:encore_core/core/appearance.dart';
 import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/ui/screens/audiobooks.dart';
 import 'package:encore_core/ui/tab_bar.dart';
-import 'package:flutter/widgets.dart' show Scrollable;
+import 'package:flutter/widgets.dart' show Offset, Scrollable, ScrollableState;
+import 'package:material_ui/material_ui.dart' show DefaultTabController, TabBarView;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/phone_rig.dart';
@@ -64,6 +65,27 @@ void main() {
     router.push('/album/al2');
     await settle(t);
     expect(open(t), 2);
+  });
+
+  testWidgets('the open tab, tapped again, goes back to the top of its page', (t) async {
+    if (!asPhone) return;
+    final router = await pumpPhone(t, '/library?tab=4'); // Songs
+    final list = find.descendant(of: find.byType(TabBarView), matching: find.byType(Scrollable)).last;
+    double scrolled() => t.state<ScrollableState>(list).position.pixels;
+    await t.drag(list, const Offset(0, -600));
+    await settle(t);
+    expect(scrolled(), greaterThan(300));
+    await t.tap(find.descendant(of: find.byType(EncoreTabBar), matching: find.text('Library')));
+    await settle(t);
+    expect(scrolled(), 0);
+    expect(router.state.uri.path, '/library');
+    expect(DefaultTabController.of(t.element(find.byType(TabBarView))).index, 4, reason: 'still on Songs');
+    // from a page opened inside the tab, the tap still goes back to the tab's own page
+    router.push('/album/al2');
+    await settle(t);
+    await t.tap(find.descendant(of: find.byType(EncoreTabBar), matching: find.text('Library')));
+    await settle(t);
+    expect(router.state.uri.path, '/library');
   });
 
   testWidgets('audiobooks have no tab: their page is opened from Settings, over the tab you were on', (t) async {

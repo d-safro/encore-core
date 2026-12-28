@@ -45,7 +45,7 @@ class AppearanceScreen extends ConsumerWidget {
               child: SegmentedButton<T>(
                 showSelectedIcon: false,
                 style: const ButtonStyle(tapTargetSize: MaterialTapTargetSize.padded), // 48 dp to touch (compact was 40)
-                segments: [for (final e in options.entries) ButtonSegment(value: e.key, label: Text(e.value))],
+                segments: [for (final e in options.entries) ButtonSegment(value: e.key, label: OneLine(e.value))],
                 selected: {selected},
                 onSelectionChanged: (v) => onChanged(v.first),
               ),
