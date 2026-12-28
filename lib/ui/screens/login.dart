@@ -7,6 +7,7 @@ import '../../core/platform.dart';
 import '../../data/account.dart';
 import '../../data/local_link.dart';
 import '../../data/pairing.dart';
+import '../../data/safe_store.dart';
 import '../../data/subsonic.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -163,6 +164,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       Padding(
                         padding: const EdgeInsets.only(top: 12),
                         child: Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                      ),
+                    if (!SafeStore.keeps)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(SafeStore.notKept, style: t.bodySmall),
                       ),
                     const SizedBox(height: 24),
                     FilledButton(

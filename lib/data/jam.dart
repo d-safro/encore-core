@@ -443,7 +443,7 @@ class JamNotifier extends Notifier<JamState> {
         if (by.isNotEmpty) addedBy[id] = by;
         // into Next in queue, after the songs added before (by guests or by you) still to come, like Spotify Jam
         await audioHandler.addLast(songs);
-        if (!audioHandler.player.playing && audioHandler.songs.length == 1) await audioHandler.play();
+        if (!audioHandler.player.playing && audioHandler.songs.length == 1) await audioHandler.startPlaying();
       case 'move':
         final from = _find(id, (cmd['from'] as num?)?.toInt() ?? -1);
         final to = ((cmd['to'] as num?)?.toInt() ?? from)

@@ -245,8 +245,22 @@ void addAccount(BuildContext context, AccountEntry? me) => Navigator.of(context,
 
 /// Switches to [to]. The song playing stops; the queue of the account left is kept for when you come back, and
 /// [to]'s comes back. Asks first only when you're hosting a Jam (it ends for the people in it). False when it
-/// didn't switch (you said no, or it couldn't: a message says why).
+/// didn't switch (you said no, or it couldn't: a message says why). A second tap while it switches does nothing.
 Future<bool> switchAccount(BuildContext context, WidgetRef ref, AccountEntry to) async {
+  if (_switching) return false;
+  _switching = true;
+  try {
+    return await _switchAccount(context, ref, to);
+  } finally {
+    _switching = false;
+  }
+}
+
+/// (Not until the queue of the account switched to has loaded: that can take long when its server is away, and you
+/// can switch back meanwhile.)
+bool _switching = false;
+
+Future<bool> _switchAccount(BuildContext context, WidgetRef ref, AccountEntry to) async {
   if (ref.read(jamProvider).active) {
     final go = await confirm(
       context,
@@ -261,6 +275,7 @@ Future<bool> switchAccount(BuildContext context, WidgetRef ref, AccountEntry to)
   toast(context, 'Switching to ${to.name}…');
   try {
     await ref.read(accountProvider.notifier).switchTo(to.account, beforeSwitch: audioHandler.leaveServer);
+    _switching = false;
     await audioHandler.enterServer();
     return true;
   } catch (e) {

@@ -244,6 +244,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     container.listen(downloadsProvider.select((d) => d.files.length), (prev, next) {
       if (next > (prev ?? 0)) useDownloadedFiles();
     });
+    onBookAddresses = refreshStreams; // an audiobook's files are at a new address on Audiobookshelf
     // a USB cable to the server's computer plugged in or out: queued songs stream the new way
     container.listen(clientProvider.select((c) => c?.base), (prev, next) {
       if (prev != null && next != null && prev != next) refreshStreams();
@@ -1571,6 +1572,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return;
     }
     if (isAudiobookId(s.id)) {
+      if (await bookMoved(s.id)) {
+        if (player.playing) player.play();
+        return;
+      }
+      if (dropped()) return;
       // a book doesn't go on without one of its parts (and Audiobookshelf being away would lose your place)
       playerNotices.add("Couldn't play \"${s.title}\"");
       return player.pause();
@@ -2698,6 +2704,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     await player.play();
   }
+
+  /// [play], done once the music has begun. (play() itself lasts as long as the music does: one who does things in
+  /// turn, like the remote's presses, would wait until it's paused.)
+  Future<void> startPlaying() => Future.any([play(), player.playingStream.firstWhere((on) => on)]);
+
   @override
   Future<void> pause() {
     _stopDj();
@@ -2766,7 +2777,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       // a queue that couldn't load yet (no server at start-up): it's tried again from the song picked
       _restoredIndex = index;
       _restoredPosition = Duration.zero;
-      return play();
+      return startPlaying();
     }
     _userMoved(index > (player.currentIndex ?? 0));
     index = await _keepQueuedAhead(index);

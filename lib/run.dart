@@ -16,6 +16,7 @@ import 'core/platform.dart';
 import 'core/settings.dart';
 import 'data/account.dart';
 import 'data/cover_cache.dart';
+import 'data/safe_store.dart';
 import 'data/saved_covers.dart';
 import 'data/saved_lyrics.dart';
 import 'data/db.dart';
@@ -44,6 +45,7 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
   await host.afterPrefs(); // the desktop: its window
   // Linux with no keyring service running: every read of the saved sign-in throws. Open signed out instead
   // of never showing a window.
+  if (isWeb) await SafeStore.check();
   final keyring = await keyringWorks();
   libraryDb = await LibraryDb.open(file: keyring ? await _dbFile() : 'encore.db'); // each server has its own copy
   // the covers kept with the downloads: before the player, which shows them on the lock screen
