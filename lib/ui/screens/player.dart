@@ -75,7 +75,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final item = ref.watch(mediaItemProvider).value;
     final song = ref.watch(currentSongProvider);
     final base = Theme.of(context);
-    final scheme = ref.watch(artSchemeProvider(song?.coverArt ?? '')).value;
+    final art = ref.watch(artSchemeProvider(song?.coverArt ?? '')).value;
+    // the cover's colours are made for a dark page: on the light theme they're made again for a light one (the
+    // heart and the seek bar's knob were a pale orange on pale orange)
+    final scheme = art == null || base.brightness == Brightness.dark
+        ? art
+        : ColorScheme.fromSeed(seedColor: art.primary, brightness: Brightness.light);
     final theme = scheme == null
         ? base
         : base.copyWith(

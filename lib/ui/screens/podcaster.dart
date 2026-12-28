@@ -352,14 +352,12 @@ class _Header extends StatelessWidget {
                 imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
                 child: art(double.infinity, fill: true),
               ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [bg.withValues(alpha: 0.35), bg.withValues(alpha: 0.85), bg],
-                    stops: const [0, 0.7, 1],
-                  ),
+              BigGradient(
+                LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [bg.withValues(alpha: 0.35), bg.withValues(alpha: 0.85), bg],
+                  stops: const [0, 0.7, 1],
                 ),
               ),
             ],

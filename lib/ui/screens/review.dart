@@ -293,17 +293,29 @@ class _Backdrop extends StatelessWidget {
   final ColorScheme scheme;
   final Widget child;
   @override
-  Widget build(BuildContext context) => AnimatedContainer(
-    duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 500),
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color.lerp(scheme.primary, Colors.black, 0.35)!, Color.lerp(scheme.tertiary, Colors.black, 0.75)!],
-      ),
-    ),
-    child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: child),
-  );
+  Widget build(BuildContext context) {
+    final time = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 500);
+    // (BigGradient: the story fills the window)
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: TweenAnimationBuilder<Color?>(
+            duration: time,
+            tween: ColorTween(end: Color.lerp(scheme.primary, Colors.black, 0.35)),
+            builder: (_, from, _) => TweenAnimationBuilder<Color?>(
+              duration: time,
+              tween: ColorTween(end: Color.lerp(scheme.tertiary, Colors.black, 0.75)),
+              builder: (_, to, _) => BigGradient(
+                LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [from!, to!]),
+              ),
+            ),
+          ),
+        ),
+        DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: child),
+      ],
+    );
+  }
 }
 
 /// A number or a word, big.
@@ -537,15 +549,18 @@ class ShareCard extends ConsumerWidget {
         );
         return ClipRRect(
           borderRadius: BorderRadius.circular(20 * u),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
+          // (BigGradient: the card is drawn big to be saved as a picture)
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+            Positioned.fill(
+              child: BigGradient(LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [Color.lerp(scheme.primary, Colors.black, 0.25)!, Color.lerp(scheme.tertiary, Colors.black, 0.8)!],
-              ),
+              )),
             ),
-            child: Padding(
+            Padding(
               padding: EdgeInsets.all(24 * u),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -595,6 +610,7 @@ class ShareCard extends ConsumerWidget {
                 ],
               ),
             ),
+            ],
           ),
         );
       },

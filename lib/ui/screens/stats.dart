@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/platform.dart';
 import '../../data/account.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
@@ -49,6 +50,84 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
   Widget build(BuildContext context) {
     final stats = ref.watch(statsProvider((_period, _offset)));
     final t = Theme.of(context).textTheme;
+    final periods = SegmentedButton<String>(
+      segments: const [
+        ButtonSegment(value: 'week', label: Text('Week')),
+        ButtonSegment(value: 'month', label: Text('Month')),
+        ButtonSegment(value: 'year', label: Text('Year')),
+        ButtonSegment(value: 'all', label: Text('All time')),
+      ],
+      selected: {_period},
+      showSelectedIcon: false,
+      onSelectionChanged: (v) => setState(() {
+        _period = v.first;
+        _offset = 0;
+      }),
+    );
+    final earlier = IconButton(
+      tooltip: 'Earlier',
+      icon: const Icon(Icons.chevron_left_rounded),
+      onPressed: () => setState(() => _offset++),
+    );
+    final later = IconButton(
+      tooltip: 'Later',
+      icon: const Icon(Icons.chevron_right_rounded),
+      onPressed: _offset == 0 ? null : () => setState(() => _offset--),
+    );
+    // the story of this year / month, with a picture to share
+    final review = (_period == 'year' || _period == 'month') && stats.value?.isEmpty == false
+        ? FilledButton.tonalIcon(
+            icon: const Icon(Icons.auto_awesome_rounded),
+            label: Text('Curtain Call · Your ${reviewTitle(_period, _offset)} in review'),
+            onPressed: () => context.push('/review?period=$_period&offset=$_offset'),
+          )
+        : null;
+    List<Widget> header() => isDesktop
+        // a window: the choice, the period beside it (‹ This month ›) and the review's button in one row,
+        // each its own size; they wrap when the window is narrow. (Stacked as on the phone, the period's arrows
+        // sat far apart under a much shorter choice, and the button ran the whole width of the page.)
+        ? [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  periods,
+                  if (_period != 'all')
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        earlier,
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minWidth: 120),
+                          child: Text(_label(stats.value), textAlign: TextAlign.center, style: t.titleMedium),
+                        ),
+                        later,
+                      ],
+                    ),
+                  ?review,
+                ],
+              ),
+            ),
+          ]
+        : [
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 0), child: periods),
+            if (_period != 'all')
+              Row(
+                children: [
+                  earlier,
+                  Expanded(
+                    child: Text(_label(stats.value), textAlign: TextAlign.center, style: t.titleMedium),
+                  ),
+                  later,
+                ],
+              )
+            else
+              const SizedBox(height: 12),
+            if (review != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: review),
+          ];
     return Scaffold(
       appBar: AppBar(title: const Text('Your listening')),
       body: RefreshIndicator(
@@ -56,57 +135,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              child: DesktopWidth(
-                child: SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'week', label: Text('Week')),
-                    ButtonSegment(value: 'month', label: Text('Month')),
-                    ButtonSegment(value: 'year', label: Text('Year')),
-                    ButtonSegment(value: 'all', label: Text('All time')),
-                  ],
-                  selected: {_period},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (v) => setState(() {
-                    _period = v.first;
-                    _offset = 0;
-                  }),
-                ),
-              ),
-            ),
-            if (_period != 'all')
-              // (as wide as the choice above it, with its edges: 520 plus the 16 on each side)
-              DesktopWidth(
-                max: 552,
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'Earlier',
-                      icon: const Icon(Icons.chevron_left_rounded),
-                      onPressed: () => setState(() => _offset++),
-                    ),
-                    Expanded(child: Text(_label(stats.value), textAlign: TextAlign.center, style: t.titleMedium)),
-                    IconButton(
-                      tooltip: 'Later',
-                      icon: const Icon(Icons.chevron_right_rounded),
-                      onPressed: _offset == 0 ? null : () => setState(() => _offset--),
-                    ),
-                  ],
-                ),
-              )
-            else
-              const SizedBox(height: 12),
-            // the story of this year / month, with a picture to share
-            if ((_period == 'year' || _period == 'month') && stats.value?.isEmpty == false)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: FilledButton.tonalIcon(
-                  icon: const Icon(Icons.auto_awesome_rounded),
-                  label: Text('Curtain Call · Your ${reviewTitle(_period, _offset)} in review'),
-                  onPressed: () => context.push('/review?period=$_period&offset=$_offset'),
-                ),
-              ),
+            ...header(),
             AsyncView(stats, (ListeningStats s) => _Body(s, period: _period), onRetry: () {
               ref.invalidate(statsProvider((_period, _offset)));
             }),

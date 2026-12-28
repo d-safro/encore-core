@@ -716,15 +716,14 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
     final rules = ref.watch(playlistRulesProvider(widget.id)).value; // a smart playlist: rules, not songs
     ref.watch(linkedPlaylistProvider(widget.id)); // did it come from a link? (for the menu)
     final editable = online && pl.hasValue && canEditPlaylist(ref, pl.value!);
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(
-        backgroundColor: overArtBar(context),
-        surfaceTintColor: Colors.transparent,
-        title: _title.title(pl.value?.name ?? ''),
-        actions: [
-          if (pl.hasValue && online)
-            PopupMenuButton<String>(
+    // Desktop: the playlist's menu sits in the row of buttons under the header, where an album's is (alone in the
+    // corner of the header's picture, it was easy to miss); a playlist with no songs yet has no such row.
+    final inRow = isDesktop && (pl.value?.songs.any((s) => !s.isLookup) ?? false);
+    final Widget? menu = pl.hasValue && online
+        ? PopupMenuButton<String>(
+              // in the row of buttons (desktop) it's the same ⋯ as an album's
+              tooltip: inRow ? 'More' : null,
+              icon: inRow ? const Icon(Icons.more_horiz_rounded) : null,
               onSelected: (v) async {
                 final p = pl.value!;
                 final c = ref.read(clientProvider);
@@ -771,8 +770,15 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                   const PopupMenuItem(value: 'linked', child: Text('Linked playlist…')),
                 if (editable) const PopupMenuItem(value: 'delete', child: Text('Delete')),
               ],
-            ),
-        ],
+            )
+        : null;
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      appBar: AppBar(
+        backgroundColor: overArtBar(context),
+        surfaceTintColor: Colors.transparent,
+        title: _title.title(pl.value?.name ?? ''),
+        actions: [if (!inRow) ?menu],
       ),
       body: _title.wrap(AsyncView(pl, (Playlist p) {
         final songs = p.songs.where((s) => !s.isLookup).toList();
@@ -829,7 +835,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
                   onShuffle: () =>
                       audioHandler.playSongs(songs, shuffle: true, context: PlayContext.playlist(p.id, p.name)),
                   leading: [DownloadToggle(pinKey: 'playlist:${p.id}', songs: () async => songs)],
-                  extra: [?edit, ?add],
+                  extra: [?edit, ?add, if (inRow) ?menu],
                 )
               else if (p.songs.isEmpty && canAdd)
                 // a new playlist: the one thing to do next, big

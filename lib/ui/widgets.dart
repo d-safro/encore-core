@@ -397,9 +397,9 @@ class ArtBackdrop extends StatelessWidget {
                         imageFilter: ImageFilter.blur(sigmaX: 50, sigmaY: 50, tileMode: TileMode.decal),
                         child: Cover(cover, size: double.infinity, radius: 0, artist: artist, album: album),
                       )),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
+            // the fade into the page
+            BigGradient(
+                LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
                   colors: [
@@ -409,13 +409,39 @@ class ArtBackdrop extends StatelessWidget {
                   ],
                   stops: const [0, 0.7, 1],
                 ),
-              ),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// A gradient over a big area (a page's header, the whole window): drawn small and stretched to its space.
+/// Drawn at its own size, a renderer that counts in half-precision numbers (software rendering, and some
+/// graphics drivers) loses count a short way into anything more than about 256 dots long: past that point
+/// the gradient was one solid colour, so a header's picture showed as a band with a hard edge and the
+/// full-screen player's backdrop as a strip along the top. Small boxes (cards, tiles) don't need this.
+/// It needs a space with a size (it fills it).
+class BigGradient extends StatelessWidget {
+  const BigGradient(this.gradient, {super.key});
+  final Gradient gradient;
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    // a hair past every side: a stretched box's edge is soft, and what's behind showed through it as a line
+    child: FractionallySizedBox(
+      widthFactor: 1.02,
+      heightFactor: 1.02,
+      child: FittedBox(
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: 64,
+          height: 64,
+          child: DecoratedBox(decoration: BoxDecoration(gradient: gradient)),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Builds the right thing for loading / error / data.
