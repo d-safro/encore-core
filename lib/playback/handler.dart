@@ -256,6 +256,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     container.listen(clientProvider.select((c) => c?.base), (prev, next) {
       if (prev != null && next != null && prev != next) refreshStreams();
     });
+    // whether the server plays songs you don't have at once, known before the first one is played: else that one
+    // is held (paused) until the server's first answer says so
+    container.listen(clientProvider.select((c) => c?.base), (_, next) {
+      if (next != null && _settings.autoGetSongs) fetcher.loadRules();
+    }, fireImmediately: true);
     await _restoreQueue();
   }
 
@@ -794,6 +799,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (c == null) throw StateError('no server');
       return c.lookupSongs(ids, fetch: true);
     },
+    getReady: (id) async {
+      final c = container.read(clientProvider);
+      if (c == null) return;
+      await c.lookupSongs(const [], ahead: [id]);
+    },
   )
     ..onChange = _fetchChanged
     ..onUnreachable = _fetchUnreachable
@@ -963,6 +973,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _onIndex(player.currentIndex); // it's that song for real now (now playing, plays counted, autoplay)
       if (waited) player.play();
     }
+  }
+
+  /// The next song is one you don't have: the server gets it ready to play at once now, so it starts with no wait
+  /// when its turn comes (also when it's skipped to).
+  void _readyNext() {
+    if (!autoGet) return;
+    final n = player.nextIndex;
+    if (n == null || n >= _songs.length) return;
+    final next = _songs[n];
+    if (next.isLookup) fetcher.ahead(next.id);
   }
 
   /// The playing song isn't here yet, and the server doesn't play it at once: hold (silence, paused) until it is,
@@ -2177,6 +2197,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     } else if (_waitingFor != null) {
       _stopWaiting();
     }
+    _readyNext();
     final was = _nowSong, sameQueue = _nowGen == _queueGen;
     _nowSong = s;
     _nowGen = _queueGen;

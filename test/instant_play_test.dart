@@ -32,14 +32,17 @@ class _NoDownloads extends DownloadsNotifier {
 /// download is going (status, your copy's id) and how playing it at once is.
 class _Server {
   bool instant = true;
+  num delay = 0; // how long it takes to answer, in seconds
   final status = <String, (String, String?)>{};
   final playing = <String, String>{};
   final asked = <String>[];
+  final ahead = <String>[]; // the songs it was asked to get ready before their turn
 
   http.Response answer(http.Request req) {
     final method = req.url.pathSegments.last;
     final q = req.method == 'POST' ? Uri(query: req.body).queryParametersAll : req.url.queryParametersAll;
     asked.add(method);
+    if (method == 'lookupSongs') ahead.addAll(q['ahead'] ?? const []);
     final body = switch (method) {
       'lookupSongs' => {
         'lookupSongs': {
@@ -78,7 +81,10 @@ class _App {
       a.container = ProviderContainer(overrides: [
         clientProvider.overrideWith((ref) => SubsonicClient(
           const Credentials('https://music.test', 'me', 'pw'),
-          httpClient: MockClient((req) async => server.answer(req)),
+          httpClient: MockClient((req) async {
+            if (server.delay > 0) await Future<void>.delayed(sec(server.delay));
+            return server.answer(req);
+          }),
         )),
         offlineProvider.overrideWithValue(false),
         onWifiProvider.overrideWithValue(true),
@@ -173,6 +179,27 @@ void main() {
     expect(audio.heard, 'main:dz-t-2');
     expect(a.main.asked.sublist(before), isNot(contains('pause')));
     expect(a.player.waitingFor, isNull);
+    await a.close();
+  });
+
+  test('the very first song you don\'t have isn\'t held either: the server\'s word is known before it', () async {
+    server.delay = 0.4; // a server some way off
+    final a = await _App.start(audio, server);
+    await a.wait(2); // the app is open a moment before a song is played
+    await a.play();
+    expect(audio.heard, 'main:dz-t-1');
+    expect(a.main.asked, isNot(contains('pause')));
+    await a.close();
+  });
+
+  test('the next song you don\'t have is got ready before its turn, once', () async {
+    final a = await _App.start(audio, server);
+    await a.play();
+    expect(server.ahead, ['dz-t-2'], reason: 'the next one, while the first plays');
+    await a.now(() => a.main.next());
+    await a.wait(0.5);
+    expect(audio.heard, 'main:dz-t-2');
+    expect(server.ahead, ['dz-t-2'], reason: 'the one after it is yours: nothing to get ready');
     await a.close();
   });
 

@@ -15,6 +15,7 @@ import '../data/subsonic.dart';
 class SongFetcher {
   SongFetcher({
     required this.ask,
+    this.getReady,
     this.fast = const Duration(seconds: 4),
     this.slow = const Duration(seconds: 15),
     this.fastFor = const Duration(minutes: 1),
@@ -24,6 +25,10 @@ class SongFetcher {
 
   /// Asks the server about these songs (and to get the ones it hasn't got yet).
   final Future<LookupReport> Function(List<String> ids) ask;
+
+  /// Asks the server to get this song ready to play at once before its turn (the next one in the queue), so it
+  /// starts with no wait. None: nothing is got ready.
+  final Future<void> Function(String id)? getReady;
   final Duration fast, slow, fastFor, giveUpAfter;
   final DateTime Function() _now;
 
@@ -42,6 +47,7 @@ class SongFetcher {
   final Map<String, FetchInfo> _info = {};
   final Map<String, DateTime> _since = {}; // when each was first asked for
   final Set<String> _notAtOnce = {}; // songs the server couldn't play at once (it doesn't try again for a while)
+  final Set<String> _readied = {}; // songs the server was asked to get ready ahead (once each)
   /// The server's last answer: how long songs stay on trial, the daily limit (null until it has answered).
   final ValueNotifier<LookupReport?> rulesNow = ValueNotifier(null);
   LookupReport? get rules => rulesNow.value;
@@ -75,6 +81,17 @@ class SongFetcher {
       _since[id] = t;
     }
     await check();
+  }
+
+  /// This song you don't have plays soon (it's next in the queue): the server gets it ready to play at once now,
+  /// so it starts with no wait when its turn comes. Asked once for each song; not for one the server said it can't
+  /// play at once, nor once it's here.
+  void ahead(String id) {
+    final f = _info[id];
+    if (getReady == null || !id.startsWith('dz-t-') || _notAtOnce.contains(id) || (f != null && !f.pending)) return;
+    if (rules != null && !rules!.instant) return;
+    if (!_readied.add(id)) return;
+    getReady!(id).catchError((_) {});
   }
 
   /// Ask about every song still being got (also the timer's job).
@@ -140,6 +157,7 @@ class SongFetcher {
     _info.clear();
     _since.clear();
     _notAtOnce.clear();
+    _readied.clear();
     rulesNow.value = null; // another server's rules: this one may not play songs at once
     _failures = 0;
     unreachable = false;
