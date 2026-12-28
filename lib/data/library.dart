@@ -211,8 +211,11 @@ class Repo {
     return out;
   }
 
-  Future<Album> album(String id) => _either((c) async {
+  /// [keep]: it's kept downloaded, so the copy of the library takes it as the server has it now (the next sync may
+  /// be 12 hours away). The same for [playlist].
+  Future<Album> album(String id, {bool keep = false}) => _either((c) async {
     final a = await c.album(id);
+    if (keep) await _kept(() => db.keepAlbum(a));
     if (settings.showLookup) return a;
     return Album(
       id: a.id,
@@ -249,7 +252,18 @@ class Repo {
 
   Future<List<Playlist>> playlists() => _either((c) => c.playlists(), db.playlists);
 
-  Future<Playlist> playlist(String id) => _either((c) => c.playlist(id), () async {
+  /// (a copy that can't be written stops nothing: the next sync makes it anew)
+  static Future<void> _kept(Future<void> Function() write) async {
+    try {
+      await write();
+    } catch (_) {}
+  }
+
+  Future<Playlist> playlist(String id, {bool keep = false}) => _either((c) async {
+    final pl = await c.playlist(id);
+    if (keep) await _kept(() => db.keepPlaylist(pl));
+    return pl;
+  }, () async {
     final pl = (await db.playlists()).firstWhere(
       (p) => p.id == id,
       orElse: () => throw Exception("This playlist isn't saved on the $deviceWord"),
@@ -806,6 +820,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       );
     }
     await loaded; // what's on the phone and what was still on its way
+    await Repo._kept(() => ref.read(dbProvider).keepSongs(songs)); // found offline too, when they came after the last sync
     final s = ref.read(settingsProvider);
     final progress = {...state.progress};
     for (final song in songs.where((x) => !x.isLookup && !has(x.id))) {
@@ -1353,6 +1368,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   Future<void> pin(String key, List<Song> songs) async {
     _savePins({...state.pins, key});
     await download(songs);
+    await _pinSongs(key, keep: true); // its page, to open it offline
   }
 
   /// Switch a collection off: its songs go, unless another kept collection or a single download needs them.
@@ -1368,14 +1384,15 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     await remove(songs.map((s) => s.id).where((id) => !keep.contains(id)));
   }
 
-  /// The songs of a kept collection, or null when they can't be looked up right now.
-  Future<List<Song>?> _pinSongs(String key) async {
+  /// The songs of a kept collection, or null when they can't be looked up right now. [keep]: an album or playlist
+  /// goes into the copy of the library as it is now ([Repo.album]).
+  Future<List<Song>?> _pinSongs(String key, {bool keep = false}) async {
     final repo = ref.read(repoProvider);
     try {
       if (key == 'library') return await ref.read(dbProvider).allSongs();
       if (key == 'starred') return (await repo.starred()).songs;
-      if (key.startsWith('album:')) return (await repo.album(key.substring(6))).songs;
-      if (key.startsWith('playlist:')) return (await repo.playlist(key.substring(9))).songs;
+      if (key.startsWith('album:')) return (await repo.album(key.substring(6), keep: keep)).songs;
+      if (key.startsWith('playlist:')) return (await repo.playlist(key.substring(9), keep: keep)).songs;
       return const [];
     } catch (_) {
       return null;
@@ -1389,7 +1406,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     await loaded;
     final fresh = <String>{};
     for (final k in state.pins) {
-      final l = await _pinSongs(k);
+      final l = await _pinSongs(k, keep: true);
       if (l == null) continue;
       final list = l.where((s) => !s.isLookup && !has(s.id) && !_queue.containsKey(s.id)).toList();
       fresh.addAll(list.map((s) => s.id));
