@@ -7,6 +7,7 @@ import '../../core/platform.dart';
 import '../../data/audiobooks.dart';
 import '../../data/book_downloads.dart';
 import '../../data/library.dart' show offlineProvider;
+import '../../data/safe_store.dart';
 import '../../playback/handler.dart';
 import '../actions.dart' show toast;
 import '../widgets.dart';
@@ -432,6 +433,8 @@ Future<void> showAbsSignIn(BuildContext context, WidgetRef ref) async {
               decoration: const InputDecoration(labelText: 'Password'),
               obscureText: true,
             ),
+            if (!SafeStore.keeps)
+              const Padding(padding: EdgeInsets.only(top: 12), child: Text(SafeStore.notKept)),
             if (problem != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(problem!)),
           ],
         ),

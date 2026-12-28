@@ -4,7 +4,6 @@ import 'dart:io' show Platform;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/settings.dart';
 import 'db.dart';
@@ -13,6 +12,7 @@ import 'library_pins.dart';
 import 'library.dart';
 import 'local_files.dart' show isLocalFileId;
 import 'models.dart' show isPodcastId;
+import 'safe_store.dart';
 import 'saved_covers.dart';
 import 'saved_lyrics.dart';
 import 'server_address.dart';
@@ -20,7 +20,7 @@ import 'subsonic.dart';
 import 'local_link.dart';
 import 'usb_link.dart';
 
-const _storage = FlutterSecureStorage();
+const _storage = SafeStore();
 
 /// The password store can't be used: on Linux, no keyring service (libsecret has nothing to talk to) or a
 /// locked one. Shown as it reads.
@@ -247,6 +247,10 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     }
     if (current == null) {
       await _remember(acct);
+      // the page was closed on another account's sign-in, not kept (see SafeStore): what's here is still that one's
+      final left = prefs.getString(_pageAccount);
+      if (left != null && left != acct.id) await _swapSettings(left, acct.id);
+      if (!SafeStore.keeps) await prefs.setString(_pageAccount, acct.id);
       if (libraryDb.file != acct.db) {
         final old = libraryDb;
         libraryDb = await LibraryDb.open(file: acct.db);
@@ -338,6 +342,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   static Future<void> _moveLocal(SavedAccount from, SavedAccount to) async {
     final (a, b) = (from.id, to.id);
     if (prefs.getString(_mainDbOwner) == a) await prefs.setString(_mainDbOwner, b);
+    if (prefs.getString(_pageAccount) == a) await prefs.setString(_pageAccount, b);
     // the library file keeps its name (so do its downloads' folder): noted, for signing in here again later
     await prefs.remove('$_libraryFileOf$a');
     if (to.db != _mainDb) await prefs.setString('$_libraryFileOf$b', to.db);
@@ -400,12 +405,8 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   Future<void> _switch(SavedAccount a, String? fromId, Future<void> Function()? beforeSwitch) async {
     await _remember(a); // first: a password store that can't be used stops it before anything changed
     await beforeSwitch?.call();
-    final settings = ref.read(settingsProvider.notifier);
-    final mine = ref.read(settingsProvider).toJson();
-    await prefs.setString(_accountSettings, jsonEncode({for (final k in _accountSettingKeys) k: mine[k]}));
-    await _swapPrefs(fromId, a.id);
-    final its = prefs.getString(_accountSettings);
-    if (its != null) settings.update((jsonDecode(its) as Map).cast<String, dynamic>());
+    await _swapSettings(fromId, a.id);
+    if (!SafeStore.keeps) await prefs.setString(_pageAccount, a.id);
     final old = libraryDb;
     libraryDb = await LibraryDb.open(file: a.db);
     await old.close();
@@ -414,6 +415,15 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     if (await libraryDb.lastSync() == null) {
       Future.microtask(() => ref.read(syncProvider.notifier).sync());
     }
+  }
+
+  Future<void> _swapSettings(String? fromId, String toId) async {
+    final settings = ref.read(settingsProvider.notifier);
+    final mine = ref.read(settingsProvider).toJson();
+    await prefs.setString(_accountSettings, jsonEncode({for (final k in _accountSettingKeys) k: mine[k]}));
+    await _swapPrefs(fromId, toId);
+    final its = prefs.getString(_accountSettings);
+    if (its != null) settings.update((jsonDecode(its) as Map).cast<String, dynamic>());
   }
 
   /// Signs out of this server. Another saved one, if any, takes its place. Its downloads stay on the device,
@@ -436,6 +446,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     await _secure(_storage.deleteAll);
     await ref.read(dbProvider).clearLibrary();
     await forgetServerPrefs();
+    await prefs.remove(_pageAccount);
     // nothing of that server's (its downloads list and queue, pins, Jam...) carries on in memory: the next
     // server signed in to starts clean
     _rebuild();
@@ -459,6 +470,9 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
 }
 
 const _mainDb = 'encore.db';
+
+/// The id of the account signed in to on a page that can't keep sign-ins (see [SafeStore]).
+const _pageAccount = 'pageAccount';
 
 /// `accountCard:<account id>`: what the account switcher shows about a saved account (data/accounts.dart).
 const accountCardKey = 'accountCard:';

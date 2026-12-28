@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'devices.dart' show deviceId;
 import 'models.dart';
+import 'safe_store.dart';
 
 /// Audiobooks from Audiobookshelf (media-stack's books stack): its libraries, books and chapters, played
 /// through Encore's own player (speed, sleep timer, lock screen), with your place kept on Audiobookshelf so its
@@ -15,7 +15,7 @@ import 'models.dart';
 /// A book plays as its audio files in a row; each is a "song" whose id starts with `ab-`, treated like a
 /// podcast episode (never scrobbled, no hearts, no autoplay: see [isPodcastId]).
 
-const _store = FlutterSecureStorage();
+const _store = SafeStore();
 
 class AbsAccount {
   const AbsAccount(this.base, this.token, {this.user = '', this.refresh = ''});

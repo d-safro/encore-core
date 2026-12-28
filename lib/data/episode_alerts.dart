@@ -3,13 +3,13 @@ import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../core/platform.dart';
 import 'concerts.dart';
 import 'follows.dart';
+import 'safe_store.dart';
 import 'subsonic.dart';
 
 /// "New episode" notifications for the podcasts you follow. Checked about every hour in the background
@@ -61,7 +61,7 @@ bool alertsOn(SharedPreferences p) => p.getBool('podcastAlerts') ?? true;
 Future<int> checkNewEpisodes({SharedPreferences? p, bool notify = true}) async {
   p ??= await SharedPreferences.getInstance();
   await p.reload(); // the background check and the app keep separate copies: read what the other one saw
-  const storage = FlutterSecureStorage();
+  const storage = SafeStore();
   final server = await storage.read(key: 'server');
   final user = await storage.read(key: 'user');
   final pass = await storage.read(key: 'pass');
@@ -138,7 +138,7 @@ Future<void> checkNewReleases({SharedPreferences? p}) async {
   p ??= await SharedPreferences.getInstance();
   await p.reload();
   if (readFollows(p).isEmpty) return;
-  const storage = FlutterSecureStorage();
+  const storage = SafeStore();
   final server = await storage.read(key: 'server');
   final user = await storage.read(key: 'user');
   final pass = await storage.read(key: 'pass');
@@ -183,7 +183,7 @@ const _concertChannel = AndroidNotificationDetails(
 Future<void> checkNewConcerts({SharedPreferences? p}) async {
   p ??= await SharedPreferences.getInstance();
   if (!(p.getBool('concertAlerts') ?? true)) return;
-  const storage = FlutterSecureStorage();
+  const storage = SafeStore();
   final server = await storage.read(key: 'server');
   final user = await storage.read(key: 'user');
   final pass = await storage.read(key: 'pass');
