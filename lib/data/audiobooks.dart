@@ -341,6 +341,7 @@ class _Listening {
 }
 
 _Listening? _now;
+int _opens = 0; // goes up with each book opened or left
 
 /// The client the player's sessions use (tests swap in one with a mocked server).
 AbsClient Function(AbsAccount a) absClientFor = AbsClient.new;
@@ -437,6 +438,7 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
       if (t.mime.isNotEmpty) _mimes[_trackId(id, i)] = t.mime;
     }
   }
+  final opens = _opens;
   final a = await _kept();
   if (a == null) return;
   _newest ??= a;
@@ -444,6 +446,8 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
     final c = absClientFor(a);
     try {
       final (session, tracks, at) = await c.play(id);
+      final book = await c.book(id);
+      if (opens != _opens) return c.dispose(); // you've opened a book meanwhile: that one's session counts
       final mine = local[id];
       if (mine == null) {
         for (final (i, tr) in tracks.indexed) {
@@ -452,7 +456,7 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
         }
       }
       // where you are: closing the session (another book, or this one from its page) saves this as your place
-      _now = _Listening(c, await c.book(id), session, mine ?? tracks)..lastAt = at;
+      _now = _Listening(c, book, session, mine ?? tracks)..lastAt = at;
     } catch (_) {
       c.dispose();
     }
@@ -516,6 +520,7 @@ Future<bool> _reopen(_Listening n) async {
 Future<void> stopListening() async {
   final n = _now;
   _now = null;
+  _opens++;
   if (n == null) return;
   try {
     await n.client.close(n.session, n.lastAt, n.book.duration);

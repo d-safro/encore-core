@@ -2948,6 +2948,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         // a downloaded book plays from its files here (offline too)
         final kept = container.read(bookDownloadsProvider).kept;
         await reopenBooks([for (final s in songs) s.id], local: {for (final e in kept.entries) e.key: e.value.tracks});
+        if (gen != _queueGen || _songs.isNotEmpty) return; // Audiobookshelf took long: something else plays by now
       }
       final position = Duration(milliseconds: (j['position'] as num?)?.toInt() ?? 0);
       // where it is until it loads (the 5-second save keeps this, not the empty player's 0:00 of song 1)
@@ -2971,7 +2972,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _broadcastQueue();
       _rebroadcast();
     } catch (_) {
-      _songs.clear();
+      if (gen == _queueGen) _songs.clear();
     } finally {
       _restoring = false;
     }
