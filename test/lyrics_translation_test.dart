@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
 import 'package:encore_core/data/lyrics_translation.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/data/saved_lyrics.dart';
+import 'package:encore_core/data/song_lyrics.dart';
+import 'package:encore_core/data/models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -101,5 +105,30 @@ void main() {
     final server = await c.read(lyricsTranslationProvider((id: 'mf-1', romanize: false, text: 'Hola')).future);
     expect(server.lines, ['Hi']); // the server's own songs still are
     expect(sent, hasLength(1));
+  });
+
+  test('a kept "already in the Latin alphabet" for Bulgarian lyrics (an older server said so) is asked again', () async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    final dir = Directory.systemTemp.createTempSync('encore-kept');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    savedLyrics = SavedLyrics(dir);
+    addTearDown(() => savedLyrics = null);
+    var asked = 0;
+    final client = SubsonicClient(const Credentials('http://server', 'me', 'pw'), httpClient: MockClient((req) async {
+      if (req.url.path.contains('translateLyrics')) asked++;
+      return http.Response(jsonEncode({'subsonic-response': {'status': 'ok', 'lyricsTranslation': {'lines': ['Moya strana']}}}), 200);
+    }));
+    final server = lyricsServer('mf-1', client), lang = lyricsTargetLanguage('');
+    const said = LyricsTranslation(source: 'bg', same: true);
+    for (final (id, text) in [('mf-1', 'Моя страна'), ('mf-2', 'Hola')]) { // the second really has nothing to romanize
+      await savedLyrics!.write(server, id, SavedLyric(lyrics: Lyrics.plain(text), at: DateTime.now()));
+      await savedLyrics!.addTranslation(server, id, translationKey(lang, true, text), said);
+      final c = ProviderContainer(overrides: [clientProvider.overrideWithValue(client)]);
+      addTearDown(c.dispose);
+      final t = await c.read(lyricsTranslationProvider((id: id, romanize: true, text: text)).future);
+      expect(t.same, text == 'Hola');
+      expect(asked, 1);
+    }
   });
 }

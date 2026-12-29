@@ -158,7 +158,9 @@ final lyricsTranslationProvider = FutureProvider.autoDispose.family<LyricsTransl
   // kept with the lyrics of a downloaded song (or a file on this device): shown offline too, and not asked again
   final server = lyricsServer(k.id, c), key = translationKey(lang, k.romanize, k.text);
   final kept = (await savedLyrics?.read(server, k.id))?.translations[key];
-  if (kept != null) return kept;
+  // ("same" for lines in another alphabet was a server's mistake, kept from before it knew better: asked again)
+  final wrong = k.romanize && (kept?.same ?? false) && needsRomanizing(k.text.split('\n'));
+  if (kept != null && !wrong) return kept;
   if (c == null) return const LyricsTranslation(error: 'failed');
   if (offline) return const LyricsTranslation(error: 'offline');
   try {
