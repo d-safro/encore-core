@@ -91,6 +91,26 @@ void main() {
       expect(f.watching, isEmpty);
     });
 
+    test('asked again only when what is known of it is old', () async {
+      server.status['dz-t-2'] = ('limit', null);
+      await f.want(['dz-t-1', 'dz-t-2']);
+      await f.again(['dz-t-1', 'dz-t-2']); // one is still being got, the other was just refused
+      expect(server.asked.length, 1);
+      now = now.add(const Duration(minutes: 11));
+      changes.clear();
+      await f.again(['dz-t-1', 'dz-t-2']);
+      expect(server.asked.last, ['dz-t-1', 'dz-t-2']);
+      expect([for (final c in changes) '${c.id} ${c.status.name}'], ['dz-t-1 searching', 'dz-t-2 limit'],
+          reason: 'said, though the answer is the same');
+    });
+
+    test('more than 100 songs are asked about in groups (servers answer for the first 100)', () async {
+      final many = [for (var i = 0; i < 230; i++) 'dz-t-$i'];
+      await f.want(many);
+      expect([for (final a in server.asked) a.length], [100, 100, 30]);
+      expect(changes.length, 230);
+    });
+
     test('the server extra missing says so once', () async {
       server.fail = SubsonicException(0, 'Server answered 404');
       await f.want(['dz-t-1']);

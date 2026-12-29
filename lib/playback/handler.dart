@@ -216,7 +216,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final c = _cast;
       if (c != null && c.isOpen) {
         _castCommandAt = DateTime.now();
-        playing ? c.play() : c.pause();
+        // (while it's loading a song, Play would be for the one before; that song then starts if it's to play)
+        if (!playing) {
+          c.pause();
+        } else if (!_castLoading) {
+          _castState == 'IDLE' ? _castCurrent() : c.play(); // (idle: the song was over, or stopped, there)
+        }
       }
       _periodicSave?.cancel();
       _periodicSave = playing
@@ -667,33 +672,50 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   String _castState = 'IDLE';
 
   bool get casting => _cast != null;
+  int _castRun = 0; // goes up when casting starts or is stopped: a connection still being made is then dropped
 
   Future<void> startCasting(CastDevice d) async {
-    if (_cast != null) await stopCasting();
+    if (castInfo.value != null) await stopCasting();
+    final run = ++_castRun;
     castInfo.value = CastInfo(d.name, connecting: true);
+    RemoteSpeaker? s;
+    var failed = false;
     try {
-      _relay ??= await CastRelay.start();
-      if (_relay == null) throw Exception('connect the $deviceWord to the same network as the speaker');
-      final RemoteSpeaker s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      // (this device may have another address than the last time)
+      final here = await CastRelay.addressFor(d.host);
+      if (here == null) throw Exception('connect the $deviceWord to the same network as the speaker');
+      (_relay ??= await CastRelay.start(host: here))?.host = here;
+      s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      if (run != _castRun) return await s.close(stopApp: !d.isUpnp); // stopped meanwhile (a TV wasn't told anything yet)
       _cast = s;
+      _castErrors = 0;
       _cancelFade();
       _setMainVolume(_mainVolume); // silences the phone
       _castSub = s.status.stream.listen(_onCastStatus);
-      s.closed.future.then((_) => _castEnded(s));
-      await _castCurrent();
+      final it = s;
+      s.closed.future.then((_) => failed ? null : _castEnded(it));
+      _castAtSpeed(_extras.speed);
+      await _castCurrent(first: true);
+      if (_cast != s) return;
       castInfo.value = CastInfo(d.name, volume: s.volume);
       _castSync = Timer.periodic(const Duration(seconds: 5), (_) => _castDrift());
     } catch (e) {
-      _cast = null;
-      _setMainVolume(_mainVolume);
+      failed = true;
+      if (s != null) await _quiet(s.close); // (it may play after all: silent there before this device is heard again)
+      if (run != _castRun && (s == null || _cast != s)) return; // stopped meanwhile
+      _castOver();
       castInfo.value = null;
-      playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
+      if (run == _castRun) playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
     }
   }
 
   Future<void> stopCasting() async {
+    _castRun++;
     final s = _cast;
-    if (s == null) return;
+    if (s == null) {
+      castInfo.value = null; // still connecting: startCasting drops the connection when it's there
+      return;
+    }
     await s.close();
   }
 
@@ -705,59 +727,145 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   void _castEnded(RemoteSpeaker s) {
     if (_cast != s) return;
-    _cast = null;
-    _castSub?.cancel();
-    _castSync?.cancel();
-    castInfo.value = null;
     player.pause(); // like Spotify: the music doesn't suddenly come out of the phone
-    _setMainVolume(_mainVolume);
+    _castOver();
+    castInfo.value = null;
     playerNotices.add('Stopped casting to ${s.device.name}');
   }
 
-  /// Send the song that's playing to the speaker.
-  Future<void> _castCurrent() async {
-    final s = _cast, relay = _relay, c = container.read(clientProvider);
+  /// The music comes out of this device again.
+  void _castOver() {
+    _cast = null;
+    _castSub?.cancel();
+    _castSync?.cancel();
+    _setMainVolume(_mainVolume);
+    if (player.speed != _extras.speed) _quiet(() => player.setSpeed(_extras.speed));
+  }
+
+  bool _castSpeedSaid = false;
+
+  /// The speaker plays at [speed], if it can. This device plays along at the speed the speaker really has: at another
+  /// one it'd run away from it, and parts of the song would be left out there.
+  void _castAtSpeed(double speed) {
+    _castSpeedSaid = false;
+    _cast?.setSpeed(speed);
+    _castFollowSpeed();
+  }
+
+  void _castFollowSpeed() {
+    final s = _cast;
+    if (s != null && player.speed != s.speed) _quiet(() => player.setSpeed(s.speed));
+  }
+
+  int _castLoadRun = 0; // goes up with each song sent to the speaker
+  bool _castLoading = false; // the speaker is being given a song: what it's told meanwhile is about the one before
+  bool _castMoved = false; // you went to another place in the song meanwhile
+  int _castFailed = 0; // the last [_castLoadRun] that it couldn't play (it can say so more than once)
+  int _castErrors = 0; // songs it couldn't play, one after the other
+  final Set<String> _castConvert = {}; // songs it couldn't play as they are: sent as MP3
+
+  /// Send the song that's playing to the speaker. One it can't play is sent once more as MP3; if that doesn't play
+  /// either, it's said ([first], when casting starts: thrown, there's no casting then).
+  Future<void> _castCurrent({bool first = false}) async {
+    final s = _cast;
+    if (s == null) return;
+    final run = ++_castLoadRun;
+    _castLoading = true;
+    _castMoved = false;
+    _castCommandAt = DateTime.now();
+    final play = player.playing;
+    try {
+      await _castSend(s, play);
+    } catch (_) {
+      if (_cast != s || run != _castLoadRun) return; // stopped, or on to another song
+      _castLoading = false;
+      _castFailed = run;
+      if (_castAsMp3()) return _castCurrent(first: first);
+      if (first) rethrow;
+      return _castRefused(s);
+    }
+    if (_cast != s || run != _castLoadRun) return;
+    _castLoading = false;
+    _castCommandAt = DateTime.now();
+    if (_castState == 'IDLE') _castState = 'BUFFERING'; // (as it was before this song)
+    // paused or played while it was busy with the song
+    if (player.playing != play) player.playing ? s.play() : s.pause();
+    if (_castMoved) _castSeek(player.position);
+  }
+
+  /// The speaker couldn't play the song: true when it's to be tried once more, converted by the server.
+  bool _castAsMp3() {
+    final song = radioStation == null ? currentSong : null;
+    if (song == null || isAudiobookId(song.id) || isLocalFileId(song.id)) return false;
+    if (container.read(clientProvider) == null || container.read(offlineProvider)) return false;
+    return !_castMp3 && _castConvert.add(song.id);
+  }
+
+  bool _castMp3 = false; // the song was sent as MP3
+
+  /// The speaker can't play the song: said, and on to the next one. After a few in a row it isn't the songs: it stops.
+  void _castRefused(RemoteSpeaker s) {
+    final song = radioStation == null ? currentSong : null;
+    _castConvert.remove(song?.id); // (it wasn't the format)
+    final next = (player.currentIndex ?? 0) + 1;
+    final what = '${s.device.name} couldn\'t play "${song?.title ?? radioStation?.name ?? ''}"';
+    // (a book doesn't go on without one of its parts)
+    if (song != null && !isAudiobookId(song.id) && next < _songs.length && ++_castErrors < 3) {
+      playerNotices.add('$what, skipped it');
+      player.seek(Duration.zero, index: next);
+      return;
+    }
+    _castErrors = 0;
+    player.pause();
+    playerNotices.add(isDesktop
+        ? "$what. If it plays nothing at all, this computer's firewall may be keeping it out (port $castRelayPort)"
+        : what);
+  }
+
+  Future<void> _castSend(RemoteSpeaker s, bool play) async {
+    final relay = _relay, c = container.read(clientProvider);
     final song = currentSong;
-    if (s == null || relay == null) return;
+    if (relay == null) return;
+    _castMp3 = false;
     final station = radioStation;
     if (station != null) {
-      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station');
+      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station', play: play);
       return;
     }
     if (song == null) return;
     final file = container.read(downloadsProvider).files[song.id];
     final suffix = (file?.split('.').last ?? song.suffix).toLowerCase(); // a download may be a smaller Opus copy
     // m4a over ~600 kbps is Apple Lossless, which speakers can't play: converted like any other format
-    final native = castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600);
+    bool plays(String suffix) =>
+        castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600) && !_castConvert.contains(song.id);
     String src, type;
-    final serverNative = castNative[song.suffix.toLowerCase()] != null;
     if (isAudiobookId(song.id)) {
       // a file of an audiobook: from Audiobookshelf, or the copy downloaded here (not your music server)
       final u = audiobookUrl(song.id);
-      if (u == null) return playerNotices.add("This book can't be cast right now");
+      if (u == null) throw Exception("This book can't be cast right now");
       final uri = Uri.parse(u);
       (src, type) = (uri.scheme == 'file' ? uri.toFilePath() : u, audiobookMime(song.id) ?? 'audio/mpeg');
     } else if (isLocalFileId(song.id)) {
       // a file on this device: the relay serves the file itself (Android's content:// files can't be cast)
       final path = localUriFor(song.id) ?? song.path;
       final t = castNative[song.suffix.toLowerCase()];
-      if (path.contains('://') || t == null) return playerNotices.add("This file on your device can't be cast");
+      if (path.contains('://') || t == null) throw Exception("This file on your device can't be cast");
       (src, type) = (path, t);
-    } else if (file != null && native) {
-      (src, type) = (file, castNative[suffix]!);
-    } else if (c != null && serverNative) {
+    } else if (file != null && (plays(suffix) || (castNative[suffix] != null && container.read(offlineProvider)))) {
+      (src, type) = (file, castNative[suffix]!); // (offline nothing converts it: some speakers play it anyway)
+    } else if (c != null && plays(song.suffix.toLowerCase())) {
       (src, type) = (c.streamUrl(song.id).toString(), castNative[song.suffix.toLowerCase()]!);
     } else if (c != null) {
+      _castMp3 = true;
       (src, type) = (c.streamUrl(song.id, format: 'mp3', maxBitRate: 320).toString(), 'audio/mpeg');
     } else {
-      return playerNotices.add("This song can't be cast without your server");
+      throw Exception("This song can't be cast without your server");
     }
     final art = song.coverArt.startsWith('http')
         ? relay.artUrl('book-${bookIdOf(song.id) ?? song.id}', song.coverArt) // an audiobook's, on Audiobookshelf
         : c != null && song.coverArt.isNotEmpty && !song.coverArt.startsWith('file:') // a local file's: not the server's
         ? relay.artUrl(song.coverArt, c.coverUrl(song.coverArt, size: 600).toString())
         : null;
-    _castCommandAt = DateTime.now();
     await s.load(
       relay.songUrl(song.id, src, type),
       contentType: type,
@@ -766,27 +874,58 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       album: song.album,
       image: art,
       position: player.position,
-      play: player.playing,
+      play: play,
     );
   }
 
   void _onCastStatus(CastMediaStatus st) {
     _castState = st.state;
     _castPos = (st.position, DateTime.now());
+    _castFollowSpeed();
+    final s = _cast;
+    if (s != null && st.idleReason == 'ERROR') {
+      if (_castLoading || _castFailed == _castLoadRun) return; // (about the song before, or known already)
+      _castFailed = _castLoadRun;
+      _castAsMp3() ? _castCurrent() : _castRefused(s);
+      return;
+    }
     // paused or played from the TV remote / Google Home: follow it (not our own commands echoing back)
-    if (DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
+    if (_castLoading || DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
     if (st.state == 'PAUSED' && player.playing) player.pause();
     if (st.state == 'PLAYING' && !player.playing) player.play();
   }
 
-  /// Keep the speaker within a couple of seconds of the phone.
+  /// Keep this device within a couple of seconds of the speaker. The speaker isn't the one moved: it may just take a
+  /// while to start, and what's heard isn't to jump for that. This device is silent.
   void _castDrift() {
     final s = _cast, p = _castPos;
-    if (s == null || p == null || !player.playing || _castState != 'PLAYING') return;
-    final there = p.$1 + DateTime.now().difference(p.$2);
-    if ((there - player.position).inMilliseconds.abs() > 2500) {
+    if (s == null || p == null || !player.playing || _castLoading || _castState != 'PLAYING') return;
+    _castErrors = 0;
+    if ((_extras.speed - s.speed).abs() > 0.01 && !_castSpeedSaid) {
+      _castSpeedSaid = true;
+      String x(double speed) => '${'$speed'.replaceFirst(RegExp(r'\.0$'), '')}x';
+      playerNotices.add("${s.device.name} can't play at ${x(_extras.speed)}, so it plays at ${x(s.speed)}");
+    }
+    final now = DateTime.now();
+    if (radioStation != null || p.$2.isBefore(_castCommandAt) || now.difference(_castCommandAt) < const Duration(seconds: 3)) {
+      return; // (just told where to go: it may not be there yet)
+    }
+    final there = p.$1 + now.difference(p.$2) * s.speed;
+    if ((there - player.position).inMilliseconds.abs() <= 2500) return;
+    if (there < (player.duration ?? there * 2)) player.seek(there); // (else the song is about to end)
+  }
+
+  /// You went to another place in the song: the speaker goes there too.
+  void _castSeek(Duration to) {
+    final s = _cast;
+    if (s == null) return;
+    if (_castLoading) {
+      _castMoved = true;
+    } else if (_castState == 'IDLE') {
+      _castCurrent(); // the song is over there
+    } else {
       _castCommandAt = DateTime.now();
-      s.seek(player.position);
+      s.seek(to);
     }
   }
 
@@ -797,6 +936,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (c == null) throw StateError('no server');
       return c.lookupSongs(ids, fetch: true);
     },
+    clock: () => clock.now(),
     getReady: (id) async {
       final c = container.read(clientProvider);
       if (c == null) return;
@@ -928,6 +1068,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (liked != null && liked != real.starred) real = real.copyWith(starred: liked);
     if (liked != null) container.read(heartsProvider.notifier).set(real.id, liked);
     if (f.temporary && !real.starred) _onTrial.add(real.id);
+    // several can arrive at once: one after the other goes into the queue (each step counts places in it)
+    _arriving = _arriving.then((_) => _putArrived(f, real)).catchError((_) {});
+  }
+
+  Future<void> _arriving = Future.value();
+
+  Future<void> _putArrived(FetchInfo f, Song real) async {
     final cur = player.currentIndex;
     // it's being heard already, at once from the server: it goes on as it is (no start again from your copy
     // in the middle of the song); your copy plays from the next time
@@ -987,7 +1134,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// for a couple of minutes at most.
   void _waitFor(Song s) {
     final f = fetcher[s.id];
-    if (f != null && f.failed) {
+    if (f != null && f.failed && !fetcher.outdated(s.id)) {
       _giveUp(s, f);
       return;
     }
@@ -1006,7 +1153,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final cur = currentSong;
       if (_waitingFor == s.id && cur != null && cur.id == s.id) _giveUp(cur, null);
     });
-    fetcher.want([s.id]);
+    // (the others too: whether the ones after it can be had is known then)
+    fetcher.again([s.id, for (final x in _songs) if (x.isLookup) x.id]);
   }
 
   void _sayWaiting(Song s) {
@@ -1034,7 +1182,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     playerNotices.add('Skipped "${s.title}": $why');
     final i = player.currentIndex;
     if (i == null || i >= _songs.length || _songs[i].id != s.id) return;
-    final next = _songs.indexWhere((x) => x.id != s.id && !(x.isLookup && (fetcher[x.id]?.failed ?? false)), i + 1);
+    bool failed(Song x) => x.isLookup && (fetcher[x.id]?.failed ?? false) && !fetcher.outdated(x.id);
+    final next = _songs.indexWhere((x) => x.id != s.id && !failed(x), i + 1);
     if (next < 0) {
       await player.pause();
       return;
@@ -1260,7 +1409,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final ok = await _load(list, start, position: position);
     _broadcastQueue();
     _rebroadcast();
-    if (ok) player.play();
+    if (ok) _start();
     _scheduleSave();
     if (_shuffleKind == ShuffleKind.smart) _smartFill();
     _keepGoing(); // a single song: autoplay lines up what comes after it
@@ -1284,10 +1433,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _cancelFade(); // a blend into the old queue's next song can't carry on into this one
     _loading = true;
     final run = ++_loadRun;
+    var ok = false;
     try {
-      return await _loadNow(list, index, position: position, quiet: quiet);
+      return ok = await _loadNow(list, index, position: position, quiet: quiet);
     } finally {
-      if (run == _loadRun) _loading = false;
+      if (run == _loadRun) {
+        _loading = false;
+        if (ok) {
+          _keepGoing(); // (not while it was loading)
+          _smartFill();
+        }
+      }
     }
   }
 
@@ -1583,6 +1739,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     mediaItem.add(item);
     player.play();
+    if (_cast != null) _castCurrent();
   }
 
   /// Queue entries that are downloaded but were set up to stream (queued before the download finished, or
@@ -1881,7 +2038,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// otherwise, when what you chose is about to run out, autoplay lines up a few songs like the last ones.
   Future<void> _keepGoing() async {
     final i = player.currentIndex;
-    if (_autoFilling || i == null || i >= _songs.length || radioStation != null) return;
+    // (nothing is added to a queue the player is being given: it'd hold those songs twice, or not at all)
+    if (_autoFilling || _loading || i == null || i >= _songs.length || radioStation != null) return;
     if (player.loopMode != LoopMode.off) return; // repeating: the queue never runs out
     if (isPodcastId(_songs[i].id)) return;
     final radio = radioSeed;
@@ -1898,7 +2056,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       final picks = await _nextPicks(radio != null ? 15 : 5, radio: radio);
       // something else started playing meanwhile: these were for the old queue
-      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty) return;
+      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty || _loading) return;
       if (radio == null && !_settings.autoplay) return;
       final have = _songs.map((s) => s.id).toSet();
       final add = picks.where((s) => have.add(s.id)).map(_hearted).toList();
@@ -2303,7 +2461,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Keeps smart-shuffle picks lined up ahead: one after every three songs of the list.
   Future<void> _smartFill() async {
-    if (_shuffleKind != ShuffleKind.smart || _filling || _songs.isEmpty) return;
+    if (_shuffleKind != ShuffleKind.smart || _filling || _loading || _songs.isEmpty) return;
     final c = container.read(clientProvider);
     if (c == null || container.read(offlineProvider)) {
       if (!_smartNoticeShown) {
@@ -2331,7 +2489,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _filling = true;
     try {
       final picks = await _smartPicks(6);
-      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty) return;
+      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty || _loading) return;
       (i, last) = where(); // the queue may have moved on while fetching
       var pos = last + 1;
       {
@@ -2528,6 +2686,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
     _newPlay();
     if (_extras.sleepAfterTrack) _sleepAtStart();
+    if (_cast != null) _castCurrent(); // it has ended on the speaker too
   }
 
   /// A song starts (the same one again too): how long it's heard, and what's been said about it, begins anew.
@@ -2878,7 +3037,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await player.seek(Duration.zero, index: min((player.currentIndex ?? 0) + 1, _songs.length - 1));
       _keepGoing();
     }
-    await player.play();
+    await _start();
+  }
+
+  /// The player's own play. A browser makes no sound before you've clicked in the page (music sent to it from another
+  /// device): it's paused again then, and that's said. Else it'd only look as if it played, here and on your devices.
+  Future<void> _start() async {
+    try {
+      await player.play();
+    } catch (e) {
+      if (!isWeb || !'$e'.contains('NotAllowedError')) rethrow;
+      player.pause();
+      playerNotices.add("Click Play to hear it: a browser stays silent until you've clicked in the page");
+    }
   }
 
   /// [play], done once the music has begun. (play() itself lasts as long as the music does: one who does things in
@@ -2901,7 +3072,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> seek(Duration position) async {
     if (_fadeFrom != null) _cancelFade();
     await player.seek(position);
-    _cast?.seek(position);
+    _castSeek(position);
     _reportSoon();
   }
 
@@ -2939,8 +3110,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> skipToPrevious() async {
     if (player.position > const Duration(seconds: 4)) {
-      if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
-      return player.seek(Duration.zero);
+      return seek(Duration.zero); // (in the middle of its blend: it plays on by itself)
     }
     _userMoved(false);
     return player.seekToPrevious();
@@ -2959,8 +3129,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     index = await _keepQueuedAhead(index);
     // the playing song picked again in the middle of its blend: it starts again and plays on by itself
     // (any other song is a song change, which ends the blend or takes over from it: _onIndex)
-    if (index == player.currentIndex && _fadeFrom != null) _cancelFade();
+    final again = index == player.currentIndex;
+    if (again && _fadeFrom != null) _cancelFade();
     await player.seek(Duration.zero, index: index);
+    if (again) _castSeek(Duration.zero);
     player.play();
   }
 
@@ -2991,7 +3163,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   @override
   Future<void> setSpeed(double speed) async {
-    await player.setSpeed(speed);
+    _cast == null ? await player.setSpeed(speed) : _castAtSpeed(speed);
     _setExtras(PlayerExtras(sleepAt: _extras.sleepAt, sleepAfterTrack: _extras.sleepAfterTrack, speed: speed));
   }
 

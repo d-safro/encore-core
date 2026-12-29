@@ -30,11 +30,13 @@ class PositionData {
 
 final positionProvider = StreamProvider<PositionData>((ref) {
   final p = audioHandler.player;
-  return Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
+  return Rx.combineLatest4<Duration, Duration, Duration?, MediaItem?, PositionData>(
     p.positionStream,
     p.bufferedPositionStream,
     p.durationStream,
-    (pos, buf, dur) => PositionData(pos, buf, dur ?? Duration.zero),
+    audioHandler.mediaItem,
+    // (a browser doesn't know the length of a song that the server is still converting: then the song's own)
+    (pos, buf, dur, item) => PositionData(pos, buf, dur ?? item?.duration ?? Duration.zero),
   );
 });
 

@@ -15,7 +15,7 @@ import '../playback/handler.dart';
 import 'account.dart';
 import 'events.dart';
 import 'library.dart';
-import 'local_files.dart' show isLocalFileId, serverQueue, serverQueueAround, shareableCover;
+import 'local_files.dart' show isLocalFileId, serverQueueAround, shareableCover;
 import 'subsonic.dart';
 
 /// Your devices running Encore (the phone, the desktop app) see each other through the server (music-lookup's
@@ -312,7 +312,8 @@ class DevicesNotifier extends Notifier<DevicesState> {
       final (v, m) = await AudioDevice.volume();
       volume = m > 0 ? v / m : 1;
     } catch (_) {}
-    final songs = h.songs;
+    // the others can only play server songs (files on this device stay here)
+    final (queue, index) = serverQueueAround(h.songs, st.queueIndex ?? 0);
     return RemoteState(
       songId: s?.id ?? '',
       title: s?.title ?? h.mediaItem.value?.title ?? '',
@@ -323,9 +324,8 @@ class DevicesNotifier extends Notifier<DevicesState> {
       positionMs: h.player.position.inMilliseconds,
       playing: st.playing,
       volume: volume,
-      // the others can only play server songs (files on this device stay here)
-      queue: songs.length <= 500 ? serverQueue(songs, st.queueIndex ?? 0).$1 : const [],
-      index: songs.length <= 500 ? serverQueue(songs, st.queueIndex ?? 0).$2 : 0,
+      queue: queue,
+      index: index,
     ).toJson();
   }
 

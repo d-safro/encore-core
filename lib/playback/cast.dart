@@ -166,7 +166,10 @@ abstract class RemoteSpeaker {
   StreamController<CastMediaStatus> get status;
   Completer<void> get closed;
   double get volume;
+  double get speed; // how fast it really plays (1: normal)
   bool get isOpen;
+
+  /// Gives it a song. An error: it can't play it.
   Future<void> load(String url, {
     required String contentType,
     required String title,
@@ -180,6 +183,7 @@ abstract class RemoteSpeaker {
   void pause();
   void seek(Duration to);
   void setVolume(double level);
+  void setSpeed(double speed); // one that can't change it goes on at normal speed: see [speed]
   Future<void> close({bool stopApp = true});
 }
 
@@ -200,7 +204,9 @@ class CastSession implements RemoteSpeaker {
   @override
   final closed = Completer<void>();
   @override
-  double volume = 1;
+  double volume = 1, speed = 1;
+  double _wantSpeed = 1;
+  bool _speedAsked = false; // for the song it has (a speaker may refuse: it isn't asked again)
 
   static Future<CastSession> connect(CastDevice d) async {
     final socket = await SecureSocket.connect(
@@ -301,8 +307,13 @@ class CastSession implements RemoteSpeaker {
       for (final s in (j['status'] as List? ?? const [])) {
         if (s is! Map) continue;
         _mediaSessionId = (s['mediaSessionId'] as num?)?.toInt() ?? _mediaSessionId;
+        final state = '${s['playerState'] ?? 'IDLE'}', rate = s['playbackRate'];
+        if (state == 'PLAYING') {
+          speed = rate is num && rate > 0 ? rate.toDouble() : 1;
+          _askSpeed();
+        }
         status.add(CastMediaStatus(
-          '${s['playerState'] ?? 'IDLE'}',
+          state,
           Duration(milliseconds: (((s['currentTime'] as num?) ?? 0) * 1000).round()),
           idleReason: s['idleReason'] as String?,
         ));
@@ -340,7 +351,8 @@ class CastSession implements RemoteSpeaker {
     final t = _transport;
     if (t == null) return;
     _mediaSessionId = null;
-    await _request(t, _nsMedia, {
+    _speedAsked = false;
+    final r = await _request(t, _nsMedia, {
       'type': 'LOAD',
       'autoplay': play,
       'currentTime': position.inMilliseconds / 1000,
@@ -359,6 +371,10 @@ class CastSession implements RemoteSpeaker {
         },
       },
     }, wait: const Duration(seconds: 20));
+    final st = (r['status'] as List?)?.firstOrNull;
+    if (const ['LOAD_FAILED', 'INVALID_REQUEST'].contains(r['type']) || (st is Map && st['idleReason'] == 'ERROR')) {
+      throw Exception("it can't play this song");
+    }
   }
 
   void _media(Map<String, dynamic> p) {
@@ -380,6 +396,19 @@ class CastSession implements RemoteSpeaker {
     _send('receiver-0', _nsReceiver, {'type': 'SET_VOLUME', 'volume': {'level': volume}, 'requestId': _reqId++});
   }
 
+  @override
+  void setSpeed(double speed) {
+    _wantSpeed = speed.clamp(0.5, 2).toDouble(); // what Google Cast takes
+    _speedAsked = false;
+    _askSpeed();
+  }
+
+  void _askSpeed() {
+    if (_mediaSessionId == null || _speedAsked || (speed - _wantSpeed).abs() < 0.01) return;
+    _speedAsked = true;
+    _media({'type': 'SET_PLAYBACK_RATE', 'playbackRate': _wantSpeed});
+  }
+
   /// Stops the player on the speaker and disconnects.
   @override
   Future<void> close({bool stopApp = true}) async {
@@ -399,7 +428,10 @@ class CastSession implements RemoteSpeaker {
 class CastRelay {
   CastRelay._(this._server, this.host, this._key);
   final HttpServer _server;
-  final String host, _key;
+  final String _key;
+
+  /// This device's address, for the speaker to come to. It can change (another network): [addressFor] says it anew.
+  String host;
   final _http = HttpClient()..idleTimeout = const Duration(seconds: 30);
 
   /// song id → (where to get it: a server URL or a local file path, content type)
@@ -407,7 +439,7 @@ class CastRelay {
   final _art = <String, String>{};
 
   static Future<CastRelay?> start({String? host}) async {
-    final ip = host ?? await _wifiAddress();
+    final ip = host ?? await addressFor('');
     if (ip == null) return null;
     // the desktop uses one known port, so a firewall can let the speaker in (README: firewall-cmd)
     HttpServer server;
@@ -423,20 +455,29 @@ class CastRelay {
     return r;
   }
 
-  /// The phone's address on the local network (not Tailscale or mobile data).
-  static Future<String?> _wifiAddress() async {
-    final all = await NetworkInterface.list(type: InternetAddressType.IPv4);
-    bool private(String a) {
-      final p = a.split('.').map(int.parse).toList();
-      return p[0] == 10 || (p[0] == 172 && p[1] >= 16 && p[1] <= 31) || (p[0] == 192 && p[1] == 168);
+  /// This device's address on the local network (not Tailscale or mobile data) for [speaker] to come to: of several,
+  /// the one closest to the speaker's own.
+  static Future<String?> addressFor(String speaker) async {
+    List<int> parts(String a) => a.split('.').map((x) => int.tryParse(x) ?? -1).toList();
+    final to = parts(speaker);
+    if (to.first == 127) return speaker; // on this computer
+    int shared(List<int> p) {
+      var n = 0;
+      while (n < 4 && n < to.length && p[n] == to[n]) {
+        n++;
+      }
+      return n;
     }
 
     String? best;
-    for (final nic in all) {
+    var most = -1;
+    for (final nic in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
       for (final a in nic.addresses) {
-        if (!private(a.address)) continue;
-        if (nic.name.startsWith('wlan') || nic.name.startsWith('eth')) return a.address;
-        best ??= a.address;
+        final p = parts(a.address), near = shared(p);
+        final private = p[0] == 10 || (p[0] == 172 && p[1] >= 16 && p[1] <= 31) || (p[0] == 192 && p[1] == 168);
+        if (!private && near < 3) continue;
+        final rank = near * 2 + (nic.name.startsWith('wlan') || nic.name.startsWith('eth') ? 1 : 0);
+        if (rank > most) (best, most) = (a.address, rank);
       }
     }
     return best;
