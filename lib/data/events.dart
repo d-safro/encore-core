@@ -86,8 +86,9 @@ class LiveEvents {
 
   final EventConnect _connect;
 
-  /// Whether the server has the stream (asked once, before the first try); null: just try.
-  final Future<bool> Function()? offered;
+  /// Whether the server has the stream (asked before the first try, again while it answers null: it couldn't be
+  /// reached); null: just try.
+  final Future<bool?> Function()? offered;
   final Duration Function(int failures) _backoff;
   final Duration quietLimit;
 
@@ -158,16 +159,26 @@ class LiveEvents {
     if (!_health.isClosed) _health.add(v);
   }
 
+  /// Before the next try: as long as [_backoff] says after so many [failures], or until [_wake].
+  Future<void> _pause(int failures) async {
+    final wait = _cut = Completer<void>();
+    final t = Timer(_backoff(failures), _wake);
+    await wait.future;
+    t.cancel();
+  }
+
   Future<void> _run() async {
     try {
       final offered = this.offered;
       if (offered != null) {
-        var yes = false;
-        try {
-          yes = await offered();
-        } catch (_) {}
-        supported = yes;
-        if (!yes) return; // an older server or Navidrome: the polls go on as they always did
+        for (var asked = 1; !_stopped; asked++) {
+          try {
+            supported = await offered();
+          } catch (_) {}
+          if (supported != null || _stopped) break;
+          await _pause(asked);
+        }
+        if (supported != true) return; // an older server or Navidrome: the polls go on as they always did
       }
       supported = true;
       var failures = 0;
@@ -217,10 +228,7 @@ class LiveEvents {
         _setHealthy(false);
         if (_stopped) break;
         if (!opened) failures++;
-        final wait = _cut = Completer<void>();
-        final t = Timer(_backoff(opened ? 0 : failures), _wake);
-        await wait.future;
-        t.cancel();
+        await _pause(opened ? 0 : failures);
       }
     } finally {
       _done.complete();
@@ -235,7 +243,7 @@ final liveEventsProvider = Provider<LiveEvents?>((ref) {
   if (c == null) return null;
   final live = LiveEvents(
     (last) => c.openEvents(device: deviceId(), lastEventId: last),
-    offered: () async => (await c.openSubsonicExtensions()).contains('encore.events'),
+    offered: () async => (await c.askExtensions())?.contains('encore.events'),
   );
   ref.onDispose(live.stop);
   live.start();

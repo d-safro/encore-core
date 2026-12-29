@@ -48,6 +48,14 @@ class LoginRefused extends SubsonicException {
   LoginRefused(String message) : super(40, message);
 }
 
+/// Whether [e] leaves open what the server has: it couldn't be reached, had trouble just then or didn't take the login.
+/// Otherwise it answered: it doesn't have the call, or won't do it for you.
+bool nothingKnown(Object e) {
+  if (e is! SubsonicException) return true;
+  if (const [404, 410, 501].contains(e.status)) return false;
+  return e.code == 0 || e.code >= 40 && e.code < 50;
+}
+
 /// The error in a server's answer.
 SubsonicException _errorOf(Map<String, dynamic> r, {int status = 200}) {
   final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -326,12 +334,15 @@ class SubsonicClient {
 
   Future<Map<String, dynamic>> ping() => call('ping', const {}, null, const Duration(seconds: 15));
 
-  Future<Set<String>> openSubsonicExtensions() async {
+  Future<Set<String>> openSubsonicExtensions() async => await askExtensions() ?? {};
+
+  /// The same, or null when there was no telling (see [nothingKnown]): to be asked again.
+  Future<Set<String>?> askExtensions() async {
     try {
       final r = await call('getOpenSubsonicExtensions');
       return _l(r['openSubsonicExtensions']).map((e) => e['name'].toString()).toSet();
-    } catch (_) {
-      return {};
+    } catch (e) {
+      return nothingKnown(e) ? null : {};
     }
   }
 
