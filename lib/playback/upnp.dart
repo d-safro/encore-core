@@ -150,6 +150,8 @@ class UpnpSession implements RemoteSpeaker {
   @override
   double volume = 0.5;
   Timer? _poll;
+  bool _closing = false;
+  int _loads = 0; // goes up with each song: what an older one still has to be told is dropped
   int _failures = 0;
   String _last = 'IDLE';
 
@@ -166,7 +168,7 @@ class UpnpSession implements RemoteSpeaker {
   }
 
   @override
-  bool get isOpen => !closed.isCompleted;
+  bool get isOpen => !_closing;
 
   Future<String> _call(String service, String action, Map<String, String> args) async {
     final url = service == _rendering ? _rc : _av;
@@ -216,17 +218,21 @@ class UpnpSession implements RemoteSpeaker {
     Duration position = Duration.zero,
     bool play = true,
   }) async {
+    final load = ++_loads;
+    bool dropped() => !isOpen || load != _loads; // no longer casting, or on to another song
     _quiet(() => _call(_avTransport, 'Stop', {'InstanceID': '0'}));
     await _call(_avTransport, 'SetAVTransportURI', {
       'InstanceID': '0',
       'CurrentURI': url,
       'CurrentURIMetaData': didl(url, contentType, title, artist, album, image),
     });
+    if (dropped()) return;
     if (play) await _call(_avTransport, 'Play', {'InstanceID': '0', 'Speed': '1'});
+    if (!isOpen) return _quiet(() => _call(_avTransport, 'Stop', {'InstanceID': '0'})); // (Play may have come last)
     if (position > const Duration(seconds: 2)) {
       // many renderers only seek once they're playing
       await Future.delayed(const Duration(milliseconds: 800));
-      seek(position);
+      if (!dropped()) seek(position);
     }
   }
 
@@ -247,7 +253,8 @@ class UpnpSession implements RemoteSpeaker {
 
   @override
   Future<void> close({bool stopApp = true}) async {
-    if (!isOpen) return;
+    if (_closing) return closed.future;
+    _closing = true;
     _poll?.cancel();
     if (stopApp) {
       try {

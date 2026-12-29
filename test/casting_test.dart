@@ -296,6 +296,54 @@ void main() {
     expect(phone().heard, false, reason: 'only the speaker is heard');
   }
 
+  for (final s in [_Cast.new, _Tv.new]) {
+    final kind = s == _Tv.new ? 'UPnP' : 'Google Cast';
+    test('"Stop casting" while the speaker takes the song stops it there ($kind)', () async {
+      final speaker = s == _Tv.new ? (_Tv()..takesSongIn = const Duration(seconds: 1)) : _Cast(answersLoad: false);
+      speaker is _Tv ? await speaker.start() : await (speaker as _Cast).start();
+      await player.playSongs([song(1), song(2)]);
+      final starting = player.startCasting(speaker.device);
+      await seconds(0.6);
+      expect(castInfo.value?.connecting, true);
+      expect(speaker.did, contains('load s1'));
+      await player.stopCasting();
+      await starting;
+      await seconds(0.5);
+      expect((castInfo.value, player.casting), (null, false));
+      expect(speaker.did.last, 'stop');
+      expect(speaker.state, isNot('PLAYING'));
+    });
+  }
+
+  test('"Stop casting" while it\'s still connecting: nothing plays on the speaker, and the music goes on here', () async {
+    final s = _Tv()..answersAfter = const Duration(seconds: 1);
+    await s.start();
+    await player.playSongs([song(1), song(2)]);
+    final starting = player.startCasting(s.device);
+    await seconds(0.3);
+    await player.stopCasting();
+    expect(castInfo.value, isNull);
+    await starting;
+    await seconds(0.5);
+    expect((castInfo.value, player.casting), (null, false));
+    expect(s.did, isEmpty);
+    expect(phone().heard, true);
+    expect(notices, isEmpty);
+  });
+
+  test('"Stop casting" before a TV is sent to the place in the song', () async {
+    final s = _Tv();
+    await s.start();
+    await player.playSongs([song(1), song(2)], position: const Duration(minutes: 1));
+    final starting = player.startCasting(s.device);
+    await seconds(0.4);
+    expect((castInfo.value?.connecting, s.did.last), (true, 'play'));
+    await player.stopCasting();
+    await starting;
+    await seconds(0.5);
+    expect((castInfo.value, player.casting, s.did.last), (null, false, 'stop'));
+  });
+
   test('each time casting starts, the speaker gets the address this device has now', () async {
     // (a new address can't be had here: a speaker that this computer reaches from another one stands in for it)
     final other = [

@@ -667,35 +667,48 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   String _castState = 'IDLE';
 
   bool get casting => _cast != null;
+  int _castRun = 0; // goes up when casting starts or is stopped: a connection still being made is then dropped
 
   Future<void> startCasting(CastDevice d) async {
-    if (_cast != null) await stopCasting();
+    if (castInfo.value != null) await stopCasting();
+    final run = ++_castRun;
     castInfo.value = CastInfo(d.name, connecting: true);
+    RemoteSpeaker? s;
+    var failed = false;
     try {
       // (this device may have another address than the last time)
       final here = await CastRelay.addressFor(d.host);
       if (here == null) throw Exception('connect the $deviceWord to the same network as the speaker');
       (_relay ??= await CastRelay.start(host: here))?.host = here;
-      final RemoteSpeaker s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      if (run != _castRun) return await s.close(stopApp: !d.isUpnp); // stopped meanwhile (a TV wasn't told anything yet)
       _cast = s;
       _cancelFade();
       _setMainVolume(_mainVolume); // silences the phone
       _castSub = s.status.stream.listen(_onCastStatus);
-      s.closed.future.then((_) => _castEnded(s));
+      final it = s;
+      s.closed.future.then((_) => failed ? null : _castEnded(it));
       await _castCurrent();
+      if (_cast != s) return;
       castInfo.value = CastInfo(d.name, volume: s.volume);
       _castSync = Timer.periodic(const Duration(seconds: 5), (_) => _castDrift());
     } catch (e) {
-      _cast = null;
-      _setMainVolume(_mainVolume);
+      failed = true;
+      if (s != null) await _quiet(s.close); // (it may play after all: silent there before this device is heard again)
+      if (run != _castRun && (s == null || _cast != s)) return; // stopped meanwhile
+      _castOver();
       castInfo.value = null;
-      playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
+      if (run == _castRun) playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
     }
   }
 
   Future<void> stopCasting() async {
+    _castRun++;
     final s = _cast;
-    if (s == null) return;
+    if (s == null) {
+      castInfo.value = null; // still connecting: startCasting drops the connection when it's there
+      return;
+    }
     await s.close();
   }
 
@@ -707,13 +720,18 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   void _castEnded(RemoteSpeaker s) {
     if (_cast != s) return;
+    player.pause(); // like Spotify: the music doesn't suddenly come out of the phone
+    _castOver();
+    castInfo.value = null;
+    playerNotices.add('Stopped casting to ${s.device.name}');
+  }
+
+  /// The music comes out of this device again.
+  void _castOver() {
     _cast = null;
     _castSub?.cancel();
     _castSync?.cancel();
-    castInfo.value = null;
-    player.pause(); // like Spotify: the music doesn't suddenly come out of the phone
     _setMainVolume(_mainVolume);
-    playerNotices.add('Stopped casting to ${s.device.name}');
   }
 
   /// Send the song that's playing to the speaker.
