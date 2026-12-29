@@ -1500,7 +1500,7 @@ class PlayButtons extends ConsumerWidget {
     this.leading = const [],
     this.busy = false,
   });
-  final VoidCallback onPlay, onShuffle;
+  final VoidCallback? onPlay, onShuffle; // null: there's nothing to play, so no buttons for it
   final bool busy; // the songs are on their way: play turns, and another tap does nothing
   final String? source;
   final List<Widget> extra, leading;
@@ -1526,43 +1526,47 @@ class PlayButtons extends ConsumerWidget {
               ),
             ),
           ),
-          IconButton(
-            iconSize: 26,
-            tooltip: 'Shuffle',
-            icon: const Icon(Icons.shuffle_rounded),
-            onPressed: busy ? () {} : onShuffle,
-          ),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 56,
-            height: 56,
-            child: FilledButton(
-              style: FilledButton.styleFrom(shape: const CircleBorder(), padding: EdgeInsets.zero),
-              onPressed: busy
-                  ? () {}
-                  : !ours
-                  ? onPlay
-                  : playing
-                  ? audioHandler.pause
-                  : audioHandler.play,
-              child: busy
-                  ? SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 3,
-                        color: Theme.of(context).colorScheme.onPrimary,
-                        semanticsLabel: 'Getting the songs',
-                      ),
-                    )
-                  // named for a screen reader, which otherwise says only "button"
-                  : Icon(
-                      ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 32,
-                      semanticLabel: ours && playing ? 'Pause' : 'Play',
-                    ),
+          if (onPlay == null)
+            const SizedBox(height: 56)
+          else ...[
+            IconButton(
+              iconSize: 26,
+              tooltip: 'Shuffle',
+              icon: const Icon(Icons.shuffle_rounded),
+              onPressed: busy ? () {} : onShuffle,
             ),
-          ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 56,
+              height: 56,
+              child: FilledButton(
+                style: FilledButton.styleFrom(shape: const CircleBorder(), padding: EdgeInsets.zero),
+                onPressed: busy
+                    ? () {}
+                    : !ours
+                    ? onPlay
+                    : playing
+                    ? audioHandler.pause
+                    : audioHandler.play,
+                child: busy
+                    ? SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: Theme.of(context).colorScheme.onPrimary,
+                          semanticsLabel: 'Getting the songs',
+                        ),
+                      )
+                    // named for a screen reader, which otherwise says only "button"
+                    : Icon(
+                        ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        size: 32,
+                        semanticLabel: ours && playing ? 'Pause' : 'Play',
+                      ),
+              ),
+            ),
+          ],
         ],
       ),
     );

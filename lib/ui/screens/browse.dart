@@ -382,16 +382,15 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
       : '$n';
 
   /// Popular songs: the artist's top 10 (Deezer), your own copy when you have it, ⬇ when you don't.
-  List<Widget> _popular(BuildContext context, Artist a, List<Song> topOwn, ArtistExtra extra, List<Song> own) {
-    var list = <Song>[];
-    if (extra.top.isEmpty) {
-      list = topOwn;
-    } else {
-      final mine = {
-        for (final s in [...topOwn, ...own]) normName(s.title): s,
-      };
-      list = [for (final s in extra.top) mine[normName(s.title)] ?? s];
-    }
+  List<Song> _popularSongs(List<Song> topOwn, ArtistExtra extra, List<Song> own) {
+    if (extra.top.isEmpty) return topOwn;
+    final mine = {
+      for (final s in [...topOwn, ...own]) normName(s.title): s,
+    };
+    return [for (final s in extra.top) mine[normName(s.title)] ?? s];
+  }
+
+  List<Widget> _popular(List<Song> list) {
     if (list.isEmpty) return const [];
     final shown = list.take(_allPopular ? 10 : 5).toList();
     final playable = shown.where((s) => !s.isLookup).toList();
@@ -534,9 +533,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
         final bioText = bio.isNotEmpty ? bio : wiki;
         final fans = extra.fans;
         final t = Theme.of(context).textTheme;
+        final popular = _popularSongs(topOwn, extra, ownSongs);
         final source = 'artist:${a.id}';
-        void play({bool shuffle = false}) =>
-            _playAll(own, (songs) => audioHandler.playSongs(songs, shuffle: shuffle, source: source));
+        // an artist you have nothing of: the Popular songs, when songs you don't have are got automatically
+        final auto = ref.watch(settingsProvider.select((s) => s.autoGetSongs)) && audioHandler.autoGet;
+        final hits = own.isNotEmpty ? const <Song>[] : popular.where((s) => auto || !s.isLookup).toList();
+        void play({bool shuffle = false}) => own.isEmpty
+            ? audioHandler.playSongs(hits, shuffle: shuffle, source: source)
+            : _playAll(own, (songs) => audioHandler.playSongs(songs, shuffle: shuffle, source: source));
 
         return ListView(
           // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
@@ -561,7 +565,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
             PlayButtons(
               source: source,
               busy: _gathering,
-              onPlay: play,
+              onPlay: own.isEmpty && hits.isEmpty ? null : play,
               onShuffle: () => play(shuffle: true),
               leading: [
                 if (!a.isLookup) _FollowButton(a, mbid: info.value?.mbid ?? ''),
@@ -579,19 +583,20 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                   icon: const Icon(Icons.share_outlined),
                   onPressed: () => shareLink(context, a.name, () => artistLink(a.id, a.name)),
                 ),
-                IconButton(
-                  tooltip: 'Artist radio',
-                  icon: const Icon(Icons.radio_rounded),
-                  // (from their newest album: only its songs are asked for)
-                  onPressed: () => topOwn.isNotEmpty
-                      ? openSongRadio(context, topOwn.first)
-                      : _playAll(own.take(1).toList(), (songs) async {
-                          if (context.mounted) openSongRadio(context, songs.first);
-                        }),
-                ),
+                if (topOwn.isNotEmpty || own.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Artist radio',
+                    icon: const Icon(Icons.radio_rounded),
+                    // (from their newest album: only its songs are asked for)
+                    onPressed: () => topOwn.isNotEmpty
+                        ? openSongRadio(context, topOwn.first)
+                        : _playAll(own.take(1).toList(), (songs) async {
+                            if (context.mounted) openSongRadio(context, songs.first);
+                          }),
+                  ),
               ],
             ),
-            ..._popular(context, a, topOwn, extra, ownSongs),
+            ..._popular(popular),
             if (bioText.isNotEmpty) ...[
               const SectionTitle('About'),
               Padding(

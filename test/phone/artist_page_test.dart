@@ -1,6 +1,7 @@
 // Play on an artist's page, on a pretend server that takes its time. Run as the phone (see test/support/phone_rig.dart).
 import 'dart:convert';
 
+import 'package:encore_core/data/artist_extra.dart' show ArtistExtra;
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/playback/handler.dart';
@@ -32,7 +33,9 @@ class _Slow {
           'artist': {
             'id': 'ar0',
             'name': 'Marisol Vega',
-            'album': [for (var i = 0; i < 12; i++) albumJson(i)],
+            'album': q['id'] == 'dz-r-5'
+                ? [{'id': 'dz-a-7', 'name': '⬇ Whole', 'artist': 'Marisol Vega'}]
+                : [for (var i = 0; i < 12; i++) albumJson(i)],
           },
         };
       }
@@ -63,6 +66,11 @@ class _Noting extends EncoreAudioHandler {
     Duration? position,
   }) async => played.add([for (final s in songs) s.id]);
 }
+
+const _top = ArtistExtra(top: [
+  Song(id: 'dz-t-1', title: '⬇ Hit one', artist: 'Marisol Vega', lookup: LookupState.available),
+  Song(id: 'dz-t-2', title: '⬇ Hit two', artist: 'Marisol Vega', lookup: LookupState.available),
+]);
 
 void main() {
   setUpAll(setUpPhoneRig);
@@ -103,5 +111,31 @@ void main() {
     expect(player.played, isEmpty);
     expect(find.textContaining('Broken'), findsOneWidget);
     expect(find.descendant(of: play, matching: find.byIcon(Icons.play_arrow_rounded)), findsOneWidget);
+  });
+
+  testWidgets('an artist you have nothing of: Play plays the Popular songs', (t) async {
+    if (!asPhone) return;
+    await pumpPhone(t, '/artist/dz-r-5', client: _Slow().client, serverKind: 'conductor', extra: _top);
+    final player = note(t);
+    await t.tap(play);
+    await settle(t);
+    expect(player.played, [['dz-t-1', 'dz-t-2']]);
+  });
+
+  testWidgets("and there's no Play when those aren't got by themselves", (t) async {
+    if (!asPhone) return;
+    await pumpPhone(t, '/artist/dz-r-5', client: _Slow().client, serverKind: 'conductor', extra: _top, settings: {'autoGetSongs': false});
+    expect(play, findsNothing);
+    expect(find.byTooltip('Shuffle'), findsNothing);
+    expect(find.byTooltip('Artist radio'), findsNothing);
+    expect(find.byTooltip('Share'), findsOneWidget);
+  });
+
+  testWidgets('a list with nothing to play leaves what is playing as it is', (t) async {
+    if (!asPhone) return;
+    await pumpPhone(t, '/home');
+    audioHandler.playSource = 'album:al1';
+    await audioHandler.playSongs(const [], source: 'artist:dz-r-5');
+    expect(audioHandler.playSource, 'album:al1', reason: "the artist's Play would turn into a Pause for other music");
   });
 }
