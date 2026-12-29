@@ -13,7 +13,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze
-      - run: flutter test
-      # the phone's screens, laid out as the phone's (test/phone). Their typeface lives in the phone app.
+      # the apps' typeface lives in the phone app; tests that measure text need it
       - run: git clone --depth 1 https://github.com/d-safro/encore.git ../encore
+      - run: flutter test
+      # the phone's screens, laid out as the phone's (test/phone)
       - run: flutter test --dart-define=ENCORE_FORM=phone test/phone
