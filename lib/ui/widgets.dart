@@ -1111,7 +1111,9 @@ class Shelf extends StatefulWidget {
     this.height,
     this.textHeight = 58,
     this.subtitle,
+    this.onEnd,
   });
+  final VoidCallback? onEnd; // the row's end is near: there may be more to add to it
   final String title;
   final String? subtitle;
   final List<Widget> children;
@@ -1131,6 +1133,7 @@ class _ShelfState extends State<Shelf> {
   void _ends() {
     if (!_ctl.hasClients) return;
     final p = _ctl.position;
+    if (p.extentAfter < 600) widget.onEnd?.call();
     final back = p.pixels > 1, on = p.pixels < p.maxScrollExtent - 1;
     if (back != _back || on != _on) {
       setState(() {

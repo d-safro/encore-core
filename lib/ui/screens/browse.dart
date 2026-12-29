@@ -934,62 +934,102 @@ class GenreScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(genreAlbumsProvider(name));
     final songs = ref.watch(genreSongsProvider(name));
-    final list = songs.value ?? const <Song>[];
+    final list = songs.value?.list ?? const <Song>[];
+    final shown = [for (final a in albums.value?.list ?? const <Album>[]) if (!a.isLookup) a];
+    // how many there are in all: only the first ones have been fetched
+    final known = ref.watch(genresProvider).value?.where((g) => g.name == name).firstOrNull;
+    final nAlbums = _total(shown.length, albums.value, known?.albumCount);
+    final nSongs = _total(list.length, songs.value, known?.songCount);
     return Scaffold(
       appBar: AppBar(title: Text(name)),
-      body: LazyListView(
-        count: list.length,
-        itemBuilder: (_, i) => SongTile(list[i], list: list, index: i),
-        header: [
-          PlayButtons(
-            source: 'genre:$name',
-            // what's in it, beside the buttons (the row was empty on the left)
-            leading: [
-              if (_counts(albums.value?.where((a) => !a.isLookup).length, songs.value?.length) case final c?)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    c,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.depth == 0 && n.metrics.extentAfter < 800) ref.read(genreSongsProvider(name).notifier).more();
+          return false;
+        },
+        child: LazyListView(
+          count: list.length,
+          itemBuilder: (_, i) => SongTile(list[i], list: list, index: i),
+          header: [
+            PlayButtons(
+              source: 'genre:$name',
+              // what's in it, beside the buttons (the row was empty on the left)
+              leading: [
+                if (_counts(nAlbums, nSongs) case final c?)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      c,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                ),
-            ],
-            onPlay: () async => audioHandler.playSongs(
-              await ref.read(repoProvider).randomSongs(size: 200, genre: name),
-              source: 'genre:$name',
-            ),
-            onShuffle: () async => audioHandler.playSongs(
-              await ref.read(repoProvider).randomSongs(size: 200, genre: name),
-              shuffle: true,
-              source: 'genre:$name',
-            ),
-          ),
-          albums.when(
-            data: (l) => Shelf(title: 'Albums', children: [for (final a in l.where((a) => !a.isLookup)) AlbumCard(a)]),
-            loading: () => const SizedBox(height: 40),
-            error: (_, _) => const SizedBox.shrink(),
-          ),
-          ...switch (songs) {
-            AsyncData(:final value) => [SectionTitle('Songs (${value.length})')],
-            AsyncError(:final error) => [Padding(padding: const EdgeInsets.all(16), child: Text('$error'))],
-            _ => [
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
+              ],
+              onPlay: () async => audioHandler.playSongs(
+                await ref.read(repoProvider).randomSongs(size: 200, genre: name),
+                source: 'genre:$name',
               ),
-            ],
-          },
-        ],
+              onShuffle: () async => audioHandler.playSongs(
+                await ref.read(repoProvider).randomSongs(size: 200, genre: name),
+                shuffle: true,
+                source: 'genre:$name',
+              ),
+            ),
+            albums.when(
+              data: (_) => Shelf(
+                title: 'Albums',
+                onEnd: () => ref.read(genreAlbumsProvider(name).notifier).more(),
+                children: [for (final a in shown) AlbumCard(a)],
+              ),
+              loading: () => const SizedBox(height: 40),
+              error: (_, _) => const SizedBox.shrink(),
+            ),
+            ...switch (songs) {
+              AsyncData() => [SectionTitle('Songs (${nSongs!.$1}${nSongs.$2 ? '+' : ''})')],
+              AsyncError(:final error) => [Padding(padding: const EdgeInsets.all(16), child: Text('$error'))],
+              _ => [
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ],
+            },
+          ],
+          footer: [
+            if (songs.value case GenrePart(whole: false, :final error))
+              error == null
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : ListTile(
+                      title: Text('$error'),
+                      trailing: TextButton(
+                        onPressed: () => ref.read(genreSongsProvider(name).notifier).more(again: true),
+                        child: const Text('Try again'),
+                      ),
+                    ),
+          ],
+        ),
       ),
     );
   }
 }
 
-String? _counts(int? albums, int? songs) {
-  String n(int c, String one) => '$c $one${c == 1 ? '' : 's'}';
-  final parts = [if (albums != null && albums > 0) n(albums, 'album'), if (songs != null && songs > 0) n(songs, 'song')];
+/// How many there are, and whether there are more than that (the server doesn't say how many).
+(int, bool)? _total(int have, GenrePart<Object?>? part, int? known) => part == null
+    ? null
+    : part.whole
+    ? (have, false)
+    : known != null && known >= have
+    ? (known, false)
+    : (have, true);
+
+String? _counts((int, bool)? albums, (int, bool)? songs) {
+  String? n((int, bool)? c, String one) =>
+      c == null || c.$1 == 0 ? null : '${c.$1}${c.$2 ? '+' : ''} $one${c.$1 == 1 ? '' : 's'}';
+  final parts = [?n(albums, 'album'), ?n(songs, 'song')];
   return parts.isEmpty ? null : parts.join(' · ');
 }
 

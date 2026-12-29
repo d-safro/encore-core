@@ -421,10 +421,14 @@ class Repo {
     for (final a in albums) {
       if (a.genre.isNotEmpty) m[a.genre] = (m[a.genre] ?? 0) + 1;
     }
-    return m.entries.map((e) => Genre(e.key, 0, e.value)).toList()..sort((a, b) => a.name.compareTo(b.name));
+    final songs = await db.genreSongCounts();
+    return m.entries.map((e) => Genre(e.key, songs[e.key] ?? 0, e.value)).toList()..sort((a, b) => a.name.compareTo(b.name));
   });
 
-  Future<List<Song>> songsByGenre(String g) => _either((c) => c.songsByGenre(g), () => db.songsByGenre(g));
+  Future<List<Song>> songsByGenre(String g, {int size = 200, int offset = 0}) => _either(
+    (c) => c.songsByGenre(g, count: size, offset: offset),
+    () => db.songsByGenre(g, limit: size, offset: offset),
+  );
 
   Future<List<Song>> randomSongs({int size = 50, String? genre}) =>
       _either((c) => c.randomSongs(size: size, genre: genre), () async {

@@ -6,9 +6,13 @@ import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
 import 'package:encore_core/data/db.dart';
 import 'package:encore_core/data/library.dart';
+import 'package:encore_core/data/models.dart';
+import 'package:encore_core/data/resync.dart' show resyncsProvider;
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/playback/handler.dart';
+import 'package:encore_core/ui/screens/browse.dart';
 import 'package:encore_core/ui/screens/library.dart';
+import 'package:encore_core/ui/state.dart' show genreSongsProvider;
 import 'package:encore_core/ui/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,10 +27,11 @@ class _NoDownloads extends DownloadsNotifier {
   DownloadsState build() => const DownloadsState();
 }
 
-/// 300 albums, [played] of them played by this account.
+/// 300 albums, [played] of them played by this account, and a genre of 340 albums and 4,100 songs.
 class _Server {
-  _Server({this.played = 300});
+  _Server({this.played = 300, this.offsets = true, this.genreCounts = true});
   final int played;
+  final bool offsets, genreCounts; // whether it knows where a page starts, and counts what's in a genre
   Duration delay = Duration.zero;
   bool failing = false;
   final asked = <String>[];
@@ -40,7 +45,11 @@ class _Server {
     if (m == 'getAlbumList2') {
       final type = q['type']!, size = p('size', 10).clamp(0, 500), from = p('offset', 0);
       asked.add('$type@$from');
-      final (kind, total) = type == 'recent' ? ('Recent', played) : ('Name', 300);
+      final (kind, total) = switch (type) {
+        'recent' => ('Recent', played),
+        'byGenre' => ('Rock', 340),
+        _ => ('Name', 300),
+      };
       body = {
         'albumList2': {
           'album': [
@@ -50,10 +59,31 @@ class _Server {
         },
       };
     }
+    if (m == 'getSongsByGenre') {
+      final size = p('count', 10).clamp(0, 500), from = offsets ? p('offset', 0) : 0;
+      asked.add('songs@${p('offset', 0)}');
+      body = {
+        'songsByGenre': {
+          'song': [
+            for (var i = from; i < from + size && i < 4100; i++)
+              {'id': 's$i', 'title': 'Song ${_n(i)}', 'artist': 'X', 'album': 'Rock', 'albumId': 'Rock0', 'duration': 60},
+          ],
+        },
+      };
+    }
+    if (m == 'getGenres') {
+      body = {
+        'genres': {
+          'genre': [
+            if (genreCounts) {'value': 'Rock', 'songCount': 4100, 'albumCount': 340},
+          ],
+        },
+      };
+    }
     if (delay > Duration.zero) await Future<void>.delayed(delay);
     return http.Response(
       jsonEncode({
-        'subsonic-response': failing && m == 'getAlbumList2'
+        'subsonic-response': failing && (m == 'getAlbumList2' || m == 'getSongsByGenre')
             ? {'status': 'failed', 'version': '1.16.1', 'error': {'code': 0, 'message': 'Broken'}}
             : {'status': 'ok', 'version': '1.16.1', ...body},
       }),
@@ -62,7 +92,7 @@ class _Server {
   });
 }
 
-Future<void> _pump(WidgetTester t, _Server server, Widget page, {Size size = const Size(1200, 900)}) async {
+Future<void> _pump(WidgetTester t, _Server server, Widget page, {Size size = const Size(1200, 900), bool offline = false}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -70,7 +100,7 @@ Future<void> _pump(WidgetTester t, _Server server, Widget page, {Size size = con
     clientProvider.overrideWithValue(
       SubsonicClient(const Credentials('https://music.example.test', 'demo', 'demo'), httpClient: server.client),
     ),
-    offlineProvider.overrideWithValue(false),
+    offlineProvider.overrideWithValue(offline),
     downloadsProvider.overrideWith(_NoDownloads.new),
   ]);
   addTearDown(c.dispose);
@@ -99,6 +129,16 @@ Future<void> _sort(WidgetTester t, String from, String to) async {
 String _first(WidgetTester t) => t.widget<AlbumCard>(find.byType(AlbumCard).first).album.name;
 int _listed(WidgetTester t) =>
     (t.widget<SliverGrid>(find.byType(SliverGrid)).delegate as SliverChildBuilderDelegate).childCount!;
+
+/// The song on the last row, once the page has been scrolled down as far as it goes.
+Future<String> _end(WidgetTester t, {int turns = 25}) async {
+  for (var i = 0; i < turns; i++) {
+    await t.drag(find.byType(ListView).first, const Offset(0, -20000), warnIfMissed: false);
+    await _settle(t, 100);
+  }
+  await _settle(t); // (a drag past the end comes back)
+  return t.widgetList<SongTile>(find.byType(SongTile)).last.song.title;
+}
 
 void main() {
   setUpAll(() async {
@@ -165,5 +205,86 @@ void main() {
     await _settle(t);
     expect(_first(t), 'Name 0000');
     expect(find.widgetWithText(TextButton, 'Name'), findsOneWidget, reason: 'the sort button says so too');
+  });
+
+  group('a genre of 340 albums and 4,100 songs', () {
+    testWidgets('says so, and goes on to the last of them', (t) async {
+      final server = _Server();
+      await _pump(t, server, const GenreScreen(name: 'Rock'));
+      await _settle(t);
+      expect(find.text('340 albums · 4100 songs'), findsOneWidget);
+      expect(find.text('Songs (4100)'), findsOneWidget);
+      expect(server.asked..sort(), ['byGenre@0', 'songs@0'], reason: 'only what is on the page is asked for');
+
+      final shelf = find.descendant(of: find.byType(Shelf), matching: find.byType(ListView));
+      for (var i = 0; i < 15; i++) {
+        await t.drag(shelf, const Offset(-9000, 0), warnIfMissed: false);
+        await _settle(t, 100);
+      }
+      expect(t.widgetList<AlbumCard>(find.byType(AlbumCard)).last.album.name, 'Rock 0339');
+
+      expect(await _end(t), 'Song 4099');
+      expect(server.asked.where((a) => a.startsWith('songs')).toSet().length, 21, reason: 'each page once');
+      expect(server.asked.length, server.asked.toSet().length);
+    });
+
+    testWidgets('keeps its place when the list is fetched again', (t) async {
+      await _pump(t, _Server(), const GenreScreen(name: 'Rock'));
+      await _settle(t);
+      await _end(t, turns: 5);
+      final c = ProviderScope.containerOf(t.element(find.byType(GenreScreen)));
+      final had = c.read(genreSongsProvider('Rock')).value!.list.length;
+      final row = t.widgetList<SongTile>(find.byType(SongTile)).last.song.title;
+      expect(had, greaterThan(200));
+      c.read(resyncsProvider.notifier).bump();
+      await _settle(t);
+      expect(c.read(genreSongsProvider('Rock')).value!.list.length, greaterThanOrEqualTo(had));
+      expect(t.widgetList<SongTile>(find.byType(SongTile)).last.song.title, row);
+    });
+
+    testWidgets('offline: from the copy on this device, counted and to the end', (t) async {
+      await libraryDb.replaceLibrary(
+        songs: [
+          for (var i = 0; i < 450; i++)
+            Song.fromJson({'id': 'd$i', 'title': 'Song ${_Server._n(i)}', 'artist': 'X', 'track': i, 'genre': 'Rock'}),
+        ],
+        albums: [Album.fromJson(const {'id': 'Rock0', 'name': 'Rock', 'genre': 'Rock'})],
+        artists: const [],
+        playlists: const [],
+        playlistSongs: const {},
+      );
+      await _pump(t, _Server(), const GenreScreen(name: 'Rock'), offline: true);
+      await _settle(t);
+      expect(find.text('1 album · 450 songs'), findsOneWidget);
+      expect(await _end(t, turns: 10), 'Song 0449');
+    });
+
+    testWidgets('on a server that gives no counts: more than what has come so far', (t) async {
+      await _pump(t, _Server(genreCounts: false), const GenreScreen(name: 'Rock'));
+      await _settle(t);
+      expect(find.text('200+ albums · 200+ songs'), findsOneWidget);
+      expect(find.text('Songs (200+)'), findsOneWidget);
+    });
+
+    testWidgets('on a server that gives the first page again: ends there', (t) async {
+      final server = _Server(offsets: false, genreCounts: false);
+      await _pump(t, server, const GenreScreen(name: 'Rock'));
+      await _settle(t);
+      expect(await _end(t, turns: 10), 'Song 0199');
+      expect(server.asked.where((a) => a.startsWith('songs')), ['songs@0', 'songs@200']);
+    });
+
+    testWidgets('a page that cannot be had says so, and can be asked for again', (t) async {
+      final server = _Server();
+      await _pump(t, server, const GenreScreen(name: 'Rock'));
+      await _settle(t);
+      server.failing = true;
+      expect(await _end(t, turns: 5), 'Song 0199');
+      expect(server.asked.where((a) => a == 'songs@200').length, 1);
+      server.failing = false;
+      await t.tap(find.text('Try again'));
+      await _settle(t);
+      expect(await _end(t, turns: 1), isNot('Song 0199'));
+    });
   });
 }
