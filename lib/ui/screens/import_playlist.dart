@@ -59,8 +59,14 @@ class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
     );
     final f = r.firstOrNull;
     if (f == null) return;
-    final bytes = await f.readAsBytes();
-    final lists = parsePlaylistFile(f.name, utf8.decode(bytes, allowMalformed: true));
+    final List<ImportedPlaylist> lists;
+    try {
+      lists = parsePlaylistFile(f.name, utf8.decode(await f.readAsBytes(), allowMalformed: true));
+    } catch (e) {
+      if (mounted) setState(() => _problem = 'Couldn\'t read ${f.name}: $e');
+      return;
+    }
+    if (!mounted) return;
     setState(() {
       _lookupProblem = null;
       _problem = lists.every((l) => l.entries.isEmpty) ? 'No songs found in ${f.name}' : null;

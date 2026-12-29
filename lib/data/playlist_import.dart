@@ -77,6 +77,15 @@ List<ImportedPlaylist> _spotifyJson(Object? j, String name) {
   return const [];
 }
 
+/// A file name out of a web address ("Bj%C3%B6rk"), read; any other "%" stays as it is ("100% Pure Love").
+String _decoded(String s) => s.replaceAllMapped(RegExp(r'(?:%[0-9a-fA-F]{2})+'), (m) {
+  try {
+    return Uri.decodeComponent(m[0]!);
+  } catch (_) {
+    return m[0]!;
+  }
+});
+
 List<ImportEntry> _m3u(String t) {
   final out = <ImportEntry>[];
   String? info;
@@ -86,7 +95,7 @@ List<ImportEntry> _m3u(String t) {
       final comma = l.indexOf(',');
       info = comma > 0 ? l.substring(comma + 1).trim() : null;
     } else if (l.isNotEmpty && !l.startsWith('#')) {
-      final e = _artistTitle(info ?? _baseName(Uri.decodeFull(l)));
+      final e = _artistTitle(info ?? _decoded(_baseName(l)));
       if (e != null) out.add(e);
       info = null;
     }

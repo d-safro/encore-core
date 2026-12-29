@@ -43,6 +43,17 @@ void main() {
     expect(parsePlaylistFile('x.txt', '   '), isEmpty);
   });
 
+  test('M3U with file names alone: accents, other alphabets and a "%" are fine, web addresses are decoded', () {
+    const m3u = '/music/Beyoncé - Halo.mp3\nD:\\Music\\Кино - Группа крови.mp3\nSomeone - 100% Pure Love.mp3\n'
+        'file:///music/Bj%C3%B6rk%20-%20J%C3%B3ga.mp3\n';
+    expect(parsePlaylistFile('x.m3u', m3u).single.entries.map((e) => e.toString()).toList(), [
+      'Beyoncé - Halo',
+      'Кино - Группа крови',
+      'Someone - 100% Pure Love',
+      'Björk - Jóga',
+    ]);
+  });
+
   test('matching: the same song, yours before one to get, the versions ignored', () {
     expect(normTitle('Sunny Afternoon (Remastered 2004)'), normTitle('Sunny Afternoon'));
     expect(normTitle('Hey Jude - Remastered 2015'), 'heyjude');
