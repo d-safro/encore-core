@@ -37,10 +37,12 @@ class LyricsCandidate {
 /// Best online lyrics for [s]: the first synced match from the enabled sources; plain text only if no
 /// source has synced lyrics. A match the user picked by hand (Choose lyrics) always wins.
 /// [strict]: throws when no source could be reached at all (no internet), rather than answering "none".
-Future<Lyrics> onlineLyrics(Song s, List<String> sources, {bool strict = false}) async {
+/// [missed] is called when a source that couldn't be asked just now (down, too slow, too many questions) may have
+/// had better than the answer.
+Future<Lyrics> onlineLyrics(Song s, List<String> sources, {bool strict = false, void Function()? missed}) async {
   final picked = pickedLyrics(s.id);
   if (picked != null) {
-    final l = await loadCandidate(picked);
+    final l = await loadCandidate(picked, missed: missed);
     if (!l.isEmpty) return l;
   }
   if (s.title.isEmpty) return const Lyrics();
@@ -48,7 +50,7 @@ Future<Lyrics> onlineLyrics(Song s, List<String> sources, {bool strict = false})
   var unreachable = 0;
   final asked = [
     for (final src in sources)
-      _bestFrom(src, s, strict: true).catchError((_) {
+      _bestFrom(src, s).catchError((_) {
         unreachable++;
         return const Lyrics();
       }),
@@ -63,12 +65,14 @@ Future<Lyrics> onlineLyrics(Song s, List<String> sources, {bool strict = false})
   if (strict && plain == null && sources.isNotEmpty && unreachable == sources.length) {
     throw const SocketException('no lyrics source could be reached');
   }
+  if (unreachable > 0) missed?.call();
   return plain ?? const Lyrics();
 }
 
 bool _unreachable(Object e) => e is SocketException || e is TimeoutException || e is http.ClientException;
 
-Future<Lyrics> _bestFrom(String src, Song s, {bool strict = false}) async {
+/// Throws when [src] couldn't be asked.
+Future<Lyrics> _bestFrom(String src, Song s) async {
   try {
     switch (src) {
       case 'lrclib':
@@ -76,12 +80,12 @@ Future<Lyrics> _bestFrom(String src, Song s, {bool strict = false}) async {
       case 'netease':
         final hits = await _neteaseSearch(s.title, s.artist);
         final best = _bestMatch(hits, s);
-        return best == null ? const Lyrics() : await loadCandidate(best.key);
+        return best == null ? const Lyrics() : await _load(best.key);
       case 'ovh':
         return await _ovh(s.artist, s.title);
     }
   } catch (e) {
-    if (strict && _unreachable(e)) rethrow;
+    if (_unreachable(e)) rethrow;
   }
   return const Lyrics();
 }
@@ -99,28 +103,35 @@ Future<List<LyricsCandidate>> searchLyrics(String title, String artist) async {
   ];
 }
 
-/// Lyrics for a candidate key ("source|id").
-Future<Lyrics> loadCandidate(String key) async {
+/// Lyrics for a candidate key ("source|id"). [missed] is called when its source couldn't be asked.
+Future<Lyrics> loadCandidate(String key, {void Function()? missed}) async {
+  try {
+    return await _load(key);
+  } catch (e) {
+    if (_unreachable(e)) missed?.call();
+    return const Lyrics();
+  }
+}
+
+Future<Lyrics> _load(String key) async {
   final i = key.indexOf('|');
   if (i < 0) return const Lyrics();
   final src = key.substring(0, i), id = key.substring(i + 1);
-  try {
-    switch (src) {
-      case 'lrclib':
-        return _fromLrclib(await _json(Uri.https('lrclib.net', '/api/get/$id')));
-      case 'netease':
-        final j = await _json(
-          Uri.https('music.163.com', '/api/song/lyric', {'id': id, 'lv': '-1', 'kv': '-1', 'tv': '-1'}),
-        );
-        final lrc = '${(j?['lrc'] as Map?)?['lyric'] ?? ''}';
-        if (lrc.trim().isEmpty) return const Lyrics();
-        final l = parseLrc(lrc, dropCredits: true);
-        return l.isEmpty ? const Lyrics() : l.withSource('NetEase');
-      case 'ovh':
-        final p = id.split('\n');
-        return p.length == 2 ? await _ovh(p[0], p[1]) : const Lyrics();
-    }
-  } catch (_) {}
+  switch (src) {
+    case 'lrclib':
+      return _fromLrclib(await _json(Uri.https('lrclib.net', '/api/get/$id')));
+    case 'netease':
+      final j = await _json(
+        Uri.https('music.163.com', '/api/song/lyric', {'id': id, 'lv': '-1', 'kv': '-1', 'tv': '-1'}),
+      );
+      final lrc = '${(j?['lrc'] as Map?)?['lyric'] ?? ''}';
+      if (lrc.trim().isEmpty) return const Lyrics();
+      final l = parseLrc(lrc, dropCredits: true);
+      return l.isEmpty ? const Lyrics() : l.withSource('NetEase');
+    case 'ovh':
+      final p = id.split('\n');
+      return p.length == 2 ? await _ovh(p[0], p[1]) : const Lyrics();
+  }
   return const Lyrics();
 }
 
@@ -236,6 +247,8 @@ Future<Lyrics> _ovh(String artist, String title) async {
 // ── Helpers ──
 Future<Map<String, dynamic>?> _json(Uri u) async {
   final r = await http.get(u, headers: _ua).timeout(_timeout);
+  // overloaded, or asked too much: that isn't "none"
+  if (r.statusCode == 429 || r.statusCode >= 500) throw http.ClientException('HTTP ${r.statusCode}');
   if (r.statusCode != 200) return null;
   final j = jsonDecode(utf8.decode(r.bodyBytes));
   return j is Map<String, dynamic> ? j : null;
