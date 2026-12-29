@@ -61,6 +61,12 @@ final _rootKey = GlobalKey<NavigatorState>();
 /// Lets code outside a screen (the player) show a snackbar.
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
+int _opened = 0;
+
+/// The Library's Podcasts, where the new episodes are. The number tells a Library that's open already, perhaps on
+/// another tab by now, that it was asked again (see [LibraryScreen.asked]).
+void openNewEpisodes(GoRouter router) => router.go('/library?tab=1', extra: ++_opened);
+
 final routerProvider = Provider<GoRouter>((ref) {
   final signedIn = ValueNotifier<bool?>(null);
   ref.listen(
@@ -140,11 +146,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/library',
             pageBuilder: (_, s) {
-              final tab = int.tryParse(s.uri.queryParameters['tab'] ?? '') ?? 0;
+              final named = int.tryParse(s.uri.queryParameters['tab'] ?? '');
+              final tab = named ?? 0;
               // the desktop's sidebar opens a tab directly: a new tab, a fresh screen
               return NoTransitionPage(
                 key: isDesktop ? ValueKey('library-$tab') : null,
-                child: LibraryScreen(key: isDesktop ? ValueKey('library-$tab') : null, initialTab: tab),
+                child: LibraryScreen(
+                  key: isDesktop ? ValueKey('library-$tab') : null,
+                  initialTab: tab,
+                  asked: named == null ? null : (named, s.extra),
+                ),
               );
             },
           ),
@@ -515,7 +526,7 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     if (payload.startsWith('podcast:')) {
       router.push('/podcast/${payload.substring(8)}');
     } else if (payload == 'podcasts') {
-      router.go('/library?tab=1');
+      openNewEpisodes(router);
     } else if (payload == 'releases') {
       router.push('/following?tab=1');
     } else if (payload == 'concerts') {

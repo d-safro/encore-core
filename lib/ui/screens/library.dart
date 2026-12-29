@@ -33,8 +33,12 @@ const _sortTypes = {
 };
 
 class LibraryScreen extends ConsumerWidget {
-  const LibraryScreen({super.key, this.initialTab = 0});
+  const LibraryScreen({super.key, this.initialTab = 0, this.asked});
   final int initialTab;
+
+  /// The tab the address names and which time it was asked for. A new one is gone to also when the Library is open
+  /// already; without one (the bar at the bottom) it stays on the tab it's on.
+  final (int, Object?)? asked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -64,20 +68,48 @@ class LibraryScreen extends ConsumerWidget {
             child: Padding(padding: EdgeInsets.only(bottom: 8), child: _Tabs()),
           ),
         ),
-        body: const TabBarView(
-          children: [
-            _PlaylistsTab(),
-            PodcastsTab(),
-            AlbumsTab(),
-            _ArtistsTab(),
-            _SongsTab(),
-            _FavouritesTab(),
-            _GenresTab(),
-          ],
+        body: _GoToTab(
+          asked,
+          child: const TabBarView(
+            children: [
+              _PlaylistsTab(),
+              PodcastsTab(),
+              AlbumsTab(),
+              _ArtistsTab(),
+              _SongsTab(),
+              _FavouritesTab(),
+              _GenresTab(),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+/// See [LibraryScreen.asked].
+class _GoToTab extends StatefulWidget {
+  const _GoToTab(this.asked, {required this.child});
+  final (int, Object?)? asked;
+  final Widget child;
+  @override
+  State<_GoToTab> createState() => _GoToTabState();
+}
+
+class _GoToTabState extends State<_GoToTab> {
+  @override
+  void didUpdateWidget(_GoToTab old) {
+    super.didUpdateWidget(old);
+    final to = widget.asked;
+    if (to == null || to == old.asked) return;
+    // (not while the page is being built: the tabs hear of it at once)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) DefaultTabController.of(context).index = to.$1.clamp(0, 6);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _Tabs extends StatelessWidget {

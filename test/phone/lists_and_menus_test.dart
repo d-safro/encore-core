@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:math' show max;
 
+import 'package:encore_core/app.dart' show openNewEpisodes;
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
 import 'package:encore_core/data/library.dart' show DownloadsNotifier, DownloadsState, heartsProvider;
@@ -355,4 +356,28 @@ void main() {
     await t.pump(const Duration(milliseconds: 1));
     expect(find.byType(PlayerScreen), findsNothing);
   });
+
+  for (final from in ['/home', '/library?tab=2', '/library']) {
+    testWidgets('new episodes tapped in the notifications, at $from: Podcasts, each time', (t) async {
+      final router = await pumpPhone(t, from);
+      TabController tabs() => DefaultTabController.of(t.element(find.byType(TabBarView)));
+      openNewEpisodes(router);
+      await settle(t);
+      expect(tabs().index, 1);
+      await t.tap(find.text('Albums'));
+      await settle(t);
+      expect(tabs().index, 2);
+      router.go('/library'); // the Library of the bar at the bottom: stays where it is
+      await settle(t);
+      expect(tabs().index, 2);
+      openNewEpisodes(router);
+      await settle(t);
+      expect(tabs().index, 1);
+      await t.tap(find.text('Albums'));
+      await settle(t);
+      openNewEpisodes(router);
+      await settle(t);
+      expect(tabs().index, 1);
+    });
+  }
 }
