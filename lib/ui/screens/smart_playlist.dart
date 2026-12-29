@@ -255,7 +255,7 @@ class _Rule {
   Map<String, dynamic>? get untouched => '$field $op $value' == _shown ? _was : null;
 }
 
-/// Make or change a smart playlist's rules.
+/// Make or change a smart playlist's rules. Changing one: closes with the rules as saved.
 class SmartPlaylistScreen extends ConsumerStatefulWidget {
   const SmartPlaylistScreen({super.key, this.id, this.name = '', this.rules});
   final String? id;
@@ -365,10 +365,11 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
         Navigator.pop(context);
         context.push('/playlist/$id');
       } else {
-        await c.updateSmartPlaylist(widget.id!, name, _json());
+        final rules = _json();
+        await c.updateSmartPlaylist(widget.id!, name, rules);
         ref.invalidate(playlistsProvider);
         ref.invalidate(playlistProvider(widget.id!));
-        if (mounted) Navigator.pop(context);
+        if (mounted) Navigator.pop(context, rules);
       }
     } catch (e) {
       if (mounted) toast(context, "Couldn't save: $e");

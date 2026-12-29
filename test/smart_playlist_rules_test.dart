@@ -2,19 +2,30 @@
 // as it was, and every rule's box shows its own text.
 import 'dart:convert';
 
+import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
+import 'package:encore_core/data/db.dart';
+import 'package:encore_core/data/library.dart';
+import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/screens/playlist_edit.dart';
 import 'package:encore_core/ui/screens/smart_playlist.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _NoDb implements LibraryDb {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 /// The rules the server was sent last.
 Map<String, dynamic>? sent;
 
-Future<void> _open(WidgetTester t, Map<String, dynamic> rules) async {
+Future<void> _open(WidgetTester t, Map<String, dynamic> rules, {Widget? page}) async {
   t.view.physicalSize = const Size(1000, 2000);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -22,16 +33,19 @@ Future<void> _open(WidgetTester t, Map<String, dynamic> rules) async {
   final client = MockClient((r) async {
     if (r.url.path == '/auth/login') return http.Response('{"token":"x"}', 200);
     if (r.method == 'PUT') sent = ((jsonDecode(r.body) as Map)['rules'] as Map).cast();
+    if (r.url.path.contains('/rest/')) {
+      return http.Response(jsonEncode({'subsonic-response': {'status': 'ok', 'playlist': {'id': 'sp', 'name': 'N'}}}), 200);
+    }
     return http.Response('{"id":"sp"}', 200);
   });
+  final subsonic = SubsonicClient(const Credentials('https://music.example.test', 'demo', 'demo'), httpClient: client);
   await t.pumpWidget(
     ProviderScope(
       overrides: [
-        clientProvider.overrideWithValue(
-          SubsonicClient(const Credentials('https://music.example.test', 'demo', 'demo'), httpClient: client),
-        ),
+        clientProvider.overrideWithValue(subsonic),
+        repoProvider.overrideWithValue(Repo(subsonic, _NoDb(), false, const Settings())),
       ],
-      child: MaterialApp(home: SmartPlaylistScreen(id: 'sp', name: 'N', rules: rules)),
+      child: MaterialApp(home: page ?? SmartPlaylistScreen(id: 'sp', name: 'N', rules: rules)),
     ),
   );
   await t.pump();
@@ -119,5 +133,26 @@ void main() {
     await t.pump();
     expect(_boxes(t), ['Jazz', '1978']);
     expect((await _save(t))!['all'], [rule('contains', 'album', 'Jazz'), rule('is', 'year', 1978)]);
+  });
+
+  testWidgets('Edit rules twice in one visit to Edit: the second time shows what was just saved', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    final rules = {'all': [loved], 'sort': 'random', 'limit': 25};
+    await _open(t, rules, page: PlaylistEditScreen(playlist: const Playlist(id: 'sp', name: 'N'), rules: rules));
+    Future<void> edit() async {
+      await t.tap(find.text('Edit rules'));
+      await t.pumpAndSettle();
+    }
+
+    await edit();
+    await t.enterText(find.widgetWithText(TextField, '25'), '50');
+    await _save(t);
+    await t.pumpAndSettle();
+    expect(sent!['limit'], 50);
+    await edit();
+    expect(find.widgetWithText(TextField, '50'), findsOneWidget);
+    expect((await _save(t))!['limit'], 50);
+    await t.pumpAndSettle();
   });
 }
