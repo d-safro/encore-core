@@ -15,6 +15,9 @@ class FakeAudio extends JustAudioPlatform {
   /// How long every song is.
   Duration songLength = const Duration(minutes: 3);
 
+  /// Whether the player knows it (a browser doesn't, of a song that's sent as it's converted).
+  bool lengthKnown = true;
+
   /// Songs (their ids) that can't be played: a player that gets to one fails.
   final broken = <String>{};
 
@@ -138,7 +141,7 @@ class FakePlayer extends AudioPlayerPlatform {
       updateTime: DateTime.now(),
       updatePosition: position,
       bufferedPosition: position,
-      duration: state == ProcessingStateMessage.idle ? null : _audio.songLength,
+      duration: state == ProcessingStateMessage.idle || !_audio.lengthKnown ? null : _audio.songLength,
       icyMetadata: null,
       currentIndex: index,
       androidAudioSessionId: null,
@@ -235,7 +238,7 @@ class FakePlayer extends AudioPlayerPlatform {
     }
     state = ProcessingStateMessage.ready;
     _emit();
-    return LoadResponse(duration: _audio.songLength);
+    return LoadResponse(duration: _audio.lengthKnown ? _audio.songLength : null);
   }
 
   @override
