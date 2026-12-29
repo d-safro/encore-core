@@ -612,4 +612,32 @@ void main() {
       await a.close();
     });
   });
+
+  group('after a restart', () {
+    test('Repeat is as you left it', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      for (final (mode, loop) in [
+        (AudioServiceRepeatMode.all, LoopMode.all),
+        (AudioServiceRepeatMode.one, LoopMode.one),
+        (AudioServiceRepeatMode.none, LoopMode.off),
+      ]) {
+        await a.now(() => a.player.setRepeatMode(mode));
+        await a.wait(6); // saved by itself
+        final b = await _App.start(audio);
+        await b.wait(1);
+        expect((b.repeat, b.player.player.loopMode, b.queue), (mode, loop, 's1 s2 s3'));
+        await b.close();
+      }
+      await a.close();
+    });
+
+    test('a queue saved by an older version comes back, with Repeat off', () async {
+      await saved(songs(3), 1);
+      final a = await _App.start(audio);
+      await a.wait(1);
+      expect((a.queue, a.player.currentSong!.id, a.repeat), ('s1 s2 s3', 's2', AudioServiceRepeatMode.none));
+      await a.close();
+    });
+  });
 }

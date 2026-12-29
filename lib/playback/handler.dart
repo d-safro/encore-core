@@ -2668,6 +2668,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         'index': i,
         'position': pos,
         'shuffle': _shuffleKind.name,
+        'repeat': player.loopMode.name,
         if (_original != null) 'original': _original!.map((s) => s.id).toList(),
         'suggested': _suggested.toList(),
         'autoplay': _autoplay.toList(),
@@ -2735,6 +2736,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await _networkKnown;
       if (gen != _queueGen || _songs.isNotEmpty) return; // something else plays already
       final j = jsonDecode(raw) as Map<String, dynamic>;
+      final repeat = LoopMode.values.where((m) => m.name == j['repeat']).firstOrNull;
+      if (repeat != null) _quiet(() => player.setLoopMode(repeat));
       final songs = (j['songs'] as List).map((e) => Song.fromJson((e as Map).cast<String, dynamic>())).toList();
       if (songs.isEmpty) return;
       final index = ((j['index'] as num?)?.toInt() ?? 0).clamp(0, songs.length - 1);
@@ -2964,6 +2967,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _ => LoopMode.off,
     });
     _rebroadcast(); // the buttons show it (the player sends no event for it)
+    _scheduleSave();
     _keepGoing(); // repeat off: the queue can run out again
   }
 
