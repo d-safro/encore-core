@@ -1409,7 +1409,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final ok = await _load(list, start, position: position);
     _broadcastQueue();
     _rebroadcast();
-    if (ok) player.play();
+    if (ok) _start();
     _scheduleSave();
     if (_shuffleKind == ShuffleKind.smart) _smartFill();
     _keepGoing(); // a single song: autoplay lines up what comes after it
@@ -3029,7 +3029,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await player.seek(Duration.zero, index: min((player.currentIndex ?? 0) + 1, _songs.length - 1));
       _keepGoing();
     }
-    await player.play();
+    await _start();
+  }
+
+  /// The player's own play. A browser makes no sound before you've clicked in the page (music sent to it from another
+  /// device): it's paused again then, and that's said. Else it'd only look as if it played, here and on your devices.
+  Future<void> _start() async {
+    try {
+      await player.play();
+    } catch (e) {
+      if (!isWeb || !'$e'.contains('NotAllowedError')) rethrow;
+      player.pause();
+      playerNotices.add("Click Play to hear it: a browser stays silent until you've clicked in the page");
+    }
   }
 
   /// [play], done once the music has begun. (play() itself lasts as long as the music does: one who does things in

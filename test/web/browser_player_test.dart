@@ -126,4 +126,27 @@ void main() {
     await real(0.3);
     expect(pictures.map((u) => u.queryParameters['id']), ['al-1', 'al-5']);
   });
+
+  // Chrome's rule for a page nobody has clicked in yet: another device can send music to it, but it can't be heard
+  test('a browser that won\'t make a sound before a click: paused, and that\'s said', () async {
+    void js(String code) => globalContext.callMethod<JSAny?>('eval'.toJS, code.toJS);
+    js("window.__play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function() {"
+        "return Promise.reject(new DOMException(\"play() failed because the user didn't interact\", 'NotAllowedError')); }");
+    final notices = <String>[];
+    final listening = playerNotices.stream.listen(notices.add);
+    addTearDown(listening.cancel);
+    addTearDown(() => js('HTMLMediaElement.prototype.play = window.__play'));
+    await player.playSongs([for (var i = 1; i <= 2; i++) song(i)], position: const Duration(seconds: 5));
+    await real(0.5);
+    expect(player.playbackState.value.playing, false);
+    expect(notices, ['Click Play to hear it: a browser stays silent until you\'ve clicked in the page']);
+    player.startPlaying(); // from another device, say
+    await real(0.5);
+    expect(player.playbackState.value.playing, false);
+    js('HTMLMediaElement.prototype.play = window.__play'); // the click
+    player.play();
+    await real(1);
+    expect(player.playbackState.value.playing, true);
+    expect(player.player.position.inSeconds, inInclusiveRange(5, 7));
+  });
 }
