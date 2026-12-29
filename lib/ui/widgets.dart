@@ -609,7 +609,7 @@ class SongTile extends ConsumerWidget {
       child: LayoutBuilder(
         builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
-                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex, mine: mine)
+                hearted: hearted, progress: progress, onPhone: onPhone, menu: menu, mine: mine)
             : Padding(
         padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
@@ -727,7 +727,7 @@ class SongTile extends ConsumerWidget {
                     IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
-                      onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex, playlist: inPlaylist),
+                      onPressed: menu,
                     ),
                   ],
                 ),
@@ -1811,14 +1811,14 @@ class _WideSongRow extends ConsumerStatefulWidget {
     required this.hearted,
     required this.progress,
     required this.onPhone,
-    required this.queueIndex,
+    required this.menu,
     this.mine = true,
   });
   final Song song;
   final bool mine; // false: on the server, not in your library
   final bool current, dim, showTrack, showCover, hearted, onPhone;
   final double? progress;
-  final int? queueIndex;
+  final VoidCallback menu; // the row's own menu
 
   @override
   ConsumerState<_WideSongRow> createState() => _WideSongRowState();
@@ -1932,7 +1932,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                   : IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
-                      onPressed: () => showSongMenu(context, ref, s, queueIndex: widget.queueIndex),
+                      onPressed: widget.menu,
                     ),
             ),
           ],
