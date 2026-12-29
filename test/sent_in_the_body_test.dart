@@ -1,5 +1,5 @@
-// What the app sends in a request's body rather than its address (data/subsonic.dart): a password, which logs and
-// proxies would keep.
+// What the app sends in a request's body rather than its address or headers (data/subsonic.dart): a password, which logs
+// and proxies would keep, and the place to resume the live updates at, which a browser may not be let send as a header.
 import 'dart:convert';
 
 import 'package:encore_core/data/pairing.dart';
@@ -24,5 +24,15 @@ void main() {
     expect((asked.single.method, asked.single.url.query), ('POST', ''));
     expect((jsonDecode(asked.single.bodyFields['login']!) as Map)['pass'], 'S3cret');
     expect(asked.single.bodyFields['code'], '123456');
+  });
+
+  test('live updates that broke off: where to go on', () async {
+    final (c, asked) = server(http.Response('retry: 5000\n\n', 200, headers: {'content-type': 'text/event-stream'}));
+    await c.openEvents(device: 'phone-0000000001', lastEventId: 'abc-7');
+    await c.openEvents(device: 'phone-0000000001');
+    expect(asked.first.bodyFields['lastEventId'], 'abc-7');
+    expect(asked.last.bodyFields.keys, isNot(contains('lastEventId')));
+    // a page on another address may send only the headers the server names, and it named no Last-Event-ID
+    expect(asked.expand((r) => r.headers.keys).map((h) => h.toLowerCase()).toSet(), {'content-type', 'accept'});
   });
 }
