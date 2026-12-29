@@ -6,6 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/book_downloads.dart';
+import 'package:encore_core/data/db.dart';
 import 'package:encore_core/data/keep_awake.dart';
 import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
@@ -174,6 +175,28 @@ void main() {
     expect({for (final (s, path, _) in await libraryDb.downloads()) s.id: path}, c.read(downloadsProvider).files);
   });
 
+  test("a file it shared until its own came stays when another account has it", () async {
+    // (from before each account had a folder of its own)
+    final path = '${rig.tmp.path}/music/i1.opus';
+    await File(path).create(recursive: true);
+    await File(path).writeAsBytes(List.filled(600 * 1024, 1));
+    const a = Song(id: 'i1', title: 'Intro', artist: 'A', album: 'One', duration: 60);
+    const b = Song(id: 'i2', title: 'Intro', artist: 'A', album: 'Two', duration: 60);
+    final other = await LibraryDb.open(file: 'encore-other.db');
+    await other.addDownload(a, path, 1);
+    await other.close();
+    await libraryDb.addDownload(a, path, 1);
+    await libraryDb.addDownload(b, path, 0);
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.remove(['i1']);
+    n.resume();
+    expect(await until(() => n.queued == 0), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(c.read(downloadsProvider).files['i2'], endsWith('a/i2.opus'));
+    expect(prefs.getStringList('deleteLater') ?? const [], isEmpty);
+  });
+
   test('a song that arrives while others are being removed is there', () async {
     final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
     final old = DownloadRig.songs(300, id: 'old');
@@ -302,6 +325,22 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(rig.toGo.last, 0);
       expect(rig.toGo.skipWhile((n) => n < 6).skipWhile((n) => n > 0), everyElement(0)); // and not once before
+    });
+
+    test('not for a song the server has nothing but an error for, however often it is asked for again', () async {
+      rig.answer = (r) {
+        if (rig.asked.lastOrNull != 'bad0') return DownloadRig.song(r);
+        r.response.write('{"subsonic-response":{"status":"failed","error":{"code":0,"message":"no such file"}}}');
+        r.response.close().ignore();
+      };
+      final c = await rig.app();
+      final n = c.read(downloadsProvider.notifier);
+      await n.download(DownloadRig.songs(1, id: 'bad'));
+      for (var i = 1; i < 4; i++) {
+        expect(await until(() => rig.asked.length == i && rig.toGo.lastOrNull == 0, seconds: 3), isTrue, reason: 'try $i: ${rig.toGo}');
+        n.resume(); // (as its next try by itself)
+      }
+      expect(n.queued, 1);
     });
 
     test('off Wi-Fi only for a while, and not in offline mode', () async {
