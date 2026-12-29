@@ -238,7 +238,7 @@ class _ReleasesTabState extends ConsumerState<_ReleasesTab> {
       onRefresh: () => ref.read(releasesProvider.notifier).refresh(force: true),
       child: ListView(
         children: [
-          SwitchListTile(
+          if (can.notifications) SwitchListTile(
             secondary: const Icon(Icons.notifications_outlined),
             title: const Text('Tell me about new releases'),
             subtitle: const Text('A notification on the day something comes out (checked once a day)'),

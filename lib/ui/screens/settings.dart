@@ -174,7 +174,7 @@ class SettingsScreen extends ConsumerWidget {
               if (v != null) set('lyricsLanguage', v);
             },
           ),
-          SwitchListTile(
+          if (can.notifications) SwitchListTile(
             secondary: const Icon(Icons.stadium_outlined),
             title: const Text('Marquee · Concerts near you'),
             subtitle: const Text('A notification when an artist you play or follow announces a show near you'),
@@ -185,7 +185,7 @@ class SettingsScreen extends ConsumerWidget {
               ref.invalidate(settingsProvider); // redraw
             },
           ),
-          SwitchListTile(
+          if (can.notifications) SwitchListTile(
             secondary: const Icon(Icons.podcasts_rounded),
             title: const Text('New podcast episodes'),
             subtitle: const Text('A notification when a show you follow has a new episode'),
@@ -274,7 +274,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             onTap: () => context.push('/appearance'),
           ),
-          if (!isDesktop) ListTile(
+          if (!isDesktop && can.homeWidget) ListTile(
             leading: const Icon(Icons.widgets_outlined),
             title: const Text('Add the widget to your home screen'),
             subtitle: const Text('What\'s playing, with play, pause and skip'),
@@ -282,7 +282,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
 
           _Section('Playback'),
-          ListTile(
+          if (can.deviceSound) ListTile(
             leading: const Icon(Icons.equalizer),
             title: const Text('Equalizer'),
             subtitle: Text(s.eqEnabled ? 'On' : 'Off'),
@@ -374,7 +374,7 @@ class SettingsScreen extends ConsumerWidget {
               value: s.crossfadeAlbums,
               onChanged: (v) => set('crossfadeAlbums', v),
             ),
-          SwitchListTile(
+          if (can.deviceSound) SwitchListTile(
             secondary: const Icon(Icons.fast_forward_outlined),
             title: const Text('Skip silence'),
             subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
