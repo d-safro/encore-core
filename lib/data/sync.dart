@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -248,10 +249,15 @@ class SyncNotifierService extends Notifier<DateTime?> {
         final last = prefs.getString(_lastKey(v.key));
         final localAt = prefs.getInt(_seenAtKey(v.key)) ?? 0; // when the change here was made (0: none)
         Future<void> send(String text) async {
-          final at = DateTime.now().millisecondsSinceEpoch;
+          // it replaces the server's value, so it's newer than that, also when this device's clock is behind the one
+          // that value was made by (the server refuses what's older)
+          final at = max(DateTime.now().millisecondsSinceEpoch, serverAt + 1);
           final r = await c.call('syncSet', {'key': v.key, 'value': text, 'at': at, 'id': deviceId()});
           if (left()) return;
-          final kept = ((r['sync'] as Map?)?['value'] as Map?)?['at'];
+          final said = r['sync'] as Map?;
+          // refused: another device was a moment sooner. Not agreed on: the next look puts both together or takes theirs
+          if (said?['changed'] == false) return;
+          final kept = (said?['value'] as Map?)?['at'];
           await _agreed(v.key, text, (kept as num?)?.toInt() ?? at);
         }
         switch (syncStep(
