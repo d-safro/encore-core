@@ -143,10 +143,14 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _more());
   }
 
+  int _asked = 0; // goes up when the list starts over: a page asked for before that isn't added to it
+
   Future<void> _reset() async {
+    _asked++;
     _safeSetState(() {
       _albums.clear();
       _done = false;
+      _loading = false;
       _error = null;
     });
     await _more();
@@ -154,20 +158,22 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
 
   Future<void> _more() async {
     if (_loading || _done) return;
+    final asked = _asked;
     _safeSetState(() => _loading = true);
     try {
       final repo = ref.read(repoProvider);
       final page = _type == 'starred'
           ? (await repo.starred()).albums
           : await repo.albums(_type, size: 60, offset: _albums.length);
+      if (asked != _asked) return;
       _safeSetState(() {
         _albums.addAll(page.where((a) => !a.isLookup));
         _done = page.length < 60 || _type == 'starred' || _type == 'random' && _albums.length >= 240;
       });
     } catch (e) {
-      _safeSetState(() => _error = '$e');
+      if (asked == _asked) _safeSetState(() => _error = '$e');
     } finally {
-      if (mounted) _safeSetState(() => _loading = false);
+      if (asked == _asked) _safeSetState(() => _loading = false);
     }
   }
 
