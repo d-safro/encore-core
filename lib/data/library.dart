@@ -186,6 +186,33 @@ class HeartsNotifier extends Notifier<Map<String, bool>> {
 
 final heartsProvider = NotifierProvider<HeartsNotifier, Map<String, bool>>(HeartsNotifier.new);
 
+/// Ratings given in this session, by song id (0: taken off), for the lists loaded earlier; as [HeartsNotifier].
+class RatingsNotifier extends Notifier<Map<String, int>> {
+  final _since = <String, int>{};
+
+  @override
+  Map<String, int> build() {
+    _since.clear();
+    return const {};
+  }
+
+  void set(String id, int stars) {
+    _since[id] = ++HeartsNotifier._moment;
+    state = {...state, id: stars};
+  }
+
+  void heard(Iterable<Song> songs, int asked) {
+    if (state.isEmpty) return;
+    final now = {
+      for (final s in songs)
+        if (state.containsKey(s.id) && _since[s.id]! < asked) s.id: s.userRating ?? 0,
+    }..removeWhere((id, stars) => state[id] == stars);
+    if (now.isNotEmpty) state = {...state, ...now};
+  }
+}
+
+final ratingsProvider = NotifierProvider<RatingsNotifier, Map<String, int>>(RatingsNotifier.new);
+
 final serverReachableProvider = NotifierProvider<ServerReachNotifier, bool>(ServerReachNotifier.new);
 
 /// Offline = switched to offline mode in settings, no network at all, or the server can't be reached or refuses the login.
@@ -204,13 +231,14 @@ final offlineProvider = Provider<bool>((ref) {
 /// Everything the screens read goes through here: the server when online, the local copy otherwise
 /// (and as a fallback when the server can't be reached).
 class Repo {
-  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts});
+  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts, this.ratings});
   final SubsonicClient? client;
   final LibraryDb db;
   final bool offline;
   final Settings settings;
   final void Function()? onNetworkError; // tells the reachability check to look again
   final HeartsNotifier? Function()? hearts; // hears what the server says is liked (null: this repo was replaced)
+  final RatingsNotifier? Function()? ratings; // and how it's rated
 
   bool get online => client != null && !offline;
 
@@ -219,7 +247,10 @@ class Repo {
     try {
       final asked = hearts?.call()?.asking();
       final got = await remote(client!);
-      if (asked != null) hearts?.call()?.heard(_songsIn(got), asked);
+      if (asked != null) {
+        hearts?.call()?.heard(_songsIn(got), asked);
+        ratings?.call()?.heard(_songsIn(got), asked);
+      }
       return got;
     } on IOException {
       onNetworkError?.call();
@@ -454,6 +485,7 @@ final repoProvider = Provider<Repo>((ref) {
     ref.read(settingsProvider),
     onNetworkError: () => ref.read(serverReachableProvider.notifier).suspect(),
     hearts: () => ref.mounted ? ref.read(heartsProvider.notifier) : null,
+    ratings: () => ref.mounted ? ref.read(ratingsProvider.notifier) : null,
   );
 });
 

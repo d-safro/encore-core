@@ -6,6 +6,7 @@ import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
 import 'package:encore_core/data/library.dart' show heartsProvider;
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/state.dart' show albumProvider;
 import 'package:encore_core/ui/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -226,5 +227,32 @@ void main() {
     await settle(t);
     await t.pump(const Duration(seconds: 1));
     expect(find.textContaining("Couldn't update"), findsOneWidget);
+  });
+
+  testWidgets('a rating given from a list is in its menu, and Save leaves it', (t) async {
+    if (!asPhone) return;
+    final server = _Server();
+    final router = await pumpPhone(t, '/album/al1', client: server.client);
+    final song = _title('s1-1');
+    await _choose(t, song, 'Rate');
+    await settle(t);
+    await t.tap(find.byTooltip('4 stars'));
+    await t.pump();
+    await t.tap(find.text('Save'));
+    await settle(t);
+    expect(server.ratings, {'s1-1': 4});
+    await _choose(t, song, 'Rating: 4/5');
+    await settle(t);
+    await t.tap(find.text('Save'));
+    await settle(t);
+    expect(server.ratings, {'s1-1': 4});
+    // changed on another device since: what the server says now is what counts
+    server.ratings['s1-1'] = 2;
+    _box(t).invalidate(albumProvider('al1'));
+    await settle(t);
+    await _menu(t, song);
+    expect(find.text('Rating: 2/5'), findsOneWidget);
+    router.pop();
+    await settle(t);
   });
 }

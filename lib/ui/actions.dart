@@ -86,7 +86,7 @@ Future<Song> toggleStarSong(BuildContext context, WidgetRef ref, Song s) async {
       box.read(libraryMarksProvider.notifier).set([s.id], true);
       box.invalidate(myLibraryProvider);
     }
-    final updated = s.copyWith(starred: next);
+    final updated = s.copyWith(starred: next, userRating: box.read(ratingsProvider)[s.id]);
     audioHandler.updateSong(updated);
     box.read(dbProvider).updateSong(updated);
     box.invalidate(starredProvider);
@@ -157,10 +157,11 @@ Future<void> toggleStarArtist(BuildContext context, WidgetRef ref, Artist a) asy
 }
 
 Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
+  final (box, messenger) = _stays(context);
   final rating = await showDialog<int>(
     context: context,
     builder: (ctx) {
-      var r = s.userRating ?? 0;
+      var r = box.read(ratingsProvider)[s.id] ?? s.userRating ?? 0;
       return StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: const Text('Rating'),
@@ -186,10 +187,13 @@ Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
   );
   if (rating == null) return;
   try {
-    await ref.read(clientProvider)!.setRating(s.id, rating);
-    audioHandler.updateSong(s.copyWith(userRating: rating));
+    await box.read(clientProvider)!.setRating(s.id, rating);
+    box.read(ratingsProvider.notifier).set(s.id, rating); // the list it's in was loaded before
+    final rated = s.copyWith(userRating: rating, starred: box.read(heartsProvider)[s.id]);
+    audioHandler.updateSong(rated);
+    box.read(dbProvider).updateSong(rated);
   } catch (e) {
-    toast(context, 'Couldn\'t save the rating: $e');
+    _say(messenger, 'Couldn\'t save the rating: $e');
   }
 }
 
@@ -568,6 +572,7 @@ Future<void> showSongMenu(
     builder: (ctx) {
       void close() => Navigator.pop(ctx);
       final liked = ref.read(heartsProvider)[song.id] ?? song.starred;
+      final stars = ref.read(ratingsProvider)[song.id] ?? song.userRating ?? 0;
       return SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -736,9 +741,7 @@ Future<void> showSongMenu(
               if (online && !song.isLookup) ...[
                 MenuTile(
                   leading: const Icon(Icons.star_outline_rounded),
-                  title: Text(
-                    song.userRating != null && song.userRating! > 0 ? 'Rating: ${song.userRating}/5' : 'Rate',
-                  ),
+                  title: Text(stars > 0 ? 'Rating: $stars/5' : 'Rate'),
                   onTap: () {
                     close();
                     rateSong(context, ref, song);
