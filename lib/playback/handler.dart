@@ -2089,7 +2089,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (currentSong?.id != s.id) return; // on to something else, or another part of the book
     if (isAudiobookId(s.id)) {
       // kept on Audiobookshelf, which doesn't need your music server (offline here means that one is away)
-      return known ? saveBookPlace(s.id, player.position) : null;
+      return known ? saveBookPlace(s.id, player.position) : holdBookPlace(s.id, player.position);
     }
     final c = container.read(clientProvider);
     if (c == null) return;

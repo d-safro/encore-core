@@ -321,6 +321,24 @@ void main() {
       expect(bookAt ~/ 60, 5);
     });
 
+    test('a book you went on with here without a network: its place is kept once another one is opened', () async {
+      bookAt = 60.0 * 17;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 17);
+      await now(() => player.play());
+      await wait(1);
+      await now(() => player.pause());
+      await wait(70);
+      absHangs = true; // on the train
+      await now(() => player.play());
+      await now(() => main().at(_min * 57));
+      await wait(40);
+      await now(() => player.playSongs([song('s1'), song('s2')]));
+      absHangs = false;
+      expect(bookAt ~/ 60, 17);
+      await stopListening(); // what opening a book does first, this one again too
+      expect(bookAt ~/ 60, 57);
+    });
+
     test('a book, and another one is opened here: the further place stays', () async {
       bookAt = 60.0 * 17;
       await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 17);

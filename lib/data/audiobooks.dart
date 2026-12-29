@@ -479,6 +479,16 @@ Future<void> saveBookPlace(String songId, Duration position) async {
   await _sync(n, at, listened.clamp(0, 60).toDouble());
 }
 
+/// The same while Audiobookshelf can't say where you are in the book (no network): it's told once you leave the book, or
+/// once it can say.
+void holdBookPlace(String songId, Duration position) {
+  final at = bookSecond(songId, position);
+  if (at == null) return;
+  _now!
+    ..lastAt = at
+    ..told = false;
+}
+
 /// The time in the book playing (s) that a place in one of its files is, or null when it's not that book.
 double? bookSecond(String songId, Duration position) {
   final n = _now;
@@ -573,7 +583,8 @@ Future<void> stopListening() async {
     // your place is there already, unless it couldn't be sent. Sent once more it could go over a newer one: the book
     // may have been paused here for days, and gone on elsewhere
     final at = n.told ? null : n.lastAt;
-    final further = at != null && (await n.client.book(n.book.id)).position > at;
+    final there = at == null ? null : await n.client.book(n.book.id);
+    final further = at != null && there != null && (there.finished || there.position > at);
     await n.client.close(n.session, further ? null : at, n.book.duration);
     if (at != null && !further) _known(n, at);
   } catch (_) {}
