@@ -9,6 +9,7 @@ import '../core/settings.dart';
 import '../data/local_files.dart' show isLocalFileId, localUriFor;
 import '../data/ai.dart';
 import '../data/events.dart' show playlistChangesProvider;
+import '../data/account.dart' show accountProvider;
 import '../data/library.dart';
 import '../data/models.dart';
 import '../data/resync.dart' show resyncsProvider;
@@ -125,7 +126,8 @@ Stream<List<T>> _remembered<T>(
   }
   try {
     final fresh = await fetch(repo);
-    unawaited(prefs.setString(k, jsonEncode([for (final x in fresh) enc(x)])));
+    // (not while the device is changing accounts: the settings may be the other one's by now)
+    if (!ref.read(accountProvider.notifier).changing) unawaited(prefs.setString(k, jsonEncode([for (final x in fresh) enc(x)])));
     yield fresh;
   } catch (_) {
     if (!showed) rethrow; // keep showing the saved copy rather than an error
