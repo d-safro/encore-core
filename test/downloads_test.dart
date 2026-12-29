@@ -250,6 +250,7 @@ void main() {
       File('${dir.path}/other$i.opus').writeAsBytesSync([1]);
     }
     final part = File('${dir.path}/q7.opus.part')..writeAsBytesSync([1]);
+    final partOf = File('${dir.path}/q7.opus.part-of')..writeAsStringSync('"a"');
     await n.pin('library', songs);
     expect(await until(() => rig.asked.length == 3), isTrue);
     final t = Stopwatch()..start();
@@ -259,7 +260,7 @@ void main() {
     expect((n.queued, c.read(downloadsProvider).progress.length, rig.savedQueue.length), (0, 0, 0));
     await off;
     expect(t.elapsed, lessThan(const Duration(seconds: 3)));
-    expect(part.existsSync(), isFalse);
+    expect(part.existsSync() || partOf.existsSync(), isFalse);
     hold.complete();
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(rig.asked, hasLength(3)); // nothing asked for just to throw it away
