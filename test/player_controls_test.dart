@@ -1,0 +1,184 @@
+// What the player says and does when you use its buttons: the heart, Repeat, Shuffle, the sleep timer, "Clear queue",
+// Play with the server away. The real player (playback/handler.dart) on a pretend sound system (fake_audio.dart) and
+// pretend time, as in never_two_songs_test.dart; plays are counted on the real clock, so those tests take seconds.
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/account.dart';
+import 'package:encore_core/data/library.dart';
+import 'package:encore_core/data/models.dart';
+import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/playback/handler.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart' show LoopMode;
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'fake_audio.dart';
+
+Duration sec(num s) => Duration(milliseconds: (s * 1000).round());
+
+class _NoDownloads extends DownloadsNotifier {
+  @override
+  DownloadsState build() => const DownloadsState();
+}
+
+List<Song> songs(int n, {int secs = 180}) =>
+    [for (var i = 1; i <= n; i++) Song(id: 's$i', title: 'Song $i', duration: secs)];
+const x = Song(id: 'x', title: 'X', duration: 180);
+
+class _App {
+  _App._(this.audio);
+
+  /// [serverAway]: from the start. [realReach]: the app finds out itself whether the server is there.
+  static Future<_App> start(
+    FakeAudio audio, {
+    Map<String, dynamic> settings = const {},
+    bool serverAway = false,
+    bool realReach = false,
+    bool offline = false,
+  }) async {
+    final a = _App._(audio)..serverAway = serverAway;
+    a._do(() {
+      a.container = ProviderContainer(overrides: [
+        clientProvider.overrideWith((ref) => SubsonicClient(
+          const Credentials('https://music.test', 'me', 'pw'),
+          httpClient: MockClient((r) async {
+            if (a.serverAway) await Completer<void>().future; // no answer at all
+            if (a.refuses) throw http.ClientException('away');
+            a.asked.add(r.url);
+            return http.Response(jsonEncode({
+              'subsonic-response': {
+                'status': 'ok',
+                if (r.url.path.endsWith('getRandomSongs'))
+                  'randomSongs': {'song': [for (var i = 1; i <= 5; i++) {'id': 'auto$i', 'title': 'Auto $i', 'artist': 'A$i'}]},
+              },
+            }), 200);
+          }),
+        )),
+        if (!realReach) offlineProvider.overrideWithValue(offline),
+        connectivityProvider.overrideWith((ref) => Stream.value([ConnectivityResult.wifi])),
+        onWifiProvider.overrideWithValue(true),
+        downloadsProvider.overrideWith(_NoDownloads.new),
+      ]);
+      a.container.read(settingsProvider.notifier).update({
+        'crossfade': 0,
+        'scrobble': false,
+        'autoplay': false,
+        'syncPlayQueue': false,
+        ...settings,
+      });
+      a.player = EncoreAudioHandler(a.container);
+      playerNotices.stream.listen((m) => a.said.add((a._time.elapsed.inSeconds, m)));
+    });
+    await a.wait(0.1);
+    return a;
+  }
+
+  final FakeAudio audio;
+  final _time = FakeAsync();
+  late final ProviderContainer container;
+  late final EncoreAudioHandler player;
+  bool serverAway = false, refuses = false;
+  final asked = <Uri>[];
+  final said = <(int, String)>[]; // when (seconds), what
+
+  FakePlayer get sound => audio.made.last;
+  String get queue => player.songs.map((s) => s.id).join(' ');
+  String? get showing => player.mediaItem.value?.id;
+  String get heart => player.playbackState.value.controls.firstWhere((c) => c.customAction?.name == 'toggleStar').label;
+  AudioServiceRepeatMode get repeat => player.playbackState.value.repeatMode;
+  int get plays => asked.where((u) => u.path.endsWith('scrobble') && u.queryParameters['submission'] != 'false').length;
+
+  void _do(void Function() what) => _time.run((_) => what());
+
+  Future<void> _settle() async {
+    for (var quiet = 0; quiet < 2;) {
+      _time.flushMicrotasks();
+      await Future<void>.delayed(Duration.zero);
+      quiet = _time.microtaskCount == 0 ? quiet + 1 : 0;
+    }
+  }
+
+  Future<void> now(void Function() what) async {
+    _do(what);
+    await _settle();
+  }
+
+  /// Time passes; at no moment are two songs heard.
+  Future<void> wait(num seconds, {num step = 0.05}) async {
+    await _settle();
+    for (var left = sec(seconds); left > Duration.zero; left -= sec(step)) {
+      _time.elapse(left < sec(step) ? left : sec(step));
+      await _settle();
+      expect(audio.heard.split(' ').length, 1, reason: 'one song at a time');
+    }
+  }
+
+  Future<void> play(List<Song> songs, {int index = 0}) async {
+    await now(() => player.playSongs(songs, index: index));
+    await wait(0.5);
+  }
+
+  /// The song ends and starts again by itself: the same place in the queue, from 0:00, never "ended".
+  Future<void> again() async {
+    await now(() => sound.at(audio.songLength - sec(0.1)));
+    await now(() => sound.at(Duration.zero));
+    await wait(0.5);
+  }
+
+  Future<void> close() async {
+    await wait(30, step: 1);
+    container.dispose();
+  }
+}
+
+/// A queue saved by the app last time, on song [index] at 1:00.
+Future<void> saved(List<Song> songs, int index, [Map<String, dynamic> more = const {}]) => prefs.setString(
+  'queue',
+  jsonEncode({'songs': [for (final s in songs) s.toJson()], 'index': index, 'position': 60000, 'shuffle': 'off', ...more}),
+);
+
+void main() {
+  late FakeAudio audio;
+
+  setUp(() async {
+    // no platform underneath: every plugin call is answered "not here" at once
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.defaultBinaryMessenger.allMessagesHandler = (channel, handler, message) async => null;
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    JustAudioPlatform.instance = audio = FakeAudio();
+  });
+
+  group('the same song again after', () {
+    test('"Clear queue": it is shown', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      await a.now(() => a.player.clearQueue());
+      await a.wait(1);
+      expect(a.showing, isNull);
+      await a.play(songs(3));
+      expect((audio.heard, a.showing), ('main:s1', 's1'));
+      await a.close();
+    });
+
+    test('a radio station: it is shown, not the station', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      await a.now(() => a.player.playRadio(const InternetRadio('r', 'FM', 'http://fm.test/live', '')));
+      await a.wait(1);
+      expect(a.showing, 'radio-r');
+      await a.play(songs(3));
+      expect((audio.heard, a.showing), ('main:s1', 's1'));
+      await a.close();
+    });
+  });
+}

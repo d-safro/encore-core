@@ -18,6 +18,9 @@ class FakeAudio extends JustAudioPlatform {
   /// Songs (their ids) that can't be played: a player that gets to one fails.
   final broken = <String>{};
 
+  /// While set, every load fails after this long (a server that's gone: the phone's player tries for half a minute).
+  Duration? loadsFailAfter;
+
   /// The addresses the queue's songs were last loaded from, in order.
   List<Uri> addresses = [];
 
@@ -157,6 +160,13 @@ class FakePlayer extends AudioPlayerPlatform {
     _emit();
   }
 
+  /// The last song ended (with repeat off).
+  void ended() {
+    position = _audio.songLength;
+    state = ProcessingStateMessage.completed;
+    _emit();
+  }
+
   /// The song it's on can't be played (any further). Said as the phone's player and the browser's do: an error
   /// among the events (which just_audio drops), then an idle event that carries it.
   void fail([String message = 'Source error']) {
@@ -205,6 +215,12 @@ class FakePlayer extends AudioPlayerPlatform {
     state = ProcessingStateMessage.loading;
     _emit();
     await _reply('load');
+    if (_audio.loadsFailAfter case final after?) {
+      await Future<void>.delayed(after);
+      if (gone) throw PlatformException(code: 'abort', message: 'Connection aborted');
+      fail();
+      throw PlatformException(code: '0', message: 'Source error');
+    }
     if (_audio.broken.contains(song)) {
       fail();
       throw PlatformException(code: '0', message: 'Source error');
@@ -240,6 +256,7 @@ class FakePlayer extends AudioPlayerPlatform {
     await _reply('seek');
     position = request.position ?? Duration.zero;
     index = request.index ?? index;
+    if (state == ProcessingStateMessage.completed) state = ProcessingStateMessage.ready;
     _audio.broken.contains(song) ? fail() : _emit();
     return SeekResponse();
   }

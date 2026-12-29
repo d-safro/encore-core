@@ -1436,6 +1436,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> clearQueue() async {
     _newQueue();
     _songs.clear();
+    _lastSongId = null; // the same song played next is a new one
     radioStation = null;
     _resetShuffle();
     await player.stop();
