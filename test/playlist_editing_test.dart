@@ -276,6 +276,47 @@ void main() {
       expect(store.lists['pl1']!.songs, ['s0-0', 's1-1', 's2-2', 's3-3'], reason: 'back where it was');
     });
 
+    testWidgets('a song added to a playlist, and Undo after leaving the page: undone, and said so', (t) async {
+      for (final pick in ['Other list', 'New playlist']) {
+        store.lists['pl2'] = FakePlaylist('pl2', 'Other list', ['s3-3']);
+        await _pump(
+          t,
+          Builder(
+            builder: (c) => Scaffold(
+              body: TextButton(
+                onPressed: () =>
+                    Navigator.push(c, MaterialPageRoute<void>(builder: (_) => const PlaylistScreen(id: 'pl1'))),
+                child: const Text('go'),
+              ),
+            ),
+          ),
+        );
+        await t.tap(find.text('go'));
+        await _settle(t);
+        await t.tap(find.text(_title('s1-1')).first, buttons: kSecondaryButton);
+        await _settle(t);
+        await t.tap(find.text('Add to playlist'));
+        await _settle(t);
+        await t.tap(find.text(pick));
+        await _settle(t);
+        if (pick == 'New playlist') {
+          await t.enterText(find.byType(TextField).last, 'Fresh');
+          await t.pump();
+          await t.tap(find.text('Create'));
+          await _settle(t);
+        }
+        Navigator.of(t.element(find.byType(PlaylistScreen))).pop();
+        await _settle(t);
+        await t.tap(find.text('Undo'));
+        await _settle(t);
+        expect(find.text('Undone'), findsOneWidget, reason: pick);
+        expect(find.textContaining("Couldn't undo"), findsNothing, reason: pick);
+        expect(store.lists['pl2']!.songs, ['s3-3'], reason: pick);
+        expect(store.lists, hasLength(2), reason: pick);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+
     testWidgets("someone else's playlist: no Edit, no Add songs, no Remove from this playlist", (t) async {
       store.lists['pl1']!.owner = 'someone';
       await _pump(t, const PlaylistScreen(id: 'pl1'));

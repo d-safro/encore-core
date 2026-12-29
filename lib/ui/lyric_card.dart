@@ -82,8 +82,8 @@ class _LyricCardSheetState extends State<_LyricCardSheet> {
                               text: '${widget.song.title} · ${widget.song.artist}');
                           if (mounted) setState(() => _busy = false);
                         },
-                  icon: Icon(isDesktop ? Icons.download_rounded : Icons.share_rounded),
-                  label: Text(isDesktop ? 'Save picture' : 'Share'),
+                  icon: Icon(isDesktop || isWeb ? Icons.download_rounded : Icons.share_rounded),
+                  label: Text(isDesktop || isWeb ? 'Save picture' : 'Share'),
                 ),
               ],
             ),

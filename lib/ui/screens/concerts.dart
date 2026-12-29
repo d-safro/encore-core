@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/appearance.dart';
+import '../../core/platform.dart';
 import '../../data/concerts.dart';
 import '../../data/shows.dart';
 import '../../data/updates.dart' show openUrl;
@@ -121,6 +122,7 @@ Future<void> showConcertSheet(BuildContext context, Show s) => showAppSheet(
               Navigator.pop(ctx);
               try {
                 await addShowToCalendar(s);
+                if (isWeb && context.mounted) toast(context, 'Downloaded. Open the file to add the show to your calendar.');
               } catch (e) {
                 if (context.mounted) toast(context, 'Couldn\'t open your calendar: $e');
               }

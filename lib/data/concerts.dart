@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/browser_save.dart';
 import '../core/platform.dart';
 import 'account.dart';
 import 'library.dart';
@@ -92,8 +94,10 @@ String showIcs(Show s, {DateTime? stamp}) {
 const _system = MethodChannel('encore/system');
 
 /// Put the show in your calendar: Android's "new event" screen, filled in; on the desktop an .ics file opened
-/// with your calendar app.
+/// with your calendar app; in a browser that file, downloaded.
 Future<void> addShowToCalendar(Show s) async {
+  final file = 'encore-${s.key.hashCode.toUnsigned(32)}.ics';
+  if (isWeb) return saveInBrowser(utf8.encode(showIcs(s)), file, 'text/calendar');
   final start = showStart(s);
   if (!isDesktop) {
     await _system.invokeMethod('addEvent', {
@@ -106,7 +110,7 @@ Future<void> addShowToCalendar(Show s) async {
     return;
   }
   final dir = await getTemporaryDirectory();
-  final f = File('${dir.path}/encore-${s.key.hashCode.toUnsigned(32)}.ics');
+  final f = File('${dir.path}/$file');
   await f.writeAsString(showIcs(s));
   if (Platform.isWindows) {
     await Process.start('rundll32', ['url.dll,FileProtocolHandler', f.path], mode: ProcessStartMode.detached);

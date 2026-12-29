@@ -413,6 +413,7 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
   late final int _waiting = _p.songs.where(_pending).length;
   bool _saving = false, _leaving = false;
 
+  late Map<String, dynamic>? _rulesNow = widget.rules; // as last saved: they can be opened again from here
   bool get _smart => widget.rules != null;
 
   bool get _songsChanged {
@@ -554,9 +555,10 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
   });
 
   Future<void> _rules() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: _p.id, name: _name.text.trim(), rules: widget.rules)),
+    final saved = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: _p.id, name: _name.text.trim(), rules: _rulesNow)),
     );
+    if (saved != null) _rulesNow = saved;
     // the rules screen saves the name with the rules: start from what the server has now
     final c = ref.read(clientProvider);
     if (c == null || !mounted) return;

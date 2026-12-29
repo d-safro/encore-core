@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/platform.dart';
 import '../core/settings.dart';
 import 'account.dart';
 import 'models.dart';
@@ -97,10 +98,15 @@ class PlaylistCovers extends Notifier<Map<String, CustomCover>> {
   /// The cover to draw for playlist [id] whose server cover id is [serverCover].
   String shown(String id, String serverCover) => shownPlaylistCover(state[id], serverCover);
 
-  /// Sets [jpeg] as playlist [id]'s picture: on the server when it can keep it, else on this phone.
+  /// Sets [jpeg] as playlist [id]'s picture: on the server when it can keep it, else on this phone (not in a browser).
   Future<CoverSaved> set(String id, String serverCover, List<int> jpeg) async {
     final c = ref.read(clientProvider);
     if (c == null) throw Exception('Not signed in');
+    if (isWeb) {
+      // no files in a browser: the server's copy is the only one, and one it won't keep is an error ([CoverRefused])
+      await c.setPlaylistImage(id, jpeg);
+      return CoverSaved.onServer;
+    }
     // a new file name each time, so the picture already drawn from the old file isn't reused
     final dir = Directory(p.join((await getApplicationSupportDirectory()).path, 'playlist_covers'));
     await dir.create(recursive: true);

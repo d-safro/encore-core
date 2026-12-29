@@ -181,6 +181,7 @@ Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
 Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs) async {
   final c = ref.read(clientProvider);
   if (c == null || songs.isEmpty) return;
+  final container = ProviderScope.containerOf(context); // (the row or page this came from may be gone by Undo)
   final lists = await ref.read(repoProvider).playlists();
   if (!context.mounted) return;
   final choice = isDesktop
@@ -252,11 +253,11 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
       final name = await askPlaylistName(context);
       if (name == null || name.isEmpty) return;
       final made = await c.createPlaylist(name, [...ids, ...wanted.map((s) => s.id)]);
-      ref.invalidate(playlistsProvider);
+      container.invalidate(playlistsProvider);
       if (context.mounted) {
         undoToast(context, 'Created "$name"$later', () async {
           await c.deletePlaylist(made.id);
-          ref.invalidate(playlistsProvider);
+          container.invalidate(playlistsProvider);
         });
       }
     } else if (choice is Playlist) {
@@ -292,8 +293,8 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
       }
       if (send.isEmpty && wanted.isEmpty) return;
       await c.updatePlaylist(choice.id, add: [...send, ...wanted.map((s) => s.id)]);
-      ref.invalidate(playlistProvider(choice.id));
-      ref.invalidate(playlistsProvider);
+      container.invalidate(playlistProvider(choice.id));
+      container.invalidate(playlistsProvider);
       if (!context.mounted) return;
       final added = send.length == ids.length ? what : nSongs(send.length + wanted.length);
       if (send.isEmpty) {
@@ -304,8 +305,8 @@ Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs
         final idx = undoIndexes(real(await c.playlist(choice.id)), before.length, send);
         if (idx == null) throw 'the playlist changed since';
         await c.updatePlaylist(choice.id, removeIndexes: idx);
-        ref.invalidate(playlistProvider(choice.id));
-        ref.invalidate(playlistsProvider);
+        container.invalidate(playlistProvider(choice.id));
+        container.invalidate(playlistsProvider);
       });
     }
   } catch (e) {
@@ -906,10 +907,11 @@ Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<Strin
     }
     ref.invalidate(myLibraryProvider);
     ref.invalidate(starredProvider);
+    final container = ProviderScope.containerOf(context); // (this row or page may be gone by Undo)
     undoToast(context, 'Took $what out of your library', () async {
       await c.addToLibrary(ids);
-      ref.read(libraryMarksProvider.notifier).set(marked, true);
-      ref.invalidate(myLibraryProvider);
+      container.read(libraryMarksProvider.notifier).set(marked, true);
+      container.invalidate(myLibraryProvider);
     });
   } catch (e) {
     if (context.mounted) toast(context, 'Couldn\'t take it out: ${friendlyError(e)}');
