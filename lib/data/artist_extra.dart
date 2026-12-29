@@ -32,6 +32,41 @@ String normName(String s) => s
     .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
     .trim();
 
+/// An album's name for telling releases apart. What only says which edition it is (deluxe, remastered, explicit...)
+/// doesn't count; anything else in brackets does ("1989 (Taylor's Version)", "Weezer (Teal Album)"), and so do the
+/// signs of a name that's nothing else ("÷").
+String albumKey(String name) {
+  final s = name.replaceFirst('⬇', '').toLowerCase().replaceAll(_edition, '');
+  final words = s.replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ').trim();
+  return words.isEmpty ? s.trim() : words;
+}
+
+final _edition = RegExp(
+  r'[(\[][^()\[\]]*\b(deluxe|edition|expanded|remaster(ed)?|explicit|clean|edited|bonus|anniversary|feat|ft|soundtrack)\b[^()\[\]]*[)\]]',
+);
+
+/// Your own copy of each of the [listed] albums, or null. An album under a slightly different name (the soundtrack's
+/// "(Original Score)", say) is still yours when there's only one it could be.
+List<Album?> ownCopies(List<Album> own, List<Album> listed) {
+  final exact = {for (final a in own) albumKey(a.name): a};
+  final mine = <String, List<Album>>{}, theirs = <String, int>{};
+  for (final a in own) {
+    (mine[normName(a.name)] ??= []).add(a);
+  }
+  for (final a in listed) {
+    theirs.update(normName(a.name), (n) => n + 1, ifAbsent: () => 1);
+  }
+  return [
+    for (final a in listed)
+      exact[albumKey(a.name)] ??
+          switch (normName(a.name)) {
+            '' => null,
+            final k when theirs[k] == 1 && mine[k]?.length == 1 => mine[k]!.single,
+            _ => null,
+          },
+  ];
+}
+
 /// Who a Deezer song is by: every main artist, the way Spotify shows them. An artist's top songs include ones
 /// they're only credited on next to someone else (Mac Miller's "The Spins" samples Empire of the Sun), and with
 /// just the first name those looked like another artist's songs had landed on this artist's page.
@@ -81,7 +116,7 @@ Future<ArtistExtra> fetchArtistExtra(String name) async {
         for (final e in (a['data'] as List).whereType<Map>()) {
           final title = '${e['title'] ?? ''}';
           final type = '${e['record_type'] ?? 'album'}';
-          if (!seen.add('$type|${normName(title)}')) continue; // the same release twice (clean / explicit)
+          if (!seen.add('$type|${albumKey(title)}')) continue; // the same release twice (clean / explicit)
           albums.add((
             Album.fromJson({
               'id': 'dz-a-${e['id']}',

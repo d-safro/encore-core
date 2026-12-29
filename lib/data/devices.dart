@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/browser_tab.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../playback/audio_device.dart';
@@ -14,7 +15,7 @@ import '../playback/handler.dart';
 import 'account.dart';
 import 'events.dart';
 import 'library.dart';
-import 'local_files.dart' show isLocalFileId, serverQueue, serverQueueAround, shareableCover;
+import 'local_files.dart' show isLocalFileId, serverQueueAround, shareableCover;
 import 'subsonic.dart';
 
 /// Your devices running Encore (the phone, the desktop app) see each other through the server (music-lookup's
@@ -33,14 +34,16 @@ int devicePollWait({required bool live}) => live ? 0 : 20;
 /// With the stream up, devicePoll is asked at least this often anyway (also the device's sign of life).
 const devicesSafetyNet = Duration(seconds: 60);
 
-/// This install's own id (the same for every server) and name.
+/// This install's own id (the same for every server) and name. In a browser each open tab has its own: the first has
+/// the browser's, so "Play on Web browser" starts the music in one tab, not in all of them.
 String deviceId() {
   var id = prefs.getString('deviceId');
   if (id == null) {
     id = const Uuid().v4().replaceAll('-', '');
     prefs.setString('deviceId', id);
   }
-  return id;
+  final tab = browserTab();
+  return tab > 1 ? '$id-$tab' : id;
 }
 
 String _model = '';
@@ -215,7 +218,10 @@ class DevicesNotifier extends Notifier<DevicesState> {
     _liveSubs.clear();
   }
 
-  Map<String, dynamic> _me() => {'id': deviceId(), 'name': deviceName(), 'kind': deviceKind()};
+  Map<String, dynamic> _me() {
+    final tab = browserTab();
+    return {'id': deviceId(), 'name': '${deviceName()}${tab > 1 ? ' (tab $tab)' : ''}', 'kind': deviceKind()};
+  }
 
   Future<void> _loop(int run) async {
     final c = _client;
@@ -228,6 +234,9 @@ class DevicesNotifier extends Notifier<DevicesState> {
         _take(r['devices'], null);
         state = DevicesState(supported: true, devices: state.devices, serverNow: state.serverNow, clockSkew: state.clockSkew);
         _startPublishing();
+        // said again also when nothing changed: an older server keeps the hello's place without its time
+        _lastPublished = '';
+        _soon();
         _ack = 0; // what waits there is asked for anew: a server that started again may number from 1 again
         wait = const Duration(seconds: 5);
         _wake.wake(); // the first look at once (commands sent while this device was away)
@@ -257,7 +266,7 @@ class DevicesNotifier extends Notifier<DevicesState> {
       } on SubsonicException catch (e) {
         if (run != _run) return;
         // Navidrome alone: "unknown" call (or not found). Look again now and then (the extras may come later).
-        final unknown = e.code == 0 || e.code == 70 || e.message.contains('404');
+        final unknown = e is! ServerAway && (e.code == 0 || e.code == 70 || e.message.contains('404'));
         if (unknown && state.supported != true) {
           state = const DevicesState(supported: false);
           wait = const Duration(minutes: 10);
@@ -303,7 +312,8 @@ class DevicesNotifier extends Notifier<DevicesState> {
       final (v, m) = await AudioDevice.volume();
       volume = m > 0 ? v / m : 1;
     } catch (_) {}
-    final songs = h.songs;
+    // the others can only play server songs (files on this device stay here)
+    final (queue, index) = serverQueueAround(h.songs, st.queueIndex ?? 0);
     return RemoteState(
       songId: s?.id ?? '',
       title: s?.title ?? h.mediaItem.value?.title ?? '',
@@ -314,9 +324,8 @@ class DevicesNotifier extends Notifier<DevicesState> {
       positionMs: h.player.position.inMilliseconds,
       playing: st.playing,
       volume: volume,
-      // the others can only play server songs (files on this device stay here)
-      queue: songs.length <= 500 ? serverQueue(songs, st.queueIndex ?? 0).$1 : const [],
-      index: songs.length <= 500 ? serverQueue(songs, st.queueIndex ?? 0).$2 : 0,
+      queue: queue,
+      index: index,
     ).toJson();
   }
 
@@ -405,8 +414,12 @@ class DevicesNotifier extends Notifier<DevicesState> {
     if (songs.isEmpty) return false;
     final want = index >= 0 && index < ids.length ? ids[index] : null;
     final at = max(0, songs.indexWhere((s) => s.id == want));
-    await audioHandler.playSongs(songs, index: at, keepQueued: false); // the other device's queue as it is
-    if (positionMs > 1000) await audioHandler.seek(Duration(milliseconds: positionMs));
+    await audioHandler.playSongs(
+      songs,
+      index: at,
+      keepQueued: false, // the other device's queue as it is
+      position: positionMs > 1000 && songs[at].id == want ? Duration(milliseconds: positionMs) : null,
+    );
     if (!play) await audioHandler.pause();
     return true;
   }

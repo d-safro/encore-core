@@ -148,6 +148,7 @@ void main() {
   test('a song in the queue fails: the next one plays, and the message says which was skipped', () async {
     final a = _App(audio);
     await a.playSecond();
+    audio.broken.add('s2'); // (nor when it's asked for converted)
     await a.now(() => audio.main.fail());
     await a.wait(2);
     expect(audio.heard, 'main:s3');
@@ -172,6 +173,7 @@ void main() {
   test('the last song fails: it stops there, and nothing claims to be playing', () async {
     final a = _App(audio);
     await a.playSecond(count: 2);
+    audio.broken.add('s2'); // (nor when it's asked for converted)
     await a.now(() => audio.main.fail());
     await a.wait(2);
     expect(audio.heard, '');
@@ -378,6 +380,7 @@ void main() {
     final a = _App(audio);
     await a.playSecond();
     a.answersAfter = 2;
+    audio.broken.add('s2'); // (nor when it's asked for converted)
     await a.now(() => audio.main.fail());
     await a.wait(1);
     await a.now(() => a.player.removeQueueItemAt(0));

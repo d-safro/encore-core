@@ -148,7 +148,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Timer? _reportTimer;
   DateTime? _podSavedAt; // last time a podcast position was saved
   String? _podDone; // the episode last marked played
-  String? _podActive; // the episode actually played this session (a restored queue mustn't overwrite newer progress)
+  String? _podActive; // the episode (or book) actually played this session (a restored queue mustn't overwrite newer progress)
+  DateTime? _podSince; // when it began to be played
+  String? _placeKnown; // the one whose newest place is the one here (see _knowPlace)
   bool _reportsWork = true; // the server understands playback reports
   String? _reportedId, _reportedState;
   bool isSuggested(String id) => _suggested.contains(id);
@@ -184,12 +186,21 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     DownloadsNotifier.fileInUse = (id) => _onPhone.contains(id) && _songs.any((s) => s.id == id);
     player.currentIndexStream.listen(_onIndex);
     player.processingStateStream.listen((st) {
+      if (st == ProcessingState.loading || st == ProcessingState.buffering) {
+        _waitsSince ??= clock.now();
+      } else {
+        final since = _waitsSince;
+        _waited = since == null ? Duration.zero : clock.now().difference(since);
+        _waitsSince = null;
+      }
       final s = currentSong;
       if (st == ProcessingState.ready && s != null && !_onPhone.contains(s.id) && player.playing) {
         serverTrouble.value = null; // streaming works again
       }
     });
     player.sequenceStream.listen((_) => _onIndex(player.currentIndex)); // same index, different song
+    // (said in the middle of the player's own event, when it can't be told anything: acted on right after it)
+    player.positionDiscontinuityStream.listen((d) => scheduleMicrotask(() => _onAgain(d)));
     player.positionStream.listen(_onPosition);
     player.icyMetadataStream.listen((m) {
       // stations that send song titles: show "Artist - Song" under the station's name
@@ -200,6 +211,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
     });
     player.playingStream.distinct().listen((playing) {
+      if (playing) _asleep = false;
+      if (!playing) {
+        _pausedAt = clock.now();
+      } else if (_pausedAt != null && clock.now().difference(_pausedAt!) > const Duration(minutes: 1)) {
+        _unknowPlace(); // you may have gone on with it on another device
+      }
       // a song you don't have that's still on its way: nothing plays until it's there (only silence would)
       if (playing && _waitingFor != null && currentSong?.id == _waitingFor) {
         player.pause();
@@ -213,7 +230,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final c = _cast;
       if (c != null && c.isOpen) {
         _castCommandAt = DateTime.now();
-        playing ? c.play() : c.pause();
+        // (while it's loading a song, Play would be for the one before; that song then starts if it's to play)
+        if (!playing) {
+          c.pause();
+        } else if (!_castLoading) {
+          _castState == 'IDLE' ? _castCurrent() : c.play(); // (idle: the song was over, or stopped, there)
+        }
       }
       _periodicSave?.cancel();
       _periodicSave = playing
@@ -229,8 +251,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _reportSoon();
     });
     player.processingStateStream.listen((s) {
-      if (s == ProcessingState.completed && _extras.sleepAfterTrack) _sleepNow();
-      if (s == ProcessingState.completed && !_extras.sleepAfterTrack) _continueAfterEnd();
+      if (s == ProcessingState.completed) _extras.sleepAfterTrack ? _sleepNow() : _continueAfterEnd();
       if (s == ProcessingState.completed || s == ProcessingState.idle) _reportSoon();
     });
     container.listen(settingsProvider, (prev, next) => _applySettings(prev, next), fireImmediately: true);
@@ -267,6 +288,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _silent.clear();
       _stopWaiting();
     }
+    if (prev != null && prev.autoplay != s.autoplay) s.autoplay ? _keepGoing() : await _dropAutoplay();
     if (_hostSound) {
       if (prev == null) await _quiet(restoreDesktopSound);
       if (prev?.skipSilence != s.skipSilence || prev?.eqEnabled != s.eqEnabled || prev?.eqGains != s.eqGains) {
@@ -290,7 +312,6 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } catch (_) {}
     }
     if (prev?.replayGain != s.replayGain || prev?.replayGainPreamp != s.replayGainPreamp) _applyReplayGain();
-    if (prev != null && prev.autoplay != s.autoplay) s.autoplay ? _keepGoing() : await _dropAutoplay();
   }
 
   Future<void> _quiet(Future<void> Function() f) async {
@@ -467,6 +488,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (i + 1 >= _songs.length) return null;
     final chosen = _chosen(i);
     if (chosen == TransitionKind.cut) return null;
+    if (isPodcastId(_songs[i + 1].id)) return null; // it goes on at your place, not from its start
     return planTransition(
       length: dur,
       a: _mixInfo[_songs[i].id],
@@ -665,33 +687,50 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   String _castState = 'IDLE';
 
   bool get casting => _cast != null;
+  int _castRun = 0; // goes up when casting starts or is stopped: a connection still being made is then dropped
 
   Future<void> startCasting(CastDevice d) async {
-    if (_cast != null) await stopCasting();
+    if (castInfo.value != null) await stopCasting();
+    final run = ++_castRun;
     castInfo.value = CastInfo(d.name, connecting: true);
+    RemoteSpeaker? s;
+    var failed = false;
     try {
-      _relay ??= await CastRelay.start();
-      if (_relay == null) throw Exception('connect the $deviceWord to the same network as the speaker');
-      final RemoteSpeaker s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      // (this device may have another address than the last time)
+      final here = await CastRelay.addressFor(d.host);
+      if (here == null) throw Exception('connect the $deviceWord to the same network as the speaker');
+      (_relay ??= await CastRelay.start(host: here))?.host = here;
+      s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
+      if (run != _castRun) return await s.close(stopApp: !d.isUpnp); // stopped meanwhile (a TV wasn't told anything yet)
       _cast = s;
+      _castErrors = 0;
       _cancelFade();
       _setMainVolume(_mainVolume); // silences the phone
       _castSub = s.status.stream.listen(_onCastStatus);
-      s.closed.future.then((_) => _castEnded(s));
-      await _castCurrent();
+      final it = s;
+      s.closed.future.then((_) => failed ? null : _castEnded(it));
+      _castAtSpeed(_extras.speed);
+      await _castCurrent(first: true);
+      if (_cast != s) return;
       castInfo.value = CastInfo(d.name, volume: s.volume);
       _castSync = Timer.periodic(const Duration(seconds: 5), (_) => _castDrift());
     } catch (e) {
-      _cast = null;
-      _setMainVolume(_mainVolume);
+      failed = true;
+      if (s != null) await _quiet(s.close); // (it may play after all: silent there before this device is heard again)
+      if (run != _castRun && (s == null || _cast != s)) return; // stopped meanwhile
+      _castOver();
       castInfo.value = null;
-      playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
+      if (run == _castRun) playerNotices.add("Couldn't cast to ${d.name}: ${'$e'.replaceFirst('Exception: ', '')}");
     }
   }
 
   Future<void> stopCasting() async {
+    _castRun++;
     final s = _cast;
-    if (s == null) return;
+    if (s == null) {
+      castInfo.value = null; // still connecting: startCasting drops the connection when it's there
+      return;
+    }
     await s.close();
   }
 
@@ -703,59 +742,145 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   void _castEnded(RemoteSpeaker s) {
     if (_cast != s) return;
-    _cast = null;
-    _castSub?.cancel();
-    _castSync?.cancel();
-    castInfo.value = null;
     player.pause(); // like Spotify: the music doesn't suddenly come out of the phone
-    _setMainVolume(_mainVolume);
+    _castOver();
+    castInfo.value = null;
     playerNotices.add('Stopped casting to ${s.device.name}');
   }
 
-  /// Send the song that's playing to the speaker.
-  Future<void> _castCurrent() async {
-    final s = _cast, relay = _relay, c = container.read(clientProvider);
+  /// The music comes out of this device again.
+  void _castOver() {
+    _cast = null;
+    _castSub?.cancel();
+    _castSync?.cancel();
+    _setMainVolume(_mainVolume);
+    if (player.speed != _extras.speed) _quiet(() => player.setSpeed(_extras.speed));
+  }
+
+  bool _castSpeedSaid = false;
+
+  /// The speaker plays at [speed], if it can. This device plays along at the speed the speaker really has: at another
+  /// one it'd run away from it, and parts of the song would be left out there.
+  void _castAtSpeed(double speed) {
+    _castSpeedSaid = false;
+    _cast?.setSpeed(speed);
+    _castFollowSpeed();
+  }
+
+  void _castFollowSpeed() {
+    final s = _cast;
+    if (s != null && player.speed != s.speed) _quiet(() => player.setSpeed(s.speed));
+  }
+
+  int _castLoadRun = 0; // goes up with each song sent to the speaker
+  bool _castLoading = false; // the speaker is being given a song: what it's told meanwhile is about the one before
+  bool _castMoved = false; // you went to another place in the song meanwhile
+  int _castFailed = 0; // the last [_castLoadRun] that it couldn't play (it can say so more than once)
+  int _castErrors = 0; // songs it couldn't play, one after the other
+  final Set<String> _castConvert = {}; // songs it couldn't play as they are: sent as MP3
+
+  /// Send the song that's playing to the speaker. One it can't play is sent once more as MP3; if that doesn't play
+  /// either, it's said ([first], when casting starts: thrown, there's no casting then).
+  Future<void> _castCurrent({bool first = false}) async {
+    final s = _cast;
+    if (s == null) return;
+    final run = ++_castLoadRun;
+    _castLoading = true;
+    _castMoved = false;
+    _castCommandAt = DateTime.now();
+    final play = player.playing;
+    try {
+      await _castSend(s, play);
+    } catch (_) {
+      if (_cast != s || run != _castLoadRun) return; // stopped, or on to another song
+      _castLoading = false;
+      _castFailed = run;
+      if (_castAsMp3()) return _castCurrent(first: first);
+      if (first) rethrow;
+      return _castRefused(s);
+    }
+    if (_cast != s || run != _castLoadRun) return;
+    _castLoading = false;
+    _castCommandAt = DateTime.now();
+    if (_castState == 'IDLE') _castState = 'BUFFERING'; // (as it was before this song)
+    // paused or played while it was busy with the song
+    if (player.playing != play) player.playing ? s.play() : s.pause();
+    if (_castMoved) _castSeek(player.position);
+  }
+
+  /// The speaker couldn't play the song: true when it's to be tried once more, converted by the server.
+  bool _castAsMp3() {
+    final song = radioStation == null ? currentSong : null;
+    if (song == null || isAudiobookId(song.id) || isLocalFileId(song.id)) return false;
+    if (container.read(clientProvider) == null || container.read(offlineProvider)) return false;
+    return !_castMp3 && _castConvert.add(song.id);
+  }
+
+  bool _castMp3 = false; // the song was sent as MP3
+
+  /// The speaker can't play the song: said, and on to the next one. After a few in a row it isn't the songs: it stops.
+  void _castRefused(RemoteSpeaker s) {
+    final song = radioStation == null ? currentSong : null;
+    _castConvert.remove(song?.id); // (it wasn't the format)
+    final next = (player.currentIndex ?? 0) + 1;
+    final what = '${s.device.name} couldn\'t play "${song?.title ?? radioStation?.name ?? ''}"';
+    // (a book doesn't go on without one of its parts)
+    if (song != null && !isAudiobookId(song.id) && next < _songs.length && ++_castErrors < 3) {
+      playerNotices.add('$what, skipped it');
+      player.seek(Duration.zero, index: next);
+      return;
+    }
+    _castErrors = 0;
+    player.pause();
+    playerNotices.add(isDesktop
+        ? "$what. If it plays nothing at all, this computer's firewall may be keeping it out (port $castRelayPort)"
+        : what);
+  }
+
+  Future<void> _castSend(RemoteSpeaker s, bool play) async {
+    final relay = _relay, c = container.read(clientProvider);
     final song = currentSong;
-    if (s == null || relay == null) return;
+    if (relay == null) return;
+    _castMp3 = false;
     final station = radioStation;
     if (station != null) {
-      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station');
+      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station', play: play);
       return;
     }
     if (song == null) return;
     final file = container.read(downloadsProvider).files[song.id];
     final suffix = (file?.split('.').last ?? song.suffix).toLowerCase(); // a download may be a smaller Opus copy
     // m4a over ~600 kbps is Apple Lossless, which speakers can't play: converted like any other format
-    final native = castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600);
+    bool plays(String suffix) =>
+        castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600) && !_castConvert.contains(song.id);
     String src, type;
-    final serverNative = castNative[song.suffix.toLowerCase()] != null;
     if (isAudiobookId(song.id)) {
       // a file of an audiobook: from Audiobookshelf, or the copy downloaded here (not your music server)
       final u = audiobookUrl(song.id);
-      if (u == null) return playerNotices.add("This book can't be cast right now");
+      if (u == null) throw Exception("This book can't be cast right now");
       final uri = Uri.parse(u);
       (src, type) = (uri.scheme == 'file' ? uri.toFilePath() : u, audiobookMime(song.id) ?? 'audio/mpeg');
     } else if (isLocalFileId(song.id)) {
       // a file on this device: the relay serves the file itself (Android's content:// files can't be cast)
       final path = localUriFor(song.id) ?? song.path;
       final t = castNative[song.suffix.toLowerCase()];
-      if (path.contains('://') || t == null) return playerNotices.add("This file on your device can't be cast");
+      if (path.contains('://') || t == null) throw Exception("This file on your device can't be cast");
       (src, type) = (path, t);
-    } else if (file != null && native) {
-      (src, type) = (file, castNative[suffix]!);
-    } else if (c != null && serverNative) {
+    } else if (file != null && (plays(suffix) || (castNative[suffix] != null && container.read(offlineProvider)))) {
+      (src, type) = (file, castNative[suffix]!); // (offline nothing converts it: some speakers play it anyway)
+    } else if (c != null && plays(song.suffix.toLowerCase())) {
       (src, type) = (c.streamUrl(song.id).toString(), castNative[song.suffix.toLowerCase()]!);
     } else if (c != null) {
+      _castMp3 = true;
       (src, type) = (c.streamUrl(song.id, format: 'mp3', maxBitRate: 320).toString(), 'audio/mpeg');
     } else {
-      return playerNotices.add("This song can't be cast without your server");
+      throw Exception("This song can't be cast without your server");
     }
     final art = song.coverArt.startsWith('http')
         ? relay.artUrl('book-${bookIdOf(song.id) ?? song.id}', song.coverArt) // an audiobook's, on Audiobookshelf
         : c != null && song.coverArt.isNotEmpty && !song.coverArt.startsWith('file:') // a local file's: not the server's
         ? relay.artUrl(song.coverArt, c.coverUrl(song.coverArt, size: 600).toString())
         : null;
-    _castCommandAt = DateTime.now();
     await s.load(
       relay.songUrl(song.id, src, type),
       contentType: type,
@@ -764,27 +889,58 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       album: song.album,
       image: art,
       position: player.position,
-      play: player.playing,
+      play: play,
     );
   }
 
   void _onCastStatus(CastMediaStatus st) {
     _castState = st.state;
     _castPos = (st.position, DateTime.now());
+    _castFollowSpeed();
+    final s = _cast;
+    if (s != null && st.idleReason == 'ERROR') {
+      if (_castLoading || _castFailed == _castLoadRun) return; // (about the song before, or known already)
+      _castFailed = _castLoadRun;
+      _castAsMp3() ? _castCurrent() : _castRefused(s);
+      return;
+    }
     // paused or played from the TV remote / Google Home: follow it (not our own commands echoing back)
-    if (DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
+    if (_castLoading || DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
     if (st.state == 'PAUSED' && player.playing) player.pause();
     if (st.state == 'PLAYING' && !player.playing) player.play();
   }
 
-  /// Keep the speaker within a couple of seconds of the phone.
+  /// Keep this device within a couple of seconds of the speaker. The speaker isn't the one moved: it may just take a
+  /// while to start, and what's heard isn't to jump for that. This device is silent.
   void _castDrift() {
     final s = _cast, p = _castPos;
-    if (s == null || p == null || !player.playing || _castState != 'PLAYING') return;
-    final there = p.$1 + DateTime.now().difference(p.$2);
-    if ((there - player.position).inMilliseconds.abs() > 2500) {
+    if (s == null || p == null || !player.playing || _castLoading || _castState != 'PLAYING') return;
+    _castErrors = 0;
+    if ((_extras.speed - s.speed).abs() > 0.01 && !_castSpeedSaid) {
+      _castSpeedSaid = true;
+      String x(double speed) => '${'$speed'.replaceFirst(RegExp(r'\.0$'), '')}x';
+      playerNotices.add("${s.device.name} can't play at ${x(_extras.speed)}, so it plays at ${x(s.speed)}");
+    }
+    final now = DateTime.now();
+    if (radioStation != null || p.$2.isBefore(_castCommandAt) || now.difference(_castCommandAt) < const Duration(seconds: 3)) {
+      return; // (just told where to go: it may not be there yet)
+    }
+    final there = p.$1 + now.difference(p.$2) * s.speed;
+    if ((there - player.position).inMilliseconds.abs() <= 2500) return;
+    if (there < (player.duration ?? there * 2)) player.seek(there); // (else the song is about to end)
+  }
+
+  /// You went to another place in the song: the speaker goes there too.
+  void _castSeek(Duration to) {
+    final s = _cast;
+    if (s == null) return;
+    if (_castLoading) {
+      _castMoved = true;
+    } else if (_castState == 'IDLE') {
+      _castCurrent(); // the song is over there
+    } else {
       _castCommandAt = DateTime.now();
-      s.seek(player.position);
+      s.seek(to);
     }
   }
 
@@ -795,6 +951,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (c == null) throw StateError('no server');
       return c.lookupSongs(ids, fetch: true);
     },
+    clock: () => clock.now(),
     getReady: (id) async {
       final c = container.read(clientProvider);
       if (c == null) return;
@@ -874,7 +1031,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       for (var i = 0; i < _songs.length; i++) {
         if (_songs[i].id != id) continue;
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(_songs[i]));
+        await _put(i, [_source(_songs[i])]);
         if (i == cur) {
           here = true;
           await player.seek(Duration.zero, index: i);
@@ -926,6 +1083,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (liked != null && liked != real.starred) real = real.copyWith(starred: liked);
     if (liked != null) container.read(heartsProvider.notifier).set(real.id, liked);
     if (f.temporary && !real.starred) _onTrial.add(real.id);
+    // several can arrive at once: one after the other goes into the queue (each step counts places in it)
+    _arriving = _arriving.then((_) => _putArrived(f, real)).catchError((_) {});
+  }
+
+  Future<void> _arriving = Future.value();
+
+  Future<void> _putArrived(FetchInfo f, Song real) async {
     final cur = player.currentIndex;
     // it's being heard already, at once from the server: it goes on as it is (no start again from your copy
     // in the middle of the song); your copy plays from the next time
@@ -941,7 +1105,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           continue;
         }
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(real));
+        await _put(i, [_source(real)]);
         if (i == cur) {
           here = true;
           await player.seek(Duration.zero, index: i);
@@ -985,7 +1149,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// for a couple of minutes at most.
   void _waitFor(Song s) {
     final f = fetcher[s.id];
-    if (f != null && f.failed) {
+    if (f != null && f.failed && !fetcher.outdated(s.id)) {
       _giveUp(s, f);
       return;
     }
@@ -1004,7 +1168,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final cur = currentSong;
       if (_waitingFor == s.id && cur != null && cur.id == s.id) _giveUp(cur, null);
     });
-    fetcher.want([s.id]);
+    // (the others too: whether the ones after it can be had is known then)
+    fetcher.again([s.id, for (final x in _songs) if (x.isLookup) x.id]);
   }
 
   void _sayWaiting(Song s) {
@@ -1032,7 +1197,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     playerNotices.add('Skipped "${s.title}": $why');
     final i = player.currentIndex;
     if (i == null || i >= _songs.length || _songs[i].id != s.id) return;
-    final next = _songs.indexWhere((x) => x.id != s.id && !(x.isLookup && (fetcher[x.id]?.failed ?? false)), i + 1);
+    bool failed(Song x) => x.isLookup && (fetcher[x.id]?.failed ?? false) && !fetcher.outdated(x.id);
+    final next = _songs.indexWhere((x) => x.id != s.id && !failed(x), i + 1);
     if (next < 0) {
       await player.pause();
       return;
@@ -1080,12 +1246,38 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (s.isLookup) return AudioSource.uri(c.streamUrl(s.id, hold: autoGet, instant: autoGet), tag: item);
     final set = _settings;
     final wifi = container.read(onWifiProvider);
-    final fmt = wifi ? set.wifiFormat : set.mobileFormat;
-    final rate = wifi ? set.wifiBitrate : set.mobileBitrate;
+    var fmt = wifi ? set.wifiFormat : set.mobileFormat;
+    var rate = wifi ? set.wifiBitrate : set.mobileBitrate;
+    if (_converted.contains(s.id)) (fmt, rate) = ('mp3', fmt == 'raw' ? 320 : rate);
     return AudioSource.uri(
       c.streamUrl(s.id, format: fmt, maxBitRate: fmt == 'raw' ? null : rate),
       tag: item,
     );
+  }
+
+  /// A song that fails after longer than this never came: it says nothing about its format (that shows as soon as it's
+  /// there), and the next one would mostly keep you waiting as long.
+  static const _neverCame = Duration(seconds: 20);
+  DateTime? _waitsSince; // the player has been waiting for the song's sound since then
+  Duration _waited = Duration.zero; // how long it did, the last time
+
+  final Set<String> _converted = {}; // songs that didn't play as they are, asked of the server as MP3 (see below)
+
+  /// The server is there but [s] wouldn't start: its format may be one this device can't play (Apple Lossless or AIFF in
+  /// most browsers). True: it's to be tried once more, as MP3 now.
+  bool _tryConverted(Song s) {
+    if (_converted.remove(s.id)) return false; // that didn't play either: it isn't the format
+    if (_onDevice(s) || s.isLookup || isPodcastId(s.id)) return false;
+    if ((container.read(onWifiProvider) ? _settings.wifiFormat : _settings.mobileFormat) == 'mp3') return false;
+    return _converted.add(s.id);
+  }
+
+  /// Puts songs into the player's queue at [at] (null: at its end). In a browser that makes the player forget where a
+  /// paused song was, and Play would start it from 0:00 (just_audio_web): it's told again.
+  Future<void> _put(int? at, List<AudioSource> sources) async {
+    final paused = isWeb && !player.playing && player.processingState != ProcessingState.idle ? player.position : null;
+    await (at == null ? player.addAudioSources(sources) : player.insertAudioSources(at, sources));
+    if (paused != null) await player.seek(paused);
   }
 
   /// The lock screen's, notification's and widget's picture: always one on the phone (it shows with no
@@ -1097,11 +1289,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (coverArt.startsWith('file:')) return Uri.file(coverArt.substring(5)); // a file on this device: its picture
     if (c == null || coverArt.isEmpty) return null;
     // A browser keeps no pictures, and there the address stays inside the page: the browser fetches the picture
-    // itself and hands the system's media controls the picture, never the address.
-    if (isWeb) return c.coverUrl(coverArt, size: 512);
+    // itself and hands the system's media controls the picture, never the address. Always the same address for a
+    // cover: each one made has a new login in it, and the browser would fetch the picture again.
+    if (isWeb) {
+      if (!identical(c, _webArtFrom)) _webArt.clear();
+      _webArtFrom = c;
+      return _webArt[coverArt] ??= c.coverUrl(coverArt, size: 512);
+    }
     final kept = savedCovers?.file(c.creds.base, coverArt, SavedCovers.large);
     return kept != null ? Uri.file(kept.path) : null;
   }
+
+  static final _webArt = <String, Uri>{};
+  static SubsonicClient? _webArtFrom;
 
   final _artTried = <String>{}; // server|cover the server had no picture for (not asked again)
 
@@ -1137,7 +1337,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     return kept != null ? sharedCoverUri(kept.$1) : c.coverUrl(coverArt, size: 300);
   }
 
-  MediaItem _mediaItem(Song s) {
+  MediaItem _mediaItem(Song s, {bool picture = true}) {
     final c = container.read(clientProvider);
     return MediaItem(
       id: s.id,
@@ -1146,7 +1346,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       artist: s.artist,
       genre: s.genre,
       duration: s.duration != null ? Duration(seconds: s.duration!) : null,
-      artUri: _artUri(c, s.coverArt),
+      artUri: picture ? _artUri(c, s.coverArt) : null,
       rating: Rating.newHeartRating(s.starred),
       extras: {'albumId': s.albumId, 'artistId': s.artistId},
     );
@@ -1168,22 +1368,15 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     PlayContext? context,
     String? source,
     bool keepQueued = true,
+    Duration? position, // where the song at [index] starts
   }) async {
-    // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
-    // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
-    final carried = _songs.isEmpty || !keepQueued ? const <Song>[] : _songs.sublist((_at ?? -1) + 1, _queuedEnd);
-    radioSeed = radio;
-    radioStation = null;
-    _newQueue();
-    playContext = context;
-    playSource = source ?? context?.key;
     final kept = [
       for (var k = 0; k < songs.length; k++)
         if ((allowLookup || !songs[k].isLookup || autoGet) && canPlay(songs[k])) k,
     ];
     var list = [for (final k in kept) _hearted(songs[k])];
     if (list.isEmpty) {
-      _queued.addAll(carried.map((s) => s.id)); // nothing new plays: the queue stays as it was
+      // nothing new plays: the queue stays as it was, and whose it is
       if (songs.isNotEmpty) {
         playerNotices.add(
           !container.read(offlineProvider)
@@ -1193,11 +1386,20 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
       return;
     }
+    // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
+    // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
+    final carried = _songs.isEmpty || !keepQueued ? const <Song>[] : _songs.sublist((_at ?? -1) + 1, _queuedEnd);
+    radioSeed = radio;
+    radioStation = null;
+    _newQueue();
+    playContext = context;
+    playSource = source ?? context?.key;
     if (index >= 0 && index < songs.length) {
       // the copy tapped (a song in the list twice plays from where you tapped it)
       final want = songs[index];
       final at = kept.indexOf(index);
       index = at >= 0 ? at : max(0, list.indexWhere((s) => s.id == want.id));
+      if (list[index].id != want.id) position = null; // that one can't be played
     } else {
       index = 0;
     }
@@ -1207,6 +1409,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _original = list;
       list = [...list]..shuffle();
       index = 0;
+      position = null;
       _shuffleKind = radio == null && smartShufflePreferred ? ShuffleKind.smart : ShuffleKind.on;
     } else {
       _original = null;
@@ -1216,17 +1419,20 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final keep = carried.where((s) => s.id != list[start].id).toList();
     if (keep.isNotEmpty) {
       list = [...list]..insertAll(start + 1, keep);
-      _original?.addAll(keep);
+      _original?.insertAll(_original!.indexWhere((s) => s.id == list[start].id) + 1, keep);
       _queued.addAll(keep.map((s) => s.id));
     }
     _songs
       ..clear()
       ..addAll(list);
+    _placeKnown = _placeKey(list[start].id); // where it starts is what you chose
+    _podActive = null;
     await player.setShuffleModeEnabled(false);
-    final ok = await _load(list, index.clamp(0, list.length - 1));
+    if (list[start].id == _lastSongId) _lastSongId = null; // played again: a new play
+    final ok = await _load(list, start, position: position);
     _broadcastQueue();
     _rebroadcast();
-    if (ok) player.play();
+    if (ok) _start();
     _scheduleSave();
     if (_shuffleKind == ShuffleKind.smart) _smartFill();
     _keepGoing(); // a single song: autoplay lines up what comes after it
@@ -1235,6 +1441,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// A new queue replaces the old one: autoplay songs go with it.
   void _newQueue() {
     _queueGen++;
+    _unknowPlace();
+    _pausedAt = null;
     _queueHistory.clear(); // what you played before isn't what this is about
     _autoplay.clear();
     _queued.clear();
@@ -1244,30 +1452,52 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Load a new queue. If the first song can't be loaded (server down, file gone, unreadable file), start
   /// from the next one that loads. False when none would (nothing should then claim to be playing).
   bool _loading = false; // a queue is being loaded (its errors are handled there)
+  int _loadRun = 0; // goes up with each queue being loaded: an older one leaves the newer alone
 
   Future<bool> _load(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
     _cancelFade(); // a blend into the old queue's next song can't carry on into this one
     _loading = true;
+    final run = ++_loadRun;
+    var ok = false;
     try {
-      return await _loadNow(list, index, position: position, quiet: quiet);
+      return ok = await _loadNow(list, index, position: position, quiet: quiet);
     } finally {
-      _loading = false;
+      if (run == _loadRun) {
+        _loading = false;
+        if (ok) {
+          _keepGoing(); // (not while it was loading)
+          _smartFill();
+        }
+      }
     }
   }
 
   Future<bool> _loadNow(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
-    final offline = container.read(offlineProvider);
+    var offline = container.read(offlineProvider);
+    final edits = _heldEdits, run = _loadRun;
+    // changed while it was being loaded: the player is given the queue as it is now
+    Future<bool> again() => _loadNow(List.of(_songs), _restoredIndex, position: _restoredPosition, quiet: quiet);
     for (var i = index, tries = 0; i < list.length && tries < 6; i++) {
       if (offline && !_onDevice(list[i])) continue; // can't stream it: don't even try
       tries++;
       _restoredIndex = i; // where it is until it's loaded: the player still says song 1, 0:00 (or the old queue's)
       _restoredPosition = i == index ? position ?? Duration.zero : Duration.zero;
+      final began = clock.now();
       try {
-        await player.setAudioSources(
+        final loading = player.setAudioSources(
           list.map(_source).toList(),
           initialIndex: i,
           initialPosition: i == index ? position : null,
         );
+        if (offline || _onDevice(list[i]) || isAudiobookId(list[i].id)) {
+          await loading;
+        } else if (!await _loadedOrGone(loading)) {
+          if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
+          if (edits != _heldEdits) return await again();
+          offline = true;
+          continue;
+        }
+        if (edits != _heldEdits && _songs.isNotEmpty) return await again();
         if (i != index && !quiet) {
           playerNotices.add("Couldn't play \"${list[index].title}\", skipped it");
           if (!offline) _diagnose(list[index]);
@@ -1277,11 +1507,25 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } on PlayerException catch (_) {
         // a file on this device that won't open says nothing about the server
         if (!isLocalFileId(list[i].id)) container.read(serverReachableProvider.notifier).suspect();
+        final late = clock.now().difference(began) > _neverCame;
+        if (late) tries += 2; // (not six times as long)
+        if (!offline && !_onDevice(list[i]) && !isAudiobookId(list[i].id)) {
+          // the server gone, or only this song? The next one would take as long to fail (half a minute on the phone)
+          offline = container.read(offlineProvider) || !await _serverAnswers();
+          if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
+          if (!offline && !late && edits == _heldEdits && _tryConverted(list[i])) {
+            i--; // the same song once more
+            tries--;
+            continue;
+          }
+        }
+        if (edits != _heldEdits && _songs.isNotEmpty) return await again();
       } on PlayerInterruptedException catch (_) {
         return false; // replaced by a newer request
       }
     }
     _loaded = false;
+    player.pause(); // (something else was playing when this queue was picked)
     _restoredIndex = index; // pressing play tries again from here
     _restoredPosition = position ?? Duration.zero;
     if (!offline && index < list.length) _diagnose(list[index]);
@@ -1291,6 +1535,28 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       );
     }
     return false;
+  }
+
+  /// Waits for a song being loaded from the server ([loading]). When that takes long, the server is asked whether it's
+  /// there, and once the app knows that it isn't, the song is given up: false.
+  Future<bool> _loadedOrGone(Future<void> loading) async {
+    final run = _loadRun;
+    final gone = Completer<bool>();
+    final slow = Timer(const Duration(seconds: 5), () => container.read(serverReachableProvider.notifier).suspect());
+    final watch = container.listen(offlineProvider, (_, away) {
+      if (away && !gone.isCompleted) gone.complete(false);
+    });
+    try {
+      final loaded = await Future.any([loading.then((_) => true), gone.future]);
+      if (!loaded && run == _loadRun && _songs.isNotEmpty) {
+        // (else it would go on trying, and could start by itself later)
+        await _quiet(() => player.stop().timeout(const Duration(seconds: 2)));
+      }
+      return loaded;
+    } finally {
+      slow.cancel();
+      watch.close();
+    }
   }
 
   /// Whether the player holds the queue. A restored queue that couldn't load (server away at start-up)
@@ -1305,9 +1571,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// The song you're on: the player's, or the held one ([_held]).
   int? get _at => _held ? _restoredIndex : player.currentIndex;
 
+  int _heldEdits = 0; // goes up with each change to a held queue (one being loaded is then loaded again)
+
   /// A held queue was changed: the player holds none of it (it's loaded from [_songs] on play), so only
   /// the place and what's shown change.
   void _heldChanged() {
+    _heldEdits++;
     _broadcastQueue();
     _rebroadcast();
     final cur = currentSong;
@@ -1334,7 +1603,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       for (var k = _songs.length - 1; k > cur; k--) {
         if (ids.contains(_songs[k].id) && (_autoplay.contains(_songs[k].id) || (queued && _queued.contains(_songs[k].id)))) {
-          _songs.removeAt(k);
+          final gone = _songs.removeAt(k);
+          final o = _original?.indexWhere((s) => s.id == gone.id) ?? -1;
+          if (o >= 0) _original!.removeAt(o);
           if (!held) await player.removeAudioSourceAt(k);
           if (k < at) at--;
         }
@@ -1344,12 +1615,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     _autoplay.removeAll(ids);
     if (queued) _queued.addAll(ids);
-    _original?.addAll(add);
+    _addToOriginal(at, add);
     _songs.insertAll(at, add);
     if (held) return _heldChanged(); // after the held song: its place stays
-    await player.insertAudioSources(at, add.map(_source).toList());
+    await _put(at, add.map(_source).toList());
     _broadcastQueue();
     _scheduleSave();
+  }
+
+  /// Shuffled: songs put into the queue at [at] go into the order to go back to after the same song as there, not at
+  /// its end (shuffle switched off while one of them plays: the album goes on after it).
+  void _addToOriginal(int at, List<Song> add) {
+    final o = _original;
+    if (o == null) return;
+    for (var k = at - 1; k >= 0; k--) {
+      final i = o.indexWhere((s) => s.id == _songs[k].id);
+      if (i >= 0) return o.insertAll(i + 1, add);
+    }
+    o.addAll(add);
   }
 
   /// Add to queue: at the end of Next in queue, so after the songs you added before but ahead of the rest of
@@ -1436,6 +1719,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> clearQueue() async {
     _newQueue();
     _songs.clear();
+    _lastSongId = null; // the same song played next is a new one
     radioStation = null;
     _resetShuffle();
     await player.stop();
@@ -1454,6 +1738,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     if (mediaItem.value?.id == s.id) mediaItem.add(_mediaItem(s));
     _broadcastQueue();
+    _rebroadcast(); // the notification's heart is one of its buttons
   }
 
   Song? get currentSong {
@@ -1482,6 +1767,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     mediaItem.add(item);
     player.play();
+    if (_cast != null) _castCurrent();
   }
 
   /// Queue entries that are downloaded but were set up to stream (queued before the download finished, or
@@ -1497,7 +1783,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (!files.containsKey(s.id) || _onPhone.contains(s.id) || (i == cur && !includeCurrent)) continue;
         final wasPlaying = i == cur && player.playing;
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(s));
+        await _put(i, [_source(s)]);
         if (i == cur) {
           if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
           await player.seek(Duration.zero, index: i);
@@ -1537,7 +1823,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (_onPhone.contains(s.id)) continue; // plays from the phone either way
         final wasPlaying = i == cur && player.playing;
         await player.removeAudioSourceAt(i).timeout(limit);
-        await player.insertAudioSource(i, _source(s)).timeout(limit);
+        await _put(i, [_source(s)]).timeout(limit);
         if (i == cur) await player.seek(pos, index: i).timeout(limit);
         if (wasPlaying) player.play();
       }
@@ -1612,8 +1898,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (dropped()) return;
     cur = player.currentIndex ?? cur; // (the queue may have changed around it)
     if (cur < _songs.length && _songs[cur].id != s.id) return player.seek(Duration.zero, index: cur); // it was taken out
+    final late = _waited > _neverCame;
+    if (!away && !late && at < const Duration(seconds: 5) && _tryConverted(s)) {
+      _rearranging = true;
+      try {
+        await player.removeAudioSourceAt(cur);
+        await _put(cur, [_source(s)]);
+        return await player.seek(Duration.zero, index: cur);
+      } finally {
+        _rearranging = false;
+      }
+    }
     if (!away || _onDevice(s)) {
-      if (++_errors >= 6) {
+      if ((_errors += late ? 3 : 1) >= 6) {
         // it isn't these songs (the server's music drive is gone, say): not through the whole queue
         _errors = 0;
         playerNotices.add("Couldn't play these songs right now");
@@ -1661,15 +1958,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           ? now
           : PodcastEpisode(id: e.id, duration: e.duration, position: mine.position, played: mine.played);
     }
-    await playSongs([e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())]);
-    // (only this episode: when it won't play, what's after it in the queue does, and that has its own place)
-    if (!place.inProgress || currentSong?.id != e.id) return;
-    final at = Duration(milliseconds: place.position);
-    if (_held) {
-      _restoredPosition = at; // nothing loaded: Play tries again, from there
-    } else {
-      await player.seek(at);
+    for (final x in then) {
+      if (x.inProgress) episodePlaceSeen(x.id, x.position);
     }
+    // (loaded at that place: its start isn't heard first, and Play goes there too when it couldn't be loaded)
+    final playing = playSongs(
+      [e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())],
+      position: place.inProgress ? Duration(milliseconds: place.position) : null,
+    );
+    _placeKnown = null; // it's what the page says, which may have been open for long
+    await playing;
   }
 
   int _episodeRun = 0;
@@ -1684,17 +1982,117 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
   }
 
+  // ── Your place, when you've gone on with an episode or a book on another device ──
+  // A place played here goes over the server's only once that one is known: else a queue left on this device for a
+  // day, or an episode that starts in the queue, would put you back everywhere.
+  (String, Future<bool>)? _askingPlace;
+  DateTime? _pausedAt;
+  int _seeks = 0; // goes up with each place you choose yourself
+
+  /// What a place is kept for: the episode, or the whole book when it's one of its files.
+  static String _placeKey(String songId) => bookIdOf(songId) ?? songId;
+
+  void _unknowPlace() => _placeKnown = _podActive = null;
+
+  /// Asks the server for your place in [s] (the song you're on), and goes there when you've gone on with it on another
+  /// device. False while that isn't known: then what's played here stays on this device.
+  Future<bool> _knowPlace(Song s) {
+    final key = _placeKey(s.id);
+    if (_placeKnown == key) return Future.value(true);
+    final asking = _askingPlace;
+    if (asking != null && asking.$1 == key) return asking.$2;
+    final answer = _askPlace(s, key);
+    _askingPlace = (key, answer);
+    return answer.whenComplete(() {
+      if (identical(_askingPlace?.$2, answer)) _askingPlace = null;
+    });
+  }
+
+  Future<bool> _askPlace(Song s, String key) async {
+    final gen = _queueGen, seeks = _seeks, book = isAudiobookId(s.id);
+    final at = _held ? _restoredPosition : player.position;
+    final here = book ? ((bookSecond(s.id, at) ?? 0) * 1000).round() : at.inMilliseconds;
+    final kept = episodePlaces(books: book)[key];
+    int there;
+    bool over;
+    if (book) {
+      final b = await bookNow(s.id);
+      if (b == null) return false;
+      (there, over) = ((b.position * 1000).round(), b.finished);
+    } else {
+      final c = container.read(clientProvider);
+      if (c == null || container.read(offlineProvider)) return false;
+      PodcastEpisode? e;
+      try {
+        e = await c.podcastEpisode(s.id).timeout(const Duration(seconds: 10));
+      } catch (e) {
+        if (nothingKnown(e)) return false; // (else an older server that can't say)
+      }
+      (there, over) = (e?.position ?? 0, e?.played ?? false);
+    }
+    final cur = currentSong;
+    if (cur == null || _placeKey(cur.id) != key || gen != _queueGen) return false; // on to something else meanwhile
+    if (_placeKnown == key) return true;
+    final since = _podSince;
+    final played = _podActive == key && since != null ? clock.now().difference(since) : Duration.zero;
+    if (over) {
+      // heard to its end on another device: it stays so until you're really listening to it again
+      if (played < const Duration(minutes: 1)) return false;
+    } else {
+      // still where this device put it: you went to another place yourself, or heard more here. Else another one moved it
+      final elsewhere = kept != null && kept.sent ? there != kept.position : there > here;
+      if (elsewhere && there > 0 && (there - here).abs() > 10000) {
+        // The server was away when you started: you're in the middle of listening now. Neither jumps, and yours isn't
+        // told while it's behind
+        if (played > const Duration(seconds: 25)) return false;
+        if (seeks == _seeks) {
+          keepEpisodePlace(key, EpisodePlace(there, at: DateTime.now().millisecondsSinceEpoch, sent: true), book: book);
+          await _toPlace(there, book);
+        }
+      }
+    }
+    _placeKnown = key;
+    return true;
+  }
+
+  /// Goes to a place (ms) in the episode or the book you're on.
+  Future<void> _toPlace(int ms, bool book) async {
+    var i = _at ?? 0;
+    var to = Duration(milliseconds: ms);
+    if (book) {
+      final spot = bookSpot(ms / 1000);
+      if (spot == null) return;
+      i = _songs.indexWhere((x) => x.id == spot.$1);
+      if (i < 0) return;
+      to = spot.$2;
+    }
+    if (_held) {
+      _restoredIndex = i;
+      _restoredPosition = to;
+      return _heldChanged();
+    }
+    if (i == player.currentIndex) {
+      await player.seek(to);
+      _castSeek(to);
+    } else {
+      _userMoved(i > (player.currentIndex ?? 0));
+      await player.seek(to, index: i);
+    }
+    await _saveQueue();
+  }
+
   Future<void> _savePodcast() async {
     final s = currentSong;
-    if (s == null || !isPodcastId(s.id) || _podActive != s.id) return; // not played here yet: leave it alone
+    if (s == null || !isPodcastId(s.id) || _podActive != _placeKey(s.id)) return; // not played here yet: leave it alone
+    final now = _podSavedAt = DateTime.now();
+    final known = _placeKnown == _podActive || await _knowPlace(s);
+    if (currentSong?.id != s.id) return; // on to something else, or another part of the book
     if (isAudiobookId(s.id)) {
       // kept on Audiobookshelf, which doesn't need your music server (offline here means that one is away)
-      _podSavedAt = DateTime.now();
-      return saveBookPlace(s.id, player.position);
+      return known ? saveBookPlace(s.id, player.position) : holdBookPlace(s.id, player.position);
     }
     final c = container.read(clientProvider);
     if (c == null) return;
-    final now = _podSavedAt = DateTime.now();
     final pos = player.position.inMilliseconds;
     final len = (player.duration ?? Duration(seconds: s.duration ?? 0)).inMilliseconds;
     final played = len > 0 && pos >= len * 0.95;
@@ -1702,7 +2100,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _podDone = played ? s.id : null;
     final place = EpisodePlace(played ? 0 : pos, played: played, at: now.millisecondsSinceEpoch);
     keepEpisodePlace(s.id, place);
-    if (container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
+    if (!known || container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
     await _sendPlace(c, s.id, place);
   }
 
@@ -1744,7 +2142,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         final mine = episodePlaces()[id];
         if (mine == null || mine.sent) continue; // told meanwhile
         there != null && serverPlaceWins(mine, there.position)
-            ? keepEpisodePlace(id, EpisodePlace(there.position, played: there.played, at: mine.at, sent: true))
+            ? keepEpisodePlace(id, null) // (a queue left at the place here is then behind: _knowPlace)
             : await _sendPlace(c, id, mine);
       }
     } catch (_) {
@@ -1774,7 +2172,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// otherwise, when what you chose is about to run out, autoplay lines up a few songs like the last ones.
   Future<void> _keepGoing() async {
     final i = player.currentIndex;
-    if (_autoFilling || i == null || i >= _songs.length || radioStation != null) return;
+    // (nothing is added to a queue the player is being given: it'd hold those songs twice, or not at all)
+    if (_autoFilling || _loading || i == null || i >= _songs.length || radioStation != null) return;
     if (player.loopMode != LoopMode.off) return; // repeating: the queue never runs out
     if (isPodcastId(_songs[i].id)) return;
     final radio = radioSeed;
@@ -1791,7 +2190,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       final picks = await _nextPicks(radio != null ? 15 : 5, radio: radio);
       // something else started playing meanwhile: these were for the old queue
-      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty) return;
+      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty || _loading) return;
       if (radio == null && !_settings.autoplay) return;
       final have = _songs.map((s) => s.id).toSet();
       final add = picks.where((s) => have.add(s.id)).map(_hearted).toList();
@@ -1805,10 +2204,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final ended = player.processingState == ProcessingState.completed && player.currentIndex == _songs.length - 1;
       final next = _songs.length;
       _songs.addAll(add);
-      await player.addAudioSources(add.map(_source).toList());
+      await _put(null, add.map(_source).toList());
       _broadcastQueue();
       _scheduleSave();
-      if (ended && !_extras.sleepAfterTrack) {
+      if (ended && !_extras.sleepAfterTrack && !_asleep) {
         // the last song finished before these were ready: carry on with them
         await player.seek(Duration.zero, index: next);
         player.play();
@@ -2081,7 +2480,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Switch between off, shuffle and smart shuffle without interrupting the song that's playing.
   Future<void> setShuffleKind(ShuffleKind k) async {
     if (k != ShuffleKind.off) prefs.setBool('smartShuffle', k == ShuffleKind.smart);
-    final i = player.currentIndex;
+    final i = _at;
     if (k == _shuffleKind || _songs.isEmpty || i == null || i >= _songs.length) {
       _shuffleKind = k;
       _rebroadcast();
@@ -2121,6 +2520,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _shuffleKind = k; // shuffle → smart: same order, picks get added
     }
     _rebroadcast();
+    if (_held) return; // nothing is added to a queue the player doesn't hold yet
     if (k == ShuffleKind.smart) {
       _smartNoticeShown = false;
       _smartFill();
@@ -2131,12 +2531,21 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Replace everything around the playing song (index [i]) with [before] and [after]; it keeps playing.
   Future<void> _replaceAround(int i, List<Song> before, List<Song> after) async {
     final cur = _songs[i];
+    if (_held) {
+      _songs
+        ..clear()
+        ..addAll(before.map(_hearted))
+        ..add(cur)
+        ..addAll(after.map(_hearted));
+      _restoredIndex = before.length;
+      return _heldChanged();
+    }
     _rearranging = true;
     try {
       if (i + 1 < _songs.length) await player.removeAudioSourceRange(i + 1, _songs.length);
       if (i > 0) await player.removeAudioSourceRange(0, i);
-      if (before.isNotEmpty) await player.insertAudioSources(0, before.map(_source).toList());
-      if (after.isNotEmpty) await player.addAudioSources(after.map(_source).toList());
+      if (before.isNotEmpty) await _put(0, before.map(_source).toList());
+      if (after.isNotEmpty) await _put(null, after.map(_source).toList());
       _songs
         ..clear()
         ..addAll(before.map(_hearted))
@@ -2154,17 +2563,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Take smart-shuffle picks out of the queue (but not the one playing).
   Future<void> _removePicks() async {
-    final cur = player.currentIndex ?? -1;
+    final held = _held;
+    final cur = _at ?? -1;
     _rearranging = true;
     try {
       for (var k = _songs.length - 1; k >= 0; k--) {
         if (k != cur && _suggested.contains(_songs[k].id)) {
           _songs.removeAt(k);
-          await player.removeAudioSourceAt(k);
+          if (!held) await player.removeAudioSourceAt(k);
+          if (held && k < cur) _restoredIndex--;
         }
       }
     } finally {
       _rearranging = false;
+    }
+    if (held) {
+      _suggested.removeWhere((id) => id != currentSong?.id);
+      _pickPool.clear();
+      return _heldChanged();
     }
     _onIndex(player.currentIndex);
     final now = player.currentIndex;
@@ -2179,7 +2595,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Keeps smart-shuffle picks lined up ahead: one after every three songs of the list.
   Future<void> _smartFill() async {
-    if (_shuffleKind != ShuffleKind.smart || _filling || _songs.isEmpty) return;
+    if (_shuffleKind != ShuffleKind.smart || _filling || _loading || _songs.isEmpty) return;
     final c = container.read(clientProvider);
     if (c == null || container.read(offlineProvider)) {
       if (!_smartNoticeShown) {
@@ -2207,7 +2623,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _filling = true;
     try {
       final picks = await _smartPicks(6);
-      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty) return;
+      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty || _loading) return;
       (i, last) = where(); // the queue may have moved on while fetching
       var pos = last + 1;
       {
@@ -2224,7 +2640,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           _songs.insert(pos, _hearted(p));
           _suggested.add(p.id);
           _usedPicks.add(p.id);
-          await player.insertAudioSource(pos, _source(p));
+          await _put(pos, [_source(p)]);
           pos++;
         }
       }
@@ -2332,6 +2748,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// so only a real change counts.)
   void _onIndex(int? i) {
     if (_rearranging || i == null || i >= _songs.length) return;
+    if (_held && i != _restoredIndex) return; // held elsewhere: the player's place is an older one
     final s = _songs[i];
     if (s.id == _lastSongId) return; // same song, maybe moved by a queue edit: not a new track
     _lastSongId = s.id;
@@ -2358,7 +2775,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     _played(s);
     // the song before ended by itself (not a skip, not a new queue)
-    final ended = was != null && sameQueue && !moved && i > 0 && _songs[i - 1].id == was.id;
+    final before = i > 0 ? i - 1 : (player.loopMode == LoopMode.all ? _songs.length - 1 : null);
+    final ended = was != null && sameQueue && !moved && before != null && _songs[before].id == was.id;
     if (ended) _sinceDj++;
     if (_djFor == s.id) {
       // the DJ's line for this song: said only when the song before ended by itself (not after a skip)
@@ -2370,10 +2788,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _stopDj();
     }
     if (ended && _extras.sleepAfterTrack) {
-      // "sleep after this song": the queue goes on (autoplay), so stop at the start of the next one
-      player.pause();
-      player.seek(Duration.zero);
-      _setExtras(PlayerExtras(speed: _extras.speed));
+      _sleepAtStart(); // the queue goes on (autoplay): stop at the start of the next one
     }
     if (_fadeFrom != null) {
       // on to the song the second player is playing: the main player takes over from it. Anywhere else
@@ -2382,18 +2797,67 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     } else if (_handOffAt != null) {
       _cancelFade(); // moved on again while the main player was taking over: that hand-over is off
     }
+    if (was != null && sameQueue && !_loading && isPodcastId(s.id) && _placeKey(was.id) != _placeKey(s.id)) _resume(s);
     mediaItem.add(_mediaItem(s));
+    _rebroadcast(); // its heart and its skip buttons
     _fetchArt(s);
     _applyReplayGain();
     if (_cast != null) _castCurrent();
-    _listened = Duration.zero;
-    _lastTick = null;
-    _submitted = null;
+    _newPlay();
     _keepGoing();
     _smartFill();
     _scheduleSave();
     _reportSoon();
     _fetchMixInfo(i);
+  }
+
+  /// An episode's (or a book's) turn in the queue, which starts at 0:00: on from where you stopped. (What the server
+  /// says is asked right after: [_knowPlace].)
+  Future<void> _resume(Song s) async {
+    _unknowPlace();
+    final at = _keptPlace(s), gen = _queueGen, seeks = _seeks;
+    if (at <= Duration.zero) return;
+    // (a browser loads each song at its turn, and takes no place meanwhile)
+    while (player.processingState == ProcessingState.loading) {
+      await player.processingStateStream.firstWhere((p) => p != ProcessingState.loading);
+      if (gen != _queueGen || seeks != _seeks || currentSong?.id != s.id) return;
+    }
+    if (at > player.position) await player.seek(at);
+  }
+
+  /// Where you stopped in an episode, as far as it's known here.
+  Duration _keptPlace(Song s) => Duration(milliseconds: episodePlaces()[s.id]?.position ?? 0);
+
+  /// The song ended and starts again by itself: Repeat one, Repeat all with one song, or the same song twice in a row
+  /// in the queue. ([_onIndex] only notices another song.)
+  void _onAgain(PositionDiscontinuity d) {
+    if (d.reason != PositionDiscontinuityReason.autoAdvance || _rearranging || _loading || _held) return;
+    final from = d.previousEvent.currentIndex, to = d.event.currentIndex;
+    if (from == null || to == null || to >= _songs.length || _songs[to].id != _lastSongId) return;
+    // (with Repeat all the computer's player says 0:00 at each song's end, before it's on to the next one)
+    final again = to == from
+        ? player.loopMode == LoopMode.one || (player.loopMode == LoopMode.all && _songs.length == 1)
+        : to == from + 1 && _songs[from].id == _songs[to].id;
+    if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
+    _newPlay();
+    if (_extras.sleepAfterTrack) _sleepAtStart();
+    if (_cast != null) _castCurrent(); // it has ended on the speaker too
+  }
+
+  /// A song starts (the same one again too): how long it's heard, and what's been said about it, begins anew.
+  void _newPlay() {
+    _listened = Duration.zero;
+    _lastTick = null;
+    _submitted = null;
+    _scrobbledNow = null;
+    _playCounted = null;
+  }
+
+  /// "End of this song", and the next one (or the same one again) has just started: stop there.
+  void _sleepAtStart() {
+    player.pause();
+    player.seek(Duration.zero);
+    _setExtras(PlayerExtras(speed: _extras.speed));
   }
 
   // ── Playback reports (exact play / pause / position for other apps, e.g. the Discord status) ──
@@ -2466,7 +2930,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final s = currentSong;
     if (s != null && isPodcastId(s.id)) {
       // podcasts: keep where you are on the server (every 15 s), and mark the episode played near its end
-      if (player.playing) _podActive = s.id;
+      // (the player may still be at the place in the song before, and can't be sent to another one: [_resume])
+      if (_loading || player.processingState == ProcessingState.loading) return;
+      if (player.playing && _podActive != _placeKey(s.id)) {
+        _podActive = _placeKey(s.id);
+        _podSince = clock.now();
+        _podSavedAt = null;
+      }
       if (player.playing && (_podSavedAt == null || now.difference(_podSavedAt!) > const Duration(seconds: 15))) {
         _savePodcast();
       }
@@ -2561,6 +3031,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         'index': i,
         'position': pos,
         'shuffle': _shuffleKind.name,
+        'repeat': player.loopMode.name,
         if (_original != null) 'original': _original!.map((s) => s.id).toList(),
         'suggested': _suggested.toList(),
         'autoplay': _autoplay.toList(),
@@ -2628,6 +3099,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await _networkKnown;
       if (gen != _queueGen || _songs.isNotEmpty) return; // something else plays already
       final j = jsonDecode(raw) as Map<String, dynamic>;
+      final repeat = LoopMode.values.where((m) => m.name == j['repeat']).firstOrNull;
+      if (repeat != null) _quiet(() => player.setLoopMode(repeat));
       final songs = (j['songs'] as List).map((e) => Song.fromJson((e as Map).cast<String, dynamic>())).toList();
       if (songs.isEmpty) return;
       final index = ((j['index'] as num?)?.toInt() ?? 0).clamp(0, songs.length - 1);
@@ -2636,6 +3109,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         // a downloaded book plays from its files here (offline too)
         final kept = container.read(bookDownloadsProvider).kept;
         await reopenBooks([for (final s in songs) s.id], local: {for (final e in kept.entries) e.key: e.value.tracks});
+        if (gen != _queueGen || _songs.isNotEmpty) return; // Audiobookshelf took long: something else plays by now
       }
       final position = Duration(milliseconds: (j['position'] as num?)?.toInt() ?? 0);
       // where it is until it loads (the 5-second save keeps this, not the empty player's 0:00 of song 1)
@@ -2658,8 +3132,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await _load(songs, index, position: position, quiet: true);
       _broadcastQueue();
       _rebroadcast();
+      _pausedAt = clock.now(); // (asked again if you press Play much later)
+      final cur = currentSong;
+      if (gen == _queueGen && !player.playing && cur != null && isPodcastId(cur.id)) unawaited(_knowPlace(cur));
     } catch (_) {
-      _songs.clear();
+      if (gen == _queueGen) _songs.clear();
     } finally {
       _restoring = false;
     }
@@ -2679,6 +3156,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _songs
       ..clear()
       ..addAll(songs);
+    if (songs[idx].id == _lastSongId) _lastSongId = null; // played again: a new play
     await _load(songs, idx, position: Duration(milliseconds: pos));
     _broadcastQueue();
     return true;
@@ -2697,7 +3175,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     );
   }
 
+  bool _asleep = false; // the sleep timer stopped the music, and it hasn't been started again
+
   void _sleepNow() {
+    _asleep = true;
     _sleepTimer?.cancel();
     pause();
     _setExtras(PlayerExtras(speed: _extras.speed));
@@ -2715,8 +3196,25 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       // the place it was held at (not the player's: it holds nothing that loaded)
       final i = _restoredIndex.clamp(0, _songs.length - 1);
       if (!await _load(List.of(_songs), i, position: _restoredPosition)) return;
+    } else if (_asleep && player.processingState == ProcessingState.completed && _songs.isNotEmpty) {
+      // it went to sleep at the queue's end, and a song that has ended doesn't play on: what came after it
+      // meanwhile, else that song again (and autoplay is asked for more)
+      await player.seek(Duration.zero, index: min((player.currentIndex ?? 0) + 1, _songs.length - 1));
+      _keepGoing();
     }
-    await player.play();
+    await _start();
+  }
+
+  /// The player's own play. A browser makes no sound before you've clicked in the page (music sent to it from another
+  /// device): it's paused again then, and that's said. Else it'd only look as if it played, here and on your devices.
+  Future<void> _start() async {
+    try {
+      await player.play();
+    } catch (e) {
+      if (!isWeb || !'$e'.contains('NotAllowedError')) rethrow;
+      player.pause();
+      playerNotices.add("Click Play to hear it: a browser stays silent until you've clicked in the page");
+    }
   }
 
   /// [play], done once the music has begun. (play() itself lasts as long as the music does: one who does things in
@@ -2738,8 +3236,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> seek(Duration position) async {
     if (_fadeFrom != null) _cancelFade();
+    _seeks++;
     await player.seek(position);
-    _cast?.seek(position);
+    _castSeek(position);
     _reportSoon();
   }
 
@@ -2765,9 +3264,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   @override
-  Future<void> skipToNext() {
+  Future<void> skipToNext() async {
     _userMoved(true);
-    return player.seekToNext();
+    final next = player.nextIndex, again = next != null && next == player.currentIndex; // on repeat: from its start
+    await player.seekToNext();
+    if (again) _castSeek(Duration.zero);
   }
 
   void _userMoved(bool forward) {
@@ -2777,8 +3278,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> skipToPrevious() async {
     if (player.position > const Duration(seconds: 4)) {
-      if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
-      return player.seek(Duration.zero);
+      return seek(Duration.zero); // (in the middle of its blend: it plays on by itself)
     }
     _userMoved(false);
     return player.seekToPrevious();
@@ -2790,15 +3290,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (!_loaded) {
       // a queue that couldn't load yet (no server at start-up): it's tried again from the song picked
       _restoredIndex = index;
-      _restoredPosition = Duration.zero;
+      _restoredPosition = _keptPlace(_songs[index]);
       return startPlaying();
     }
     _userMoved(index > (player.currentIndex ?? 0));
     index = await _keepQueuedAhead(index);
     // the playing song picked again in the middle of its blend: it starts again and plays on by itself
     // (any other song is a song change, which ends the blend or takes over from it: _onIndex)
-    if (index == player.currentIndex && _fadeFrom != null) _cancelFade();
+    final again = index == player.currentIndex;
+    if (again && _fadeFrom != null) _cancelFade();
     await player.seek(Duration.zero, index: index);
+    if (again) _castSeek(Duration.zero);
     player.play();
   }
 
@@ -2829,7 +3331,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   @override
   Future<void> setSpeed(double speed) async {
-    await player.setSpeed(speed);
+    _cast == null ? await player.setSpeed(speed) : _castAtSpeed(speed);
     _setExtras(PlayerExtras(sleepAt: _extras.sleepAt, sleepAfterTrack: _extras.sleepAfterTrack, speed: speed));
   }
 
@@ -2847,6 +3349,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
       _ => LoopMode.off,
     });
+    _rebroadcast(); // the buttons show it (the player sends no event for it)
+    _scheduleSave();
     _keepGoing(); // repeat off: the queue can run out again
   }
 
@@ -2868,7 +3372,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   // ── Broadcasting to the notification / UI ──
   void _broadcastQueue() {
-    queue.add(_songs.map(_mediaItem).toList());
+    // (audio_service gets the picture of every song it's given here. In a browser that's a download each, and only
+    // the playing song's is ever shown: mediaItem has it)
+    queue.add([for (final s in _songs) _mediaItem(s, picture: !isWeb)]);
     _fetchAll(); // songs you don't have that just came into the queue: start getting them
   }
 

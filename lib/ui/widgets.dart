@@ -444,8 +444,9 @@ class BigGradient extends StatelessWidget {
   );
 }
 
-/// Builds the right thing for loading / error / data.
-class AsyncView<T> extends StatelessWidget {
+/// Builds the right thing for loading / error / data. Data that is asked for again (a heart changed, the device went
+/// offline) stays up until the new data is here, so a list keeps its place; not another account's, though.
+class AsyncView<T> extends ConsumerStatefulWidget {
   const AsyncView(this.value, this.builder, {super.key, this.onRetry, this.error});
   final AsyncValue<T> value;
   final Widget Function(T data) builder;
@@ -453,26 +454,39 @@ class AsyncView<T> extends StatelessWidget {
   final Widget Function(Object error)? error; // instead of the usual message and Retry
 
   @override
-  Widget build(BuildContext context) => value.when(
-    data: builder,
-    loading: () => const Center(
-      child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()),
-    ),
-    error: (e, _) => error != null ? error!(e) : Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cloud_off_outlined, size: 36, color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(height: 8),
-            Text('$e', textAlign: TextAlign.center),
-            if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Try again')),
-          ],
+  ConsumerState<AsyncView<T>> createState() => _AsyncViewState<T>();
+}
+
+class _AsyncViewState<T> extends ConsumerState<AsyncView<T>> {
+  bool _up = false; // this account's data is on screen
+
+  @override
+  Widget build(BuildContext context) {
+    final AsyncView(:value, :onRetry, :error) = widget;
+    ref.listen(clientProvider.select((c) => (c?.creds.base, c?.creds.username)), (_, _) => setState(() => _up = false));
+    if (!value.isLoading) _up = value.hasValue && !value.hasError;
+    return value.when(
+      skipLoadingOnReload: _up,
+      data: widget.builder,
+      loading: () => const Center(
+        child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()),
+      ),
+      error: (e, _) => error != null ? error(e) : Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off_outlined, size: 36, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              const SizedBox(height: 8),
+              Text('$e', textAlign: TextAlign.center),
+              if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Try again')),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class LookupBadge extends StatelessWidget {
@@ -542,8 +556,10 @@ class SongTile extends ConsumerWidget {
     this.trailing,
     this.playContext,
     this.inPlaylist,
+    this.onOpen,
   });
   final Song song;
+  final VoidCallback? onOpen; // told when the row, or its title's link, is opened (search remembers it)
   final PlayContext? playContext; // the album / playlist this list is, for smart shuffle
   /// The playlist this row is in and where, when it's yours: its menu then has "Remove from this playlist".
   final PlaylistSpot? inPlaylist;
@@ -571,6 +587,7 @@ class SongTile extends ConsumerWidget {
     final VoidCallback? play = !(available || song.isLookup)
         ? null
         : () {
+            onOpen?.call();
             if (queueIndex != null) {
               audioHandler.skipToQueueItem(queueIndex!);
             } else if (song.isLookup && !audioHandler.autoGet) {
@@ -595,7 +612,7 @@ class SongTile extends ConsumerWidget {
       child: LayoutBuilder(
         builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
-                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex, mine: mine)
+                hearted: hearted, progress: progress, onPhone: onPhone, menu: menu, mine: mine, onOpen: onOpen)
             : Padding(
         padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
@@ -643,6 +660,7 @@ class SongTile extends ConsumerWidget {
                         child: NameLink(
                           song.title,
                           to: showTrack ? null : NameLink.albumOf(song), // the album page lists it already
+                          onOpen: onOpen,
                           style: t.bodyLarge?.copyWith(
                             fontWeight: FontWeight.w500,
                             color: current ? cs.primary : (dim ? cs.onSurfaceVariant : cs.onSurface),
@@ -713,7 +731,7 @@ class SongTile extends ConsumerWidget {
                     IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
-                      onPressed: () => showSongMenu(context, ref, song, queueIndex: queueIndex, playlist: inPlaylist),
+                      onPressed: menu,
                     ),
                   ],
                 ),
@@ -735,7 +753,8 @@ class SongTile extends ConsumerWidget {
       onLongPress: menu,
       customSemanticsActions: {
         if (!song.isLookup) CustomSemanticsAction(label: 'Play next'): () => audioHandler.playNext([song]),
-        CustomSemanticsAction(label: hearted ? 'Unlike' : 'Like'): () => toggleStarSong(context, ref, song),
+        if (!isPodcastId(song.id))
+          CustomSemanticsAction(label: hearted ? 'Unlike' : 'Like'): () => toggleStarSong(context, ref, song),
         if (!mine && !offline)
           const CustomSemanticsAction(label: 'Add to my library'): () =>
               addToMyLibrary(context, ref, [song.id], '"${song.title}"'),
@@ -872,8 +891,9 @@ class ArtistCircleCard extends StatelessWidget {
 }
 
 class AlbumCard extends ConsumerWidget {
-  const AlbumCard(this.album, {super.key, this.width, this.showArtist = true, this.showYear = false});
+  const AlbumCard(this.album, {super.key, this.width, this.showArtist = true, this.showYear = false, this.onOpen});
   final Album album;
+  final VoidCallback? onOpen; // told when it's opened or played (search remembers it)
   final double? width; // default: the card size picked in Settings → Appearance
   final bool showArtist, showYear;
 
@@ -896,7 +916,10 @@ class AlbumCard extends ConsumerWidget {
     return SizedBox(
       width: width ?? AppLook.of(context).cardWidth,
       child: Tappable(
-        onTap: () => context.push('/album/${album.id}'),
+        onTap: () {
+          onOpen?.call();
+          context.push('/album/${album.id}');
+        },
         onSecondaryTap: menu,
         onLongPress: menu,
         child: Column(
@@ -919,6 +942,7 @@ class AlbumCard extends ConsumerWidget {
                   Positioned.fill(
                     child: HoverPlay(
                       onPlay: () async {
+                        onOpen?.call();
                         final songs = (await ref.read(repoProvider).album(album.id)).songs;
                         await audioHandler.playSongs(
                           songs,
@@ -935,7 +959,7 @@ class AlbumCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
-            NameLink(album.name, to: album.isLookup ? null : '/album/${album.id}', style: t.titleSmall),
+            NameLink(album.name, to: album.isLookup ? null : '/album/${album.id}', onOpen: onOpen, style: t.titleSmall),
             if (showArtist && isDesktop && album.artistId.isNotEmpty)
               // desktop: the artist is a link of its own
               Row(
@@ -979,6 +1003,14 @@ SliverGridDelegate coverGrid(BuildContext context) {
       ? CoverGrid(maxExtent: look.gridExtent, mainAxisSpacing: 12, crossAxisSpacing: 16, words: words)
       // (16 less: the margins took that much, and a phone keeps the number of cards across it had)
       : CoverGrid(maxExtent: look.gridExtent - 16, mainAxisSpacing: 8, crossAxisSpacing: 12, words: words);
+}
+
+/// The room a [Shelf] leaves under its cards' pictures: [least], and with large text what the gap, [names] names and
+/// [small] smaller lines take (a fixed height cut the last of them off).
+double underCard(BuildContext context, double least, {int names = 1, int small = 1}) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final lines = names * scaler.scale(14) * 20 / 14 + small * scaler.scale(12) * 16 / 12;
+  return math.max(least, 8 + lines + 2);
 }
 
 /// See [coverGrid]. Cards at most [maxExtent] wide, each as tall as its width with [words] under it, and never
@@ -1094,15 +1126,17 @@ class Shelf extends StatefulWidget {
     required this.children,
     this.onMore,
     this.height,
-    this.textHeight = 58,
+    this.textHeight,
     this.subtitle,
+    this.onEnd,
   });
+  final VoidCallback? onEnd; // the row's end is near: there may be more to add to it
   final String title;
   final String? subtitle;
   final List<Widget> children;
   final VoidCallback? onMore;
   final double? height; // default: fits an album card of the chosen size plus [textHeight] for its lines
-  final double textHeight;
+  final double? textHeight; // default: a name and one smaller line
 
   @override
   State<Shelf> createState() => _ShelfState();
@@ -1116,6 +1150,7 @@ class _ShelfState extends State<Shelf> {
   void _ends() {
     if (!_ctl.hasClients) return;
     final p = _ctl.position;
+    if (p.extentAfter < 600) widget.onEnd?.call();
     final back = p.pixels > 1, on = p.pixels < p.maxScrollExtent - 1;
     if (back != _back || on != _on) {
       setState(() {
@@ -1204,7 +1239,10 @@ class _ShelfState extends State<Shelf> {
                 )
               : null,
         ),
-        SizedBox(height: widget.height ?? AppLook.of(context).cardWidth + widget.textHeight, child: list),
+        SizedBox(
+          height: widget.height ?? AppLook.of(context).cardWidth + (widget.textHeight ?? underCard(context, 58)),
+          child: list,
+        ),
       ],
     );
   }
@@ -1483,8 +1521,10 @@ class PlayButtons extends ConsumerWidget {
     this.source,
     this.extra = const [],
     this.leading = const [],
+    this.busy = false,
   });
-  final VoidCallback onPlay, onShuffle;
+  final VoidCallback? onPlay, onShuffle; // null: there's nothing to play, so no buttons for it
+  final bool busy; // the songs are on their way: play turns, and another tap does nothing
   final String? source;
   final List<Widget> extra, leading;
   @override
@@ -1509,26 +1549,47 @@ class PlayButtons extends ConsumerWidget {
               ),
             ),
           ),
-          IconButton(iconSize: 26, tooltip: 'Shuffle', icon: const Icon(Icons.shuffle_rounded), onPressed: onShuffle),
-          const SizedBox(width: 8),
-          SizedBox(
-            width: 56,
-            height: 56,
-            child: FilledButton(
-              style: FilledButton.styleFrom(shape: const CircleBorder(), padding: EdgeInsets.zero),
-              onPressed: !ours
-                  ? onPlay
-                  : playing
-                  ? audioHandler.pause
-                  : audioHandler.play,
-              // named for a screen reader, which otherwise says only "button"
-              child: Icon(
-                ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 32,
-                semanticLabel: ours && playing ? 'Pause' : 'Play',
+          if (onPlay == null)
+            const SizedBox(height: 56)
+          else ...[
+            IconButton(
+              iconSize: 26,
+              tooltip: 'Shuffle',
+              icon: const Icon(Icons.shuffle_rounded),
+              onPressed: busy ? () {} : onShuffle,
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 56,
+              height: 56,
+              child: FilledButton(
+                style: FilledButton.styleFrom(shape: const CircleBorder(), padding: EdgeInsets.zero),
+                onPressed: busy
+                    ? () {}
+                    : !ours
+                    ? onPlay
+                    : playing
+                    ? audioHandler.pause
+                    : audioHandler.play,
+                child: busy
+                    ? SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: Theme.of(context).colorScheme.onPrimary,
+                          semanticsLabel: 'Getting the songs',
+                        ),
+                      )
+                    // named for a screen reader, which otherwise says only "button"
+                    : Icon(
+                        ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        size: 32,
+                        semanticLabel: ours && playing ? 'Pause' : 'Play',
+                      ),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -1796,14 +1857,16 @@ class _WideSongRow extends ConsumerStatefulWidget {
     required this.hearted,
     required this.progress,
     required this.onPhone,
-    required this.queueIndex,
+    required this.menu,
     this.mine = true,
+    this.onOpen,
   });
   final Song song;
   final bool mine; // false: on the server, not in your library
   final bool current, dim, showTrack, showCover, hearted, onPhone;
   final double? progress;
-  final int? queueIndex;
+  final VoidCallback menu; // the row's own menu
+  final VoidCallback? onOpen;
 
   @override
   ConsumerState<_WideSongRow> createState() => _WideSongRowState();
@@ -1849,6 +1912,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                   NameLink(
                     s.title,
                     to: widget.showTrack ? null : NameLink.albumOf(s), // on its album's page already
+                    onOpen: widget.onOpen,
                     style: t.bodyLarge?.copyWith(
                       fontWeight: FontWeight.w500,
                       color: widget.current ? cs.primary : (widget.dim ? cs.onSurfaceVariant : cs.onSurface),
@@ -1893,7 +1957,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                       icon: Icon(Icons.add_rounded, color: cs.onSurfaceVariant),
                       onPressed: () => addToMyLibrary(context, ref, [s.id], '"${s.title}"'),
                     )
-                  : widget.hearted || _hover
+                  : (widget.hearted || _hover) && !isPodcastId(s.id)
                   ? IconButton(
                       tooltip: widget.hearted ? 'Unlike' : 'Like',
                       iconSize: 18,
@@ -1917,7 +1981,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                   : IconButton(
                       tooltip: 'More',
                       icon: Icon(Icons.more_horiz_rounded, color: cs.onSurfaceVariant),
-                      onPressed: () => showSongMenu(context, ref, s, queueIndex: widget.queueIndex),
+                      onPressed: widget.menu,
                     ),
             ),
           ],
@@ -2007,6 +2071,7 @@ class NameLink extends StatefulWidget {
     super.key,
     this.to,
     this.onTap,
+    this.onOpen,
     this.style,
     this.maxLines = 1,
     this.textAlign,
@@ -2015,6 +2080,7 @@ class NameLink extends StatefulWidget {
   final String text;
   final String? to; // a route, e.g. /artist/<id>
   final VoidCallback? onTap; // instead of [to]
+  final VoidCallback? onOpen; // told as well when [to] opens
   final TextStyle? style;
   final int maxLines;
   final TextAlign? textAlign;
@@ -2039,7 +2105,12 @@ class _NameLinkState extends State<NameLink> {
   @override
   Widget build(BuildContext context) {
     final to = widget.to;
-    final go = widget.onTap ?? (to == null ? null : () => context.push(to));
+    final go = widget.onTap ?? (to == null
+        ? null
+        : () {
+            widget.onOpen?.call();
+            context.push(to);
+          });
     final active = go != null && (isDesktop || widget.phoneToo);
     final text = Text(
       widget.text,

@@ -14,8 +14,8 @@ import '../../data/shows.dart';
 import '../../data/library_pins.dart';
 import '../../data/models.dart';
 import '../../data/my_library.dart';
-import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
+import '../../data/subsonic.dart' show SubsonicException, friendlyError;
 import '../../data/radio_browser.dart';
 import '../../core/appearance.dart';
 import '../../core/settings.dart';
@@ -181,6 +181,11 @@ class CollectionHeader extends StatelessWidget {
 }
 
 // ── Album ──
+/// An album or an artist that went while its page was open ("Fix details" put its songs under another name): what was
+/// there stays up, not "not found".
+AsyncValue<T> _stillShown<T>(AsyncValue<T> v) =>
+    v.hasValue && v.error is SubsonicException && (v.error as SubsonicException).code == 70 ? AsyncData(v.requireValue) : v;
+
 class AlbumScreen extends ConsumerStatefulWidget {
   const AlbumScreen({super.key, required this.id});
   final String id;
@@ -193,7 +198,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
   bool _whole = false; // every song of it the server has, not only the ones in your library
   @override
   Widget build(BuildContext context) {
-    final album = _whole ? ref.watch(wholeAlbumProvider(widget.id)) : ref.watch(albumProvider(widget.id));
+    final album = _stillShown(_whole ? ref.watch(wholeAlbumProvider(widget.id)) : ref.watch(albumProvider(widget.id)));
     // an account with its own library (Conductor's encore.library): the album is the songs of it you have
     final ownLibrary = ref.watch(myLibraryProvider).value?.own ?? false;
     final marks = ref.watch(libraryMarksProvider);
@@ -376,16 +381,15 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
       : '$n';
 
   /// Popular songs: the artist's top 10 (Deezer), your own copy when you have it, ⬇ when you don't.
-  List<Widget> _popular(BuildContext context, Artist a, List<Song> topOwn, ArtistExtra extra, List<Song> own) {
-    var list = <Song>[];
-    if (extra.top.isEmpty) {
-      list = topOwn;
-    } else {
-      final mine = {
-        for (final s in [...topOwn, ...own]) normName(s.title): s,
-      };
-      list = [for (final s in extra.top) mine[normName(s.title)] ?? s];
-    }
+  List<Song> _popularSongs(List<Song> topOwn, ArtistExtra extra, List<Song> own) {
+    if (extra.top.isEmpty) return topOwn;
+    final mine = {
+      for (final s in [...topOwn, ...own]) normName(s.title): s,
+    };
+    return [for (final s in extra.top) mine[normName(s.title)] ?? s];
+  }
+
+  List<Widget> _popular(List<Song> list) {
     if (list.isEmpty) return const [];
     final shown = list.take(_allPopular ? 10 : 5).toList();
     final playable = shown.where((s) => !s.isLookup).toList();
@@ -411,18 +415,17 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
   List<Widget> _discography(List<Album> own, List<Album> missing, ArtistExtra extra) {
     Shelf shelf(String title, List<Album> l) => Shelf(
       title: title,
-      textHeight: 72,
+      textHeight: underCard(context, 72),
       children: [for (final al in l) AlbumCard(al, showArtist: false, showYear: true)],
     );
     if (extra.albums.isEmpty) {
       return [if (own.isNotEmpty) shelf('Albums', own), if (missing.isNotEmpty) shelf('Not in your library', missing)];
     }
-    final byName = {for (final al in own) normName(al.name): al};
+    final copies = ownCopies(own, [for (final (al, _) in extra.albums) al]);
     final used = <String>{};
     final groups = <String, List<Album>>{'album': [], 'single': [], 'compile': []};
-    for (final (al, type) in extra.albums) {
-      final k = normName(al.name);
-      final mine = byName[k];
+    for (final (i, (al, type)) in extra.albums.indexed) {
+      final mine = copies[i];
       if (mine != null) used.add(mine.id);
       final g = type == 'ep' || type == 'single' ? 'single' : (type == 'compile' ? 'compile' : 'album');
       groups[g]!.add(mine ?? al);
@@ -435,6 +438,37 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
       if (groups['single']!.isNotEmpty) shelf('Singles and EPs', groups['single']!),
       if (groups['compile']!.isNotEmpty) shelf('Compilations', groups['compile']!),
     ];
+  }
+
+  bool _gathering = false; // Play or Shuffle was pressed and the songs are on their way
+
+  /// Every song of [albums], a few albums at a time, for [play]. One that can't be had is left out; none at all, and a
+  /// message says why.
+  Future<void> _playAll(List<Album> albums, Future<void> Function(List<Song> songs) play) async {
+    if (_gathering) return;
+    final repo = ref.read(repoProvider);
+    setState(() => _gathering = true);
+    try {
+      final songs = <Song>[];
+      Object? why;
+      for (var i = 0; i < albums.length; i += 6) {
+        final some = await Future.wait([
+          for (final al in albums.skip(i).take(6))
+            repo.album(al.id).then((a) => a.songs, onError: (Object e) {
+              why = e;
+              return const <Song>[];
+            }),
+        ]);
+        songs.addAll(some.expand((l) => l).where((s) => !s.isLookup));
+      }
+      if (songs.isEmpty) {
+        if (mounted) toast(context, why == null ? 'Nothing here can be played' : 'Couldn\'t get the songs: ${friendlyError(why!)}');
+        return;
+      }
+      unawaited(play(songs));
+    } finally {
+      if (mounted) setState(() => _gathering = false);
+    }
   }
 
   bool _allShows = false;
@@ -466,7 +500,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
 
   @override
   Widget build(BuildContext context) {
-    final artist = ref.watch(artistProvider(widget.id));
+    final artist = _stillShown(ref.watch(artistProvider(widget.id)));
     final info = ref.watch(artistInfoProvider(widget.id));
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -497,14 +531,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
         final bioText = bio.isNotEmpty ? bio : wiki;
         final fans = extra.fans;
         final t = Theme.of(context).textTheme;
-        Future<List<Song>> allSongs() async {
-          final repo = ref.read(repoProvider);
-          final out = <Song>[];
-          for (final al in own) {
-            out.addAll((await repo.album(al.id)).songs.where((s) => !s.isLookup));
-          }
-          return out;
-        }
+        final popular = _popularSongs(topOwn, extra, ownSongs);
+        final source = 'artist:${a.id}';
+        // an artist you have nothing of: the Popular songs, when songs you don't have are got automatically
+        final auto = ref.watch(settingsProvider.select((s) => s.autoGetSongs)) && audioHandler.autoGet;
+        final hits = own.isNotEmpty ? const <Song>[] : popular.where((s) => auto || !s.isLookup).toList();
+        void play({bool shuffle = false}) => own.isEmpty
+            ? audioHandler.playSongs(hits, shuffle: shuffle, source: source)
+            : _playAll(own, (songs) => audioHandler.playSongs(songs, shuffle: shuffle, source: source));
 
         return ListView(
           // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
@@ -527,9 +561,10 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               ],
             ),
             PlayButtons(
-              source: 'artist:${a.id}',
-              onPlay: () async => audioHandler.playSongs(await allSongs(), source: 'artist:${a.id}'),
-              onShuffle: () async => audioHandler.playSongs(await allSongs(), shuffle: true, source: 'artist:${a.id}'),
+              source: source,
+              busy: _gathering,
+              onPlay: own.isEmpty && hits.isEmpty ? null : play,
+              onShuffle: () => play(shuffle: true),
               leading: [
                 if (!a.isLookup) _FollowButton(a, mbid: info.value?.mbid ?? ''),
                 IconButton(
@@ -546,17 +581,20 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                   icon: const Icon(Icons.share_outlined),
                   onPressed: () => shareLink(context, a.name, () => artistLink(a.id, a.name)),
                 ),
-                IconButton(
-                  tooltip: 'Artist radio',
-                  icon: const Icon(Icons.radio_rounded),
-                  onPressed: () async {
-                    final songs = topOwn.isNotEmpty ? topOwn : (await allSongs());
-                    if (songs.isNotEmpty && context.mounted) openSongRadio(context, songs.first);
-                  },
-                ),
+                if (topOwn.isNotEmpty || own.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Artist radio',
+                    icon: const Icon(Icons.radio_rounded),
+                    // (from their newest album: only its songs are asked for)
+                    onPressed: () => topOwn.isNotEmpty
+                        ? openSongRadio(context, topOwn.first)
+                        : _playAll(own.take(1).toList(), (songs) async {
+                            if (context.mounted) openSongRadio(context, songs.first);
+                          }),
+                  ),
               ],
             ),
-            ..._popular(context, a, topOwn, extra, ownSongs),
+            ..._popular(popular),
             if (bioText.isNotEmpty) ...[
               const SectionTitle('About'),
               Padding(
@@ -591,7 +629,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                               style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                               icon: const Icon(Icons.open_in_new_rounded, size: 16),
                               label: const Text('From Wikipedia: read the whole article'),
-                              onPressed: () => openUrl(wikiUrl).catchError((_) {}),
+                              onPressed: () => openLink(context, wikiUrl),
                             )
                           else
                             Text(
@@ -611,7 +649,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               AsyncData(:final value) when value.isNotEmpty => [
                 Shelf(
                   title: 'Sounds like',
-                  height: 160,
+                  height: 102 + underCard(context, 58, names: 0, small: 2),
                   children: [
                     for (final s in value)
                       ArtistCircleCard(
@@ -634,7 +672,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
             if ((info.value?.similar ?? const []).isNotEmpty)
               Shelf(
                 title: 'Similar artists',
-                height: 160,
+                height: 102 + underCard(context, 58, names: 0, small: 2),
                 children: [
                   for (final s in info.value!.similar)
                     ArtistCircleCard(
@@ -713,7 +751,10 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
   Widget build(BuildContext context) {
     final pl = ref.watch(playlistProvider(widget.id));
     final online = ref.watch(repoProvider).online;
-    final rules = ref.watch(playlistRulesProvider(widget.id)).value; // a smart playlist: rules, not songs
+    // a smart playlist: rules, not songs. ({}: they couldn't be read, but the server says the songs of this playlist
+    // of yours can't be changed by hand)
+    final rules = ref.watch(playlistRulesProvider(widget.id)).value ??
+        (pl.hasValue && pl.value!.readonly && ownPlaylist(ref, pl.value!) ? const <String, dynamic>{} : null);
     ref.watch(linkedPlaylistProvider(widget.id)); // did it come from a link? (for the menu)
     final editable = online && pl.hasValue && canEditPlaylist(ref, pl.value!);
     // Desktop: the playlist's menu sits in the row of buttons under the header, where an album's is (alone in the
@@ -891,62 +932,102 @@ class GenreScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final albums = ref.watch(genreAlbumsProvider(name));
     final songs = ref.watch(genreSongsProvider(name));
-    final list = songs.value ?? const <Song>[];
+    final list = songs.value?.list ?? const <Song>[];
+    final shown = [for (final a in albums.value?.list ?? const <Album>[]) if (!a.isLookup) a];
+    // how many there are in all: only the first ones have been fetched
+    final known = ref.watch(genresProvider).value?.where((g) => g.name == name).firstOrNull;
+    final nAlbums = _total(shown.length, albums.value, known?.albumCount);
+    final nSongs = _total(list.length, songs.value, known?.songCount);
     return Scaffold(
       appBar: AppBar(title: Text(name)),
-      body: LazyListView(
-        count: list.length,
-        itemBuilder: (_, i) => SongTile(list[i], list: list, index: i),
-        header: [
-          PlayButtons(
-            source: 'genre:$name',
-            // what's in it, beside the buttons (the row was empty on the left)
-            leading: [
-              if (_counts(albums.value?.where((a) => !a.isLookup).length, songs.value?.length) case final c?)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    c,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      body: NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n.depth == 0 && n.metrics.extentAfter < 800) ref.read(genreSongsProvider(name).notifier).more();
+          return false;
+        },
+        child: LazyListView(
+          count: list.length,
+          itemBuilder: (_, i) => SongTile(list[i], list: list, index: i),
+          header: [
+            PlayButtons(
+              source: 'genre:$name',
+              // what's in it, beside the buttons (the row was empty on the left)
+              leading: [
+                if (_counts(nAlbums, nSongs) case final c?)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      c,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                ),
-            ],
-            onPlay: () async => audioHandler.playSongs(
-              await ref.read(repoProvider).randomSongs(size: 200, genre: name),
-              source: 'genre:$name',
-            ),
-            onShuffle: () async => audioHandler.playSongs(
-              await ref.read(repoProvider).randomSongs(size: 200, genre: name),
-              shuffle: true,
-              source: 'genre:$name',
-            ),
-          ),
-          albums.when(
-            data: (l) => Shelf(title: 'Albums', children: [for (final a in l.where((a) => !a.isLookup)) AlbumCard(a)]),
-            loading: () => const SizedBox(height: 40),
-            error: (_, _) => const SizedBox.shrink(),
-          ),
-          ...switch (songs) {
-            AsyncData(:final value) => [SectionTitle('Songs (${value.length})')],
-            AsyncError(:final error) => [Padding(padding: const EdgeInsets.all(16), child: Text('$error'))],
-            _ => [
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
+              ],
+              onPlay: () async => audioHandler.playSongs(
+                await ref.read(repoProvider).randomSongs(size: 200, genre: name),
+                source: 'genre:$name',
               ),
-            ],
-          },
-        ],
+              onShuffle: () async => audioHandler.playSongs(
+                await ref.read(repoProvider).randomSongs(size: 200, genre: name),
+                shuffle: true,
+                source: 'genre:$name',
+              ),
+            ),
+            albums.when(
+              data: (_) => Shelf(
+                title: 'Albums',
+                onEnd: () => ref.read(genreAlbumsProvider(name).notifier).more(),
+                children: [for (final a in shown) AlbumCard(a)],
+              ),
+              loading: () => const SizedBox(height: 40),
+              error: (_, _) => const SizedBox.shrink(),
+            ),
+            ...switch (songs) {
+              AsyncData() => [SectionTitle('Songs (${nSongs!.$1}${nSongs.$2 ? '+' : ''})')],
+              AsyncError(:final error) => [Padding(padding: const EdgeInsets.all(16), child: Text('$error'))],
+              _ => [
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+              ],
+            },
+          ],
+          footer: [
+            if (songs.value case GenrePart(whole: false, :final error))
+              error == null
+                  ? const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : ListTile(
+                      title: Text('$error'),
+                      trailing: TextButton(
+                        onPressed: () => ref.read(genreSongsProvider(name).notifier).more(again: true),
+                        child: const Text('Try again'),
+                      ),
+                    ),
+          ],
+        ),
       ),
     );
   }
 }
 
-String? _counts(int? albums, int? songs) {
-  String n(int c, String one) => '$c $one${c == 1 ? '' : 's'}';
-  final parts = [if (albums != null && albums > 0) n(albums, 'album'), if (songs != null && songs > 0) n(songs, 'song')];
+/// How many there are, and whether there are more than that (the server doesn't say how many).
+(int, bool)? _total(int have, GenrePart<Object?>? part, int? known) => part == null
+    ? null
+    : part.whole
+    ? (have, false)
+    : known != null && known >= have
+    ? (known, false)
+    : (have, true);
+
+String? _counts((int, bool)? albums, (int, bool)? songs) {
+  String? n((int, bool)? c, String one) =>
+      c == null || c.$1 == 0 ? null : '${c.$1}${c.$2 ? '+' : ''} $one${c.$1 == 1 ? '' : 's'}';
+  final parts = [?n(albums, 'album'), ?n(songs, 'song')];
   return parts.isEmpty ? null : parts.join(' · ');
 }
 

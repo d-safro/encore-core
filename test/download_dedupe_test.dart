@@ -33,4 +33,32 @@ void main() {
     }
     expect(same(s('Test Song (Radio Edit)', 200), s('Test Song (Radio Edit)', 201)), isTrue);
   });
+
+  test("songs that only share a name aren't the same recording", () {
+    // an Intro on every album, and names with nothing in them
+    for (final (a, b) in [
+      ('Intro', 'Intro'),
+      ('Interlude 2', 'Interlude 2'),
+      ('Untitled', 'Untitled'),
+      ('?', '...'),
+      ('Track 01', 'Track 01'),
+      ('II. Allegro ma non troppo', 'II. Allegro ma non troppo'),
+      ('Test Song (Live)', 'Test Song (Live)'),
+    ]) {
+      expect(same(s(a, 60), s(b, 60)), isFalse, reason: a);
+    }
+    expect(same(s('Test Song', 60, artist: ''), s('Test Song', 60, artist: '')), isFalse);
+    expect(same(s('Introducing the Band', 60), s('Introducing the Band', 60)), isTrue);
+    expect(same(s('1979', 260), s('1979', 260)), isTrue);
+  });
+
+  test("the recording's own code tells where the name doesn't; two places on one album are two songs", () {
+    Song at(String album, int track, {String isrc = '', String title = 'Intro'}) => Song(
+      id: '$album$track', title: title, artist: 'Test Band', albumId: album, track: track, duration: 60, isrc: isrc,
+    );
+    expect(same(at('a', 1, isrc: 'XX1'), at('b', 1, isrc: 'XX1')), isTrue);
+    expect(same(at('a', 1, isrc: 'XX1'), at('b', 1, isrc: 'XX2')), isFalse);
+    expect(same(at('a', 1, title: 'Test Song'), at('a', 9, title: 'Test Song')), isFalse);
+    expect(same(at('a', 1, title: 'Test Song'), at('b', 9, title: 'Test Song')), isTrue);
+  });
 }

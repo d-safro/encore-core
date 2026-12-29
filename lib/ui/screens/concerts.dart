@@ -3,10 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/appearance.dart';
+import '../../core/platform.dart';
 import '../../data/concerts.dart';
 import '../../data/shows.dart';
-import '../../data/updates.dart' show openUrl;
-import '../actions.dart' show toast;
+import '../actions.dart' show openLink, toast;
 import '../widgets.dart';
 import '../sheets.dart';
 
@@ -20,7 +20,7 @@ class ConcertsShelf extends ConsumerWidget {
     return Shelf(
       title: 'Marquee',
       subtitle: c.city.isEmpty ? 'Concerts near you · set your town under Following › Shows' : 'Concerts in ${c.city}, from artists you play',
-      textHeight: 76,
+      textHeight: underCard(context, 76, small: 2),
       onMore: () => context.push('/concerts'),
       children: [for (final (s, _) in c.shows.take(12)) ConcertCard(s)],
     );
@@ -111,7 +111,7 @@ Future<void> showConcertSheet(BuildContext context, Show s) => showAppSheet(
               subtitle: Text(s.source),
               onTap: () {
                 Navigator.pop(ctx);
-                openUrl(s.url);
+                openLink(context, s.url);
               },
             ),
           ListTile(
@@ -121,6 +121,7 @@ Future<void> showConcertSheet(BuildContext context, Show s) => showAppSheet(
               Navigator.pop(ctx);
               try {
                 await addShowToCalendar(s);
+                if (isWeb && context.mounted) toast(context, 'Downloaded. Open the file to add the show to your calendar.');
               } catch (e) {
                 if (context.mounted) toast(context, 'Couldn\'t open your calendar: $e');
               }

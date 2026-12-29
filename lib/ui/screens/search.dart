@@ -142,7 +142,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Matches from the phone's copy of the library, shown at once while the server's answer comes.
   Future<void> _runQuick(String q) async {
     q = q.trim();
-    if (q.length < 2 || ref.read(offlineProvider)) return;
+    if (q.isEmpty || ref.read(offlineProvider)) return;
     try {
       final r = await ref.read(dbProvider).search(q);
       if (!mounted || q != _ctl.text.trim() || _serverShown == q || r.isEmpty) return;
@@ -159,7 +159,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       _query = q;
       _error = null;
     });
-    if (q.length < 2) {
+    if (q.isEmpty) {
       _seq++;
       _safeSetState(() {
         _result = null;
@@ -207,7 +207,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _remember(String q) {
-    if (q.length < 2) return;
+    if (q.isEmpty) return;
     addRecent(RecentItem('query', q, q));
   }
 
@@ -373,6 +373,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
     void remember() => _remember(_query);
+    void rememberSong(Song x) {
+      remember();
+      _rememberSong(x);
+    }
+
     return NotificationListener<ScrollStartNotification>(
       onNotification: (_) {
         FocusScope.of(context).unfocus();
@@ -383,7 +388,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (artists.isNotEmpty)
             Shelf(
               title: 'Artists',
-              height: 160,
+              height: 102 + underCard(context, 58, names: 0, small: 2),
               children: [
                 for (final a in artists)
                   ArtistCircleCard(
@@ -403,13 +408,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             if (firstOther != 0) const SectionTitle('Songs'),
             for (var i = 0; i < songs.length && i < 30; i++) ...[
               if (i == firstOther) const SectionTitle('On the server, not in your library'),
-              GestureDetector(
-                onTapDown: (_) {
-                  remember();
-                  _rememberSong(songs[i]);
-                },
-                child: SongTile(songs[i], list: songs, index: i),
-              ),
+              SongTile(songs[i], list: songs, index: i, onOpen: () => rememberSong(songs[i])),
             ],
           ],
           if (local.isNotEmpty) ...[
@@ -419,12 +418,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (lyrics.isNotEmpty) ...[
             const SectionTitle('In the lyrics'),
             for (var i = 0; i < lyrics.length; i++)
-              GestureDetector(
-                onTapDown: (_) {
-                  remember();
-                  _rememberSong(lyrics[i].item);
-                },
-                child: LyricFindTile(lyrics[i], words: lyricWords, list: lyricSongs, index: i),
+              LyricFindTile(
+                lyrics[i],
+                words: lyricWords,
+                list: lyricSongs,
+                index: i,
+                onOpen: () => rememberSong(lyrics[i].item),
               ),
           ],
           if (albums.isNotEmpty)
@@ -432,12 +431,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               title: 'Albums',
               children: [
                 for (final a in albums)
-                  GestureDetector(
-                    onTapDown: (_) {
+                  AlbumCard(
+                    a,
+                    onOpen: () {
                       remember();
                       addRecent(RecentItem('album', a.id, a.name, subtitle: 'Album · ${a.artist}', cover: a.coverArt));
                     },
-                    child: AlbumCard(a),
                   ),
               ],
             ),
@@ -493,13 +492,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
             for (final x in lookupSongs.take(30))
-              GestureDetector(
-                onTapDown: (_) {
-                  remember();
-                  _rememberSong(x);
-                },
-                child: SongTile(x),
-              ),
+              SongTile(x, onOpen: () => rememberSong(x)),
             if (lookupAlbums.isNotEmpty)
               Shelf(title: 'Albums to get', children: [for (final a in lookupAlbums) AlbumCard(a)]),
           ],
@@ -512,11 +505,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
 /// A song found by its lyrics: the song, and under it the line that has the words (those words stand out).
 class LyricFindTile extends ConsumerWidget {
-  const LyricFindTile(this.find, {super.key, this.words = const [], this.list, this.index});
+  const LyricFindTile(this.find, {super.key, this.words = const [], this.list, this.index, this.onOpen});
   final LyricFind<Song> find;
   final List<String> words; // what was typed, as search compares it (search_text.dart: fold)
   final List<Song>? list;
   final int? index;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -544,6 +538,7 @@ class LyricFindTile extends ConsumerWidget {
       child: InkWell(
         borderRadius: isDesktop ? BorderRadius.circular(8) : null,
         onTap: () {
+          onOpen?.call();
           final l = list != null && list!.contains(song) ? list! : [song];
           audioHandler.playSongs(l, index: index != null && l.length > 1 ? index! : l.indexOf(song));
         },

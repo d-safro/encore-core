@@ -82,6 +82,8 @@ class _SongsToFixScreenState extends ConsumerState<SongsToFixScreen> {
         ..showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+            persist: MediaQuery.accessibleNavigationOf(context), // (a screen reader takes longer to get there)
             content: Text(d.note.isNotEmpty ? d.note : 'Fixed "${d.title}"'),
             action: SnackBarAction(label: 'Undo', onPressed: () => _undo(s.id)),
           ),
@@ -391,6 +393,7 @@ class _FixDetailsScreenState extends ConsumerState<FixDetailsScreen> {
   DetailSuggestions? _suggested;
   Object? _error, _suggestError;
   bool _whole = false, _saving = false, _looking = false;
+  final _filled = <String, (String, String)>{}; // what the last suggestion filled in, and what was there before
   int _asked = 0; // the newest request for suggestions: an older answer is dropped
 
   @override
@@ -417,6 +420,7 @@ class _FixDetailsScreenState extends ConsumerState<FixDetailsScreen> {
 
   void _take(SongDetails d) {
     _d = d;
+    _filled.clear();
     for (final k in detailFields) {
       _fields[k]!.text = d.tags[k] ?? '';
     }
@@ -470,7 +474,13 @@ class _FixDetailsScreenState extends ConsumerState<FixDetailsScreen> {
   }
 
   void _use(DetailSuggestion s) {
+    // what another suggestion filled in goes back first, unless you typed over it
+    for (final MapEntry(key: k, value: (filled, before)) in _filled.entries) {
+      if (_fields[k]!.text == filled) _fields[k]!.text = before;
+    }
+    _filled.clear();
     for (final e in s.fix.entries) {
+      if (_fields[e.key] case final c?) _filled[e.key] = (e.value, c.text);
       _fields[e.key]?.text = e.value;
     }
     toast(context, 'Filled in. Save to keep it.');

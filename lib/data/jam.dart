@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart' show ProcessingState;
 import '../core/settings.dart';
 import '../playback/handler.dart';
 import 'account.dart';
+import 'devices.dart' show deviceId;
 import 'events.dart';
 import 'library.dart';
 import 'local_files.dart' show shareableCover;
@@ -105,7 +106,10 @@ class JamNotifier extends Notifier<JamState> {
     _liveSubs.clear();
     if (live == null) return;
     _liveSubs
-      ..add(live.events.where((e) => e.type == 'jam' || e.type == 'resync').listen((_) => _wake.wake()))
+      ..add(live.events.where((e) => e.type == 'jam' || e.type == 'resync').listen((e) {
+        _wake.wake();
+        if (e.type == 'resync' && _token != null) _pushSoon(); // (as after a failed poll)
+      }))
       ..add(live.healthChanges.listen((_) => _wake.wake()));
     _wake.wake();
   }
@@ -129,7 +133,8 @@ class JamNotifier extends Notifier<JamState> {
     });
     final listen = prefs.getBool('jamListen') ?? true;
     final token = prefs.getString('jamToken'), url = prefs.getString('jamUrl');
-    if (token != null && url != null) {
+    // (in a browser the tabs share what's saved: an Ensemble another tab started is that tab's)
+    if (token != null && url != null && (prefs.getString('jamDevice') ?? deviceId()) == deviceId()) {
       // the app was closed during a Jam: pick it up again (and ask the server whether friends may listen: it
       // may have restarted too)
       Future.microtask(() {
@@ -149,7 +154,7 @@ class JamNotifier extends Notifier<JamState> {
     final listen = state.listen;
     state = JamState(busy: true, listen: listen);
     try {
-      final r = await c.call('jamStart', {'name': _hostName(), 'listen': '$listen'});
+      final r = await c.call('jamStart', {'name': _hostName(), 'listen': '$listen', 'id': deviceId()});
       final j = (r['jam'] as Map).cast<String, dynamic>();
       // (a server from before listening along doesn't say `listen`)
       _begin('${j['token']}', '${j['url']}', listen: listen, canListen: j['listen'] is bool);
@@ -173,11 +178,14 @@ class JamNotifier extends Notifier<JamState> {
     final c = _client, token = _token;
     if (c == null || token == null) return;
     try {
-      final r = await c.call('jamStart', {'name': _hostName(), 'listen': '${state.listen}'});
+      // ([token]: it's about this Ensemble, not a start that would take one back from the device it went on on)
+      final r = await c.call('jamStart', {'name': _hostName(), 'listen': '${state.listen}', 'id': deviceId(), 'token': token});
       final j = (r['jam'] as Map).cast<String, dynamic>();
       if (token != _token || '${j['token']}' != token) return;
       final can = j['listen'] is bool;
       if (can != state.canListen) state = state.copyWith(canListen: can);
+    } on SubsonicException catch (e) {
+      if (e.code == 70 && token == _token) _finish(); // over, or it went on on another of your devices
     } catch (_) {}
     if (token != _token) return;
     _shareChanged();
@@ -218,7 +226,7 @@ class JamNotifier extends Notifier<JamState> {
     _finish();
     if (c != null && token != null) {
       try {
-        await c.call('jamEnd', {'token': token});
+        await c.call('jamEnd', {'token': token, 'id': deviceId()});
       } catch (_) {}
     }
   }
@@ -235,6 +243,7 @@ class JamNotifier extends Notifier<JamState> {
     _said = null;
     prefs.setString('jamToken', token);
     prefs.setString('jamUrl', url);
+    prefs.setString('jamDevice', deviceId());
     state = JamState(active: true, url: url, listen: listen, canListen: canListen);
     final run = ++_run;
     _stopLoops();
@@ -269,6 +278,7 @@ class JamNotifier extends Notifier<JamState> {
     addedBy.clear();
     prefs.remove('jamToken');
     prefs.remove('jamUrl');
+    prefs.remove('jamDevice');
     friendsListening = false;
     _said = null;
     state = JamState(listen: state.listen);
@@ -355,7 +365,7 @@ class JamNotifier extends Notifier<JamState> {
     _said = head;
     try {
       final sent = clock.localNow;
-      final r = await c.call('jamState', {'token': token, 'state': jsonEncode(state_)});
+      final r = await c.call('jamState', {'token': token, 'id': deviceId(), 'state': jsonEncode(state_)});
       // (its answer says the server's time: one more answer for the clock to choose from)
       final at = (r['jam'] as Map?)?['now'];
       if (at is num) clock.add(sent, clock.localNow, at.toInt());
@@ -382,6 +392,7 @@ class JamNotifier extends Notifier<JamState> {
           'jamPoll',
           {
             'token': _token,
+            'id': deviceId(),
             'ack': '$_ack',
             'wait': _live ? '0' : '20',
             // (the wait also ends when the people change: who came, who listens, who fell behind)
@@ -417,7 +428,11 @@ class JamNotifier extends Notifier<JamState> {
       } catch (_) {
         failures++;
       }
-      if (failures > 0) await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+      if (failures > 0) {
+        await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+        // a server that restarted knows of the Ensemble but not what's playing: it's told as soon as it answers
+        if (run == _run) _pushSoon();
+      }
     }
   }
 

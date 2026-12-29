@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../playback/handler.dart';
 import 'account.dart';
 import 'events.dart';
 import 'library.dart';
@@ -254,7 +255,8 @@ final detailProblemsProvider = FutureProvider.autoDispose.family<ProblemList, Pr
 });
 
 /// Goes up each time songs' details changed (here or on another device): what shows them asks again, and this
-/// device's copy of the library follows, a moment later so a run of changes makes one.
+/// device's copy of the library follows, a moment later so a run of changes makes one, and with it the downloads'
+/// and the queue's own copies of their songs.
 class DetailsChanged extends Notifier<int> {
   Timer? _soon;
 
@@ -268,8 +270,24 @@ class DetailsChanged extends Notifier<int> {
     state++;
     _soon?.cancel();
     _soon = Timer(const Duration(seconds: 2), () {
-      if (ref.mounted) unawaited(ref.read(syncProvider.notifier).sync());
+      if (ref.mounted) unawaited(_follow());
     });
+  }
+
+  Future<void> _follow() async {
+    final last = ref.read(syncProvider).last;
+    await ref.read(syncProvider.notifier).syncAgain();
+    if (!ref.mounted || ref.read(syncProvider).last == last) return; // (it didn't work out: nothing new is known)
+    try {
+      final db = ref.read(dbProvider);
+      final ids = [for (final (s, _, _) in await db.downloads()) s.id];
+      await db.refreshDownloads({for (final s in await db.songsByIds(ids)) s.id: s});
+      final queued = {for (final s in audioHandler.songs) s.id: s};
+      for (final s in await db.songsByIds(queued.keys.toList())) {
+        final had = queued[s.id]!;
+        if ((s.title, s.artist, s.album, s.coverArt) != (had.title, had.artist, had.album, had.coverArt)) audioHandler.updateSong(s);
+      }
+    } catch (_) {} // (the library was closed: another account)
   }
 }
 

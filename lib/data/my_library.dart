@@ -6,6 +6,7 @@ import 'account.dart';
 import 'events.dart';
 import 'library.dart';
 import 'models.dart';
+import 'song_details.dart' show detailsChangedProvider;
 import 'subsonic.dart';
 
 /// A library for each account (Conductor's `encore.library`, from 1.11). An account either shares the server's
@@ -144,6 +145,7 @@ final wholeAlbumProvider = FutureProvider.autoDispose.family<Album, String>((ref
   final c = ref.watch(clientProvider);
   if (c == null) throw Exception('Not signed in');
   ref.watch(libraryMarksProvider);
+  ref.listen(detailsChangedProvider, (_, _) => ref.invalidateSelf());
   final a = await c.wholeAlbum(id);
   return Album(
     id: a.id,
@@ -211,7 +213,11 @@ final meProvider = FutureProvider<Person?>((ref) async {
   if (c == null) return null;
   try {
     return await c.me();
-  } catch (_) {
+  } catch (e) {
+    if (nothingKnown(e)) {
+      final again = Timer(const Duration(seconds: 30), ref.invalidateSelf); // no answer: ask again soon
+      ref.onDispose(again.cancel);
+    }
     return null;
   }
 });
@@ -226,7 +232,7 @@ final libraryChangesProvider = Provider<void>((ref) {
     soon?.cancel();
     soon = Timer(const Duration(seconds: 2), () {
       ref.invalidate(myLibraryProvider);
-      unawaited(ref.read(syncProvider.notifier).sync());
+      unawaited(ref.read(syncProvider.notifier).syncAgain());
     });
   });
   ref.onDispose(() {

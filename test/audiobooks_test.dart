@@ -147,7 +147,7 @@ void main() {
     await reopenBooks(['ab-$_id-0']); // the queue the app came back with
     final b = Book.fromItem(_item, _a);
     await listen(_a, b, play: (songs, i, pos) async {}); // tapped on its page before playing the queue
-    expect(closed, [4000]); // the reopened session closed where you were, not at 0
+    expect(closed, [null]); // nothing was played in the reopened session: closed without a place, yours stays
   });
 
   test('after a restart, a downloaded book in the queue plays from its files (no server needed)', () async {

@@ -77,6 +77,15 @@ List<ImportedPlaylist> _spotifyJson(Object? j, String name) {
   return const [];
 }
 
+/// A file name out of a web address ("Bj%C3%B6rk"), read; any other "%" stays as it is ("100% Pure Love").
+String _decoded(String s) => s.replaceAllMapped(RegExp(r'(?:%[0-9a-fA-F]{2})+'), (m) {
+  try {
+    return Uri.decodeComponent(m[0]!);
+  } catch (_) {
+    return m[0]!;
+  }
+});
+
 List<ImportEntry> _m3u(String t) {
   final out = <ImportEntry>[];
   String? info;
@@ -86,7 +95,7 @@ List<ImportEntry> _m3u(String t) {
       final comma = l.indexOf(',');
       info = comma > 0 ? l.substring(comma + 1).trim() : null;
     } else if (l.isNotEmpty && !l.startsWith('#')) {
-      final e = _artistTitle(info ?? _baseName(Uri.decodeFull(l)));
+      final e = _artistTitle(info ?? _decoded(_baseName(l)));
       if (e != null) out.add(e);
       info = null;
     }
@@ -183,7 +192,8 @@ List<List<String>> parseCsv(String t, {String separator = ','}) {
 }
 
 // ── Matching ──
-/// For comparing: lower case, no "(Remastered 2011)" / "- Live" / "feat." parts, letters and digits only.
+/// For comparing: lower case, no "(Remastered 2011)" / "- Live" / "feat." parts, letters and digits only. (Whether it
+/// is the same version is asked apart: [bestMatch].)
 String normTitle(String s) {
   var x = s.toLowerCase();
   x = x.replaceAll(RegExp(r'\s*[\(\[][^\)\]]*(remaster|version|edit|mix|live|mono|stereo|feat|ft\.|deluxe|bonus)[^\)\]]*[\)\]]'), '');
@@ -195,8 +205,77 @@ String normTitle(String s) {
 String normArtist(String s) =>
     s.toLowerCase().replaceFirst(RegExp(r'^the\s+'), '').replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
 
-/// The best song for an entry among search results: same title (and artist, when known); one in your
-/// library before one you don't have (⬇).
+/// What makes a song another recording of it, in the brackets or after the dash of its title (as Conductor has it:
+/// catalog/text.rs). What isn't here is the same recording: "Remastered", "Radio Edit", "Mono", "feat. …".
+final _recordings = {
+  for (final (word, re) in [
+    ('live', r'\blive\b|\bin concert\b|концерт'),
+    ('acoustic', r'acoustic|unplugged|акусти'),
+    ('instrumental', r'\binstrumental|инструментал'),
+    ('karaoke', r'karaoke|караоке'),
+    ('demo', r'\bdemos?\b|(^|[^\p{L}])демо'),
+    ('alternate', r'\balt(ernat(e|ive))?\b|\bouttakes?\b|\btake \d'),
+    ('rehearsal', r'\brehearsal|репетиц'),
+    ('reprise', r'\breprise\b'),
+    ('extended', r'\bextended\b'),
+    ('acapella', r'\ba ?c+ap+el+a\b'),
+    ('orchestral', r'\borchestral\b|\bsymphonic\b'),
+    ('nightcore', r'\bnightcore\b'),
+    ('sped up', r'\bsped[ -]up\b'),
+    ('slowed', r'\bslowed\b'),
+    ('8 bit', r'\b8[ -]?bit\b'),
+    ('re-recorded', r'\bre-?record(ed|ing)\b|\btaylor.?s version\b'),
+  ])
+    word: RegExp(re, unicode: true),
+};
+final _mix = RegExp(r'\b(remix(es)?|rmx|mix)\b|ремикс');
+
+/// Words beside "mix" that don't say whose it is.
+final _mixPlain = RegExp(
+  r'^(remix(es)?|rmx|mix|ремикс|\d.*|the|original|album|single|radio|stereo|mono|main|new|edit|version|extended|anniversary|remaster(ed)?)$',
+);
+
+/// Which recording a title names: the words above, and whose remix it is (empty: doesn't say; null: not a remix).
+(Set<String>, Set<String>?) _recording(String title) {
+  final words = <String>{};
+  Set<String>? remix;
+  for (final m in RegExp(r'[(\[]([^)\]]*)[)\]]|\s[-–]\s+([^(\[]+)').allMatches(title.toLowerCase())) {
+    final s = (m[1] ?? m[2]!).replaceFirst(RegExp(r'\b(feat|ft)\b.*|\bfeaturing\b.*'), '');
+    words.addAll([for (final e in _recordings.entries) if (e.value.hasMatch(s)) e.key]);
+    if (_mix.hasMatch(s)) {
+      final by = {
+        for (final w in s.split(RegExp(r'[^\p{L}\p{N}]+', unicode: true)))
+          if (w.isNotEmpty && !_mixPlain.hasMatch(w)) w,
+      };
+      // ("2009 Mix", "Original Mix": the song itself; "Remix" alone is a remix by someone)
+      if (by.isNotEmpty || (s.contains('remix') && !s.contains(RegExp(r'\d'))) || s.contains('ремикс')) remix = by;
+    }
+  }
+  return (words, remix);
+}
+
+/// Whether [s] is the recording the entry names. A live album's songs are often called just by their names, so its
+/// album counts for "live" too (not a deluxe edition's: it may have both).
+bool _sameRecording(ImportEntry e, Song s) {
+  final (a, byA) = _recording(e.title);
+  final (b, byB) = _recording(s.title);
+  if (a.contains('live') != b.contains('live')) {
+    final plain = a.contains('live') ? s.album : e.album;
+    final same =
+        normTitle(e.album).isNotEmpty &&
+        normTitle(e.album) == normTitle(s.album) &&
+        !RegExp(r'deluxe|expanded|bonus|anniversary|edition', caseSensitive: false).hasMatch('${e.album} ${s.album}');
+    if (same || RegExp(r'^live$|\blive (at|in|from|on)\b|\bin concert\b|\bunplugged\b|концерт').hasMatch(plain.toLowerCase())) {
+      a.add('live');
+      b.add('live');
+    }
+  }
+  final mix = byA == null || byB == null ? byA == byB : byA.containsAll(byB) || byB.containsAll(byA);
+  return mix && a.length == b.length && a.containsAll(b);
+}
+
+/// The best song for an entry among search results: same title (and artist, when known) and not another version of it
+/// (live, a remix, a re-recording…); one in your library before one you don't have (⬇), and one titled just so first.
 Song? bestMatch(ImportEntry e, List<Song> found) {
   final t = normTitle(e.title), a = normArtist(e.artist);
   bool artistOk(Song s) {
@@ -204,18 +283,17 @@ Song? bestMatch(ImportEntry e, List<Song> found) {
     final x = normArtist(s.artist);
     return x.isNotEmpty && (x.contains(a) || a.contains(x));
   }
-  final same = [for (final s in found) if (normTitle(s.title) == t && artistOk(s)) s];
-  if (same.isEmpty) return null;
-  return same.firstWhere((s) => !s.isLookup, orElse: () => same.first);
+  bool titled(Song s) => s.title.trim().toLowerCase() == e.title.trim().toLowerCase();
+  final same = [for (final s in found) if (normTitle(s.title) == t && artistOk(s) && _sameRecording(e, s)) s];
+  final mine = [for (final s in same) if (!s.isLookup) s];
+  final from = mine.isEmpty ? same : mine;
+  return from.where(titled).firstOrNull ?? from.firstOrNull;
 }
 
-/// Look an entry up on your server (its search also finds songs you don't have, through music-lookup).
+/// Look an entry up on your server (its search also finds songs you don't have, through music-lookup). Null: it isn't
+/// there; a question that failed throws.
 Future<Song?> matchEntry(SubsonicClient c, ImportEntry e) async {
-  try {
-    final r = await c.search('${e.artist} ${e.title}'.trim(), artistCount: 0, albumCount: 0, songCount: 15);
-    return bestMatch(e, r.songs) ??
-        (e.artist.isEmpty ? null : bestMatch(e, (await c.search(e.title, artistCount: 0, albumCount: 0, songCount: 25)).songs));
-  } catch (_) {
-    return null;
-  }
+  final r = await c.search('${e.artist} ${e.title}'.trim(), artistCount: 0, albumCount: 0, songCount: 15);
+  return bestMatch(e, r.songs) ??
+      (e.artist.isEmpty ? null : bestMatch(e, (await c.search(e.title, artistCount: 0, albumCount: 0, songCount: 25)).songs));
 }

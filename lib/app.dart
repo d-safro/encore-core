@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/appearance.dart';
+import 'core/browser_back.dart';
 import 'core/platform.dart';
 import 'core/settings.dart';
 import 'data/follows.dart';
@@ -61,6 +62,12 @@ final _rootKey = GlobalKey<NavigatorState>();
 /// Lets code outside a screen (the player) show a snackbar.
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
 
+int _opened = 0;
+
+/// The Library's Podcasts, where the new episodes are. The number tells a Library that's open already, perhaps on
+/// another tab by now, that it was asked again (see [LibraryScreen.asked]).
+void openNewEpisodes(GoRouter router) => router.go('/library?tab=1', extra: ++_opened);
+
 final routerProvider = Provider<GoRouter>((ref) {
   final signedIn = ValueNotifier<bool?>(null);
   ref.listen(
@@ -68,8 +75,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     (_, next) => signedIn.value = next.isLoading ? null : next.value != null,
     fireImmediately: true,
   );
-  return GoRouter(
+  final back = isWeb ? BrowserBack() : null;
+  final router = GoRouter(
     navigatorKey: _rootKey,
+    observers: [?back],
     // debug builds can start on another page (visual checks: ENCORE_START=/settings)
     initialLocation: kDebugMode && isDesktop ? (Platform.environment['ENCORE_START'] ?? '/home') : '/home',
     refreshListenable: signedIn,
@@ -91,8 +100,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/player',
         parentNavigatorKey: _rootKey,
-        pageBuilder: (_, _) => CustomTransitionPage(
+        pageBuilder: (ctx, _) => CustomTransitionPage(
           child: const PlayerScreen(),
+          // (this page slides by itself, not by the theme's way of opening pages, which "Reduce animations" changes)
+          transitionDuration: motion(ctx, const Duration(milliseconds: 300)),
+          reverseTransitionDuration: motion(ctx, const Duration(milliseconds: 300)),
           transitionsBuilder: (_, anim, _, child) => SlideTransition(
             position: Tween(
               begin: const Offset(0, 1),
@@ -137,11 +149,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/library',
             pageBuilder: (_, s) {
-              final tab = int.tryParse(s.uri.queryParameters['tab'] ?? '') ?? 0;
+              final named = int.tryParse(s.uri.queryParameters['tab'] ?? '');
+              final tab = named ?? 0;
               // the desktop's sidebar opens a tab directly: a new tab, a fresh screen
               return NoTransitionPage(
                 key: isDesktop ? ValueKey('library-$tab') : null,
-                child: LibraryScreen(key: isDesktop ? ValueKey('library-$tab') : null, initialTab: tab),
+                child: LibraryScreen(
+                  key: isDesktop ? ValueKey('library-$tab') : null,
+                  initialTab: tab,
+                  asked: named == null ? null : (named, s.extra),
+                ),
               );
             },
           ),
@@ -220,6 +237,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  back?.attach(router);
+  if (back != null) ref.onDispose(back.dispose);
+  return router;
 });
 
 /// Pages inside the window: on the desktop, without a second back arrow (see DesktopPage).
@@ -495,6 +515,8 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
   Future<void> _checkEpisodes() async {
     if (!ref.read(repoProvider).online) return;
     final n = await checkNewEpisodes(p: prefs);
+    // the first time there's something to tell, ask Android for permission to notify
+    if (worthNotifying(prefs)) await askNotificationPermission(prefs);
     announceYearReview(p: prefs);
     ref.read(releasesProvider.notifier).refresh(); // once a day at most; it skips artists checked lately
     final c = ref.read(clientProvider);
@@ -503,8 +525,6 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
       ref.invalidate(podcastsProvider);
       ref.invalidate(newestEpisodesProvider);
     }
-    // the first time someone follows podcasts, ask Android for permission to notify
-    if (prefs.getStringList('podcastSeen')?.isNotEmpty == true) await askNotificationPermission(prefs);
   }
 
   void _openFromNotification(String payload) {
@@ -512,7 +532,7 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
     if (payload.startsWith('podcast:')) {
       router.push('/podcast/${payload.substring(8)}');
     } else if (payload == 'podcasts') {
-      router.go('/library?tab=1');
+      openNewEpisodes(router);
     } else if (payload == 'releases') {
       router.push('/following?tab=1');
     } else if (payload == 'concerts') {

@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
 import 'package:encore_core/data/db.dart';
+import 'package:encore_core/data/devices.dart' show deviceId;
 import 'package:encore_core/data/events.dart';
 import 'package:encore_core/data/jam.dart';
 import 'package:encore_core/data/library.dart';
@@ -42,6 +43,12 @@ int _serverNow() => DateTime.now().millisecondsSinceEpoch + _ahead;
 class _Server {
   /// A server from before listening along: no `listen` in its answers, no jamTime.
   bool old = false;
+
+  /// It doesn't answer (it's restarting).
+  bool down = false;
+
+  /// The Ensemble went on on another device: what this one says about it is refused.
+  bool elsewhere = false;
   List<Map<String, dynamic>> people = [];
   int peopleRev = 0;
 
@@ -68,7 +75,11 @@ class _Server {
   late final client = MockClient((req) async {
     final name = req.url.pathSegments.last.replaceAll('.view', '');
     final q = {...req.url.queryParameters, if (req.method == 'POST') ...req.bodyFields};
+    if (down) throw http.ClientException('Connection refused');
     calls.add((name, q));
+    if (elsewhere && (name != 'jamStart' || q['token'] != null)) {
+      return http.Response(jsonEncode({'subsonic-response': {'status': 'failed', 'error': {'code': 70, 'message': 'This Jam has ended'}}}), 200);
+    }
     switch (name) {
       case 'jamStart':
         return _ok({'token': 'tok', 'url': 'https://music.test/jam/tok', if (!old) 'listen': q['listen'] == 'true', if (!old) 'now': _serverNow()});
@@ -82,6 +93,7 @@ class _Server {
         final rev = peopleRev;
         for (var i = 0; i < 40 && rev == peopleRev && '${q['people'] ?? peopleRev}' == '$peopleRev'; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (down) throw http.ClientException('Connection closed');
         }
         return _ok({'guests': people.length, 'commands': [], if (!old) 'people': people, if (!old) 'peopleRev': peopleRev});
     }
@@ -340,6 +352,59 @@ void main() {
       await a.wait(0.2);
       expect(server.heads.last['playing'], isTrue);
       await a.close();
+    });
+
+    test('a server that restarted is told what plays as soon as it answers', () async {
+      final a = await _App.start(audio, server);
+      await a.play();
+      await a.now(() => a.jam.start());
+      await a.wait(16);
+      server.down = true;
+      await a.wait(5);
+      server.down = false;
+      final n = server.states.length;
+      await a.wait(5); // (nothing changes here meanwhile, and the next one was due only 30 s after the start)
+      expect(server.states.length, greaterThan(n));
+      expect(server.heads.last['playing'], isTrue);
+      await a.close();
+    });
+
+    test('says which device it is on, and is over here once it goes on on another', () async {
+      final a = await _App.start(audio, server);
+      await a.play();
+      await a.now(() => a.jam.start());
+      await a.wait(3);
+      for (final call in ['jamStart', 'jamState', 'jamPoll']) {
+        expect(server.asked(call).map((q) => q['id']).toSet(), {deviceId()}, reason: call);
+      }
+      expect(server.asked('jamStart').single['token'], isNull, reason: 'a start takes it over');
+      server.elsewhere = true;
+      // the switch, before it has heard: this asks about its own Ensemble, and must not take it back
+      await a.now(() => a.jam.setListen(false));
+      await a.wait(1);
+      expect(server.asked('jamStart').last['token'], 'tok');
+      expect((a.state.active, a.state.url), (false, null));
+      expect(prefs.getString('jamToken'), isNull);
+      await a.close();
+    });
+
+    test('one saved by another tab of this browser is that tab\'s: left alone here', () async {
+      await prefs.setString('jamToken', 'tok');
+      await prefs.setString('jamUrl', 'https://music.test/jam/tok');
+      await prefs.setString('jamDevice', 'another-tab');
+      server.elsewhere = true; // (what the server says to a device the Ensemble isn't on)
+      final a = await _App.start(audio, server);
+      await a.now(() => a.state);
+      await a.wait(1);
+      expect(a.state.active, isFalse);
+      expect(server.calls.where((c) => c.$1.startsWith('jam')), isEmpty);
+      expect(prefs.getString('jamToken'), 'tok', reason: 'the tab it is on needs it when it is loaded again');
+      server.elsewhere = false;
+      await a.now(() => a.jam.start()); // (started here, it goes on here)
+      await a.wait(1);
+      expect((a.state.active, prefs.getString('jamDevice')), (true, deviceId()));
+      await a.close();
+      expect(prefs.getString('jamDevice'), isNull);
     });
 
     test('the next song is said when it starts, and songs change without a crossfade meanwhile', () async {

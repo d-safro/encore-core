@@ -1,6 +1,7 @@
 // Your place in a podcast episode: tapped again on a page that stayed open, it goes on where you stopped; what
 // you hear offline is remembered, and told to the server when it's back. The real player (playback/handler.dart)
 // on a pretend sound system and pretend time, with a pretend server that keeps the places.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:encore_core/core/settings.dart';
@@ -42,6 +43,7 @@ void main() {
   late Map<String, (int ms, bool played)> server;
   late List<String> asked; // what the player asked of it
   late bool knowsEpisodes; // it has getPodcastEpisode
+  late bool slow; // it doesn't answer for now
 
   Future<void> wait([num seconds = 0.5]) async {
     for (var left = (seconds * 1000).round(); left >= 0; left -= 50) {
@@ -92,13 +94,15 @@ void main() {
     server = {'pe-1': (0, false), 'pe-2': (0, false)};
     asked = [];
     knowsEpisodes = true;
+    slow = false;
     time = FakeAsync();
     time.run((_) {
       container = ProviderContainer(overrides: [
         clientProvider.overrideWith((ref) => SubsonicClient(
           const Credentials('https://music.test', 'me', 'pw'),
-          httpClient: MockClient((r) async =>
-              container.read(_away) ? throw http.ClientException('no answer') : answer(r)),
+          httpClient: MockClient((r) async => slow
+              ? Completer<http.Response>().future
+              : container.read(_away) ? throw http.ClientException('no answer') : answer(r)),
         )),
         offlineProvider.overrideWith((ref) => ref.watch(_away)),
         onWifiProvider.overrideWithValue(true),
@@ -172,10 +176,11 @@ void main() {
       expect(main().position.inMinutes, 20);
     });
 
-    test('an episode not heard here: the page\'s place, and nothing is asked first', () async {
+    test('an episode not heard here: the page\'s place, without waiting for the server', () async {
+      slow = true;
       await now(() => player.playEpisode(listed('pe-1', at: _min * 10)));
       expect(main().position.inMinutes, 10);
-      expect(asked, isNot(contains('getPodcastEpisode')));
+      expect(audio.heard, 'blend:pe-1');
     });
   });
 

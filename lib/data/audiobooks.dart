@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../playback/episode_places.dart';
 import 'devices.dart' show deviceId;
 import 'models.dart';
 import 'safe_store.dart';
@@ -315,8 +316,10 @@ class AbsClient {
   Future<void> sync(String session, double at, double listened, double duration) =>
       _post('/api/session/$session/sync', {'currentTime': at, 'timeListened': listened, 'duration': duration});
 
-  Future<void> close(String session, double at, double duration) =>
-      _post('/api/session/$session/close', {'currentTime': at, 'duration': duration});
+  /// [at] null: nothing was played in it, and your place stays as Audiobookshelf has it. (A session of a finished book
+  /// says 0, and closing it there would make the book unfinished.)
+  Future<void> close(String session, double? at, double duration) =>
+      _post('/api/session/$session/close', at == null ? const {} : {'currentTime': at, 'duration': duration});
 
   /// A file's address ([play]'s) with the newest token.
   Uri withToken(String url) {
@@ -336,11 +339,13 @@ class _Listening {
   String session;
   final List<BookTrack> tracks;
   Future<bool>? reopening;
-  double lastAt = 0;
+  double? lastAt; // the place last reached here (s), null while nothing was played
+  bool told = true; // Audiobookshelf knows it
   DateTime lastSync = DateTime.now();
 }
 
 _Listening? _now;
+int _opens = 0; // goes up with each book opened or left
 
 /// The client the player's sessions use (tests swap in one with a mocked server).
 AbsClient Function(AbsAccount a) absClientFor = AbsClient.new;
@@ -416,7 +421,6 @@ Future<void> listen(
   }
   _now = c != null && session != null ? _Listening(c, b, session, tracks) : null;
   final (index, pos) = trackAt(tracks, at ?? current);
-  _now?.lastAt = at ?? current;
   await play(bookSongs(b, tracks), index, Duration(milliseconds: (pos * 1000).round()));
 }
 
@@ -437,13 +441,16 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
       if (t.mime.isNotEmpty) _mimes[_trackId(id, i)] = t.mime;
     }
   }
+  final opens = _opens;
   final a = await _kept();
   if (a == null) return;
   _newest ??= a;
   for (final id in ids.take(1)) { // one book at a time is what a queue holds
     final c = absClientFor(a);
     try {
-      final (session, tracks, at) = await c.play(id);
+      final (session, tracks, _) = await c.play(id);
+      final book = await c.book(id);
+      if (opens != _opens) return c.dispose(); // you've opened a book meanwhile: that one's session counts
       final mine = local[id];
       if (mine == null) {
         for (final (i, tr) in tracks.indexed) {
@@ -451,8 +458,7 @@ Future<void> reopenBooks(List<String> songIds, {Map<String, List<BookTrack>> loc
           if (tr.mime.isNotEmpty) _mimes[_trackId(id, i)] = tr.mime;
         }
       }
-      // where you are: closing the session (another book, or this one from its page) saves this as your place
-      _now = _Listening(c, await c.book(id), session, mine ?? tracks)..lastAt = at;
+      _now = _Listening(c, book, session, mine ?? tracks);
     } catch (_) {
       c.dispose();
     }
@@ -469,23 +475,74 @@ Future<void> saveBookPlace(String songId, Duration position) async {
   final listened = now.difference(n.lastSync).inMilliseconds / 1000;
   n.lastSync = now;
   n.lastAt = at;
-  await _sync(n, listened.clamp(0, 60).toDouble());
+  n.told = false;
+  await _sync(n, at, listened.clamp(0, 60).toDouble());
+}
+
+/// The same while Audiobookshelf can't say where you are in the book (no network): it's told once you leave the book, or
+/// once it can say.
+void holdBookPlace(String songId, Duration position) {
+  final at = bookSecond(songId, position);
+  if (at == null) return;
+  _now!
+    ..lastAt = at
+    ..told = false;
+}
+
+/// The time in the book playing (s) that a place in one of its files is, or null when it's not that book.
+double? bookSecond(String songId, Duration position) {
+  final n = _now;
+  if (n == null || !songId.startsWith('ab-${n.book.id}-')) return null;
+  return bookTime(n.tracks, int.tryParse(songId.split('-').last) ?? 0, position.inMilliseconds / 1000);
+}
+
+/// The file (its song's id) and the place in it for a time in the book playing.
+(String, Duration)? bookSpot(double second) {
+  final n = _now;
+  if (n == null) return null;
+  final (i, at) = trackAt(n.tracks, second);
+  return (_trackId(n.book.id, i), Duration(milliseconds: (at * 1000).round()));
+}
+
+/// The book playing as Audiobookshelf has it now, with your place (null: it can't say).
+Future<Book?> bookNow(String songId) async {
+  final n = _now;
+  if (n == null || !songId.startsWith('ab-${n.book.id}-')) return null;
+  try {
+    return await n.client.book(n.book.id);
+  } catch (_) {
+    return null;
+  }
 }
 
 /// A file of the book playing won't play. True: Audiobookshelf had ended the session it was in, and it plays from a
 /// new one now.
 Future<bool> bookMoved(String songId) async {
   final n = _now;
-  return n != null && songId.startsWith('ab-${n.book.id}-') && await _sync(n, 0);
+  if (n == null || !songId.startsWith('ab-${n.book.id}-')) return false;
+  // (it's told the place it has: you may have gone on elsewhere)
+  final at = (await bookNow(songId))?.position ?? n.lastAt;
+  return at != null && await _sync(n, at, 0);
 }
 
-Future<bool> _sync(_Listening n, double listened) async {
+Future<bool> _sync(_Listening n, double at, double listened) async {
   try {
-    await n.client.sync(n.session, n.lastAt, listened, n.book.duration);
+    await n.client.sync(n.session, at, listened, n.book.duration);
+    _known(n, at);
   } on AbsError catch (e) {
     if (e.status == 404) return n.reopening ??= _reopen(n).whenComplete(() => n.reopening = null);
   } catch (_) {}
   return false;
+}
+
+/// Audiobookshelf has [at] as your place: remembered, to see later whether another device moved it.
+void _known(_Listening n, double at) {
+  if (n.lastAt == at) n.told = true;
+  keepEpisodePlace(
+    n.book.id,
+    EpisodePlace((at * 1000).round(), at: DateTime.now().millisecondsSinceEpoch, sent: true),
+    book: true,
+  );
 }
 
 /// Set by the player: the addresses of the book playing changed ([audiobookUrl]).
@@ -495,7 +552,7 @@ Future<void> Function()? onBookAddresses;
 /// for your place and for the addresses of the files in it. True when those changed.
 Future<bool> _reopen(_Listening n) async {
   try {
-    final (session, tracks, _) = await n.client.play(n.book.id);
+    final (session, tracks, there) = await n.client.play(n.book.id);
     n.session = session;
     if (!identical(n, _now)) return false;
     var moved = false;
@@ -505,7 +562,11 @@ Future<bool> _reopen(_Listening n) async {
       _urls[id] = t.url;
       moved = true;
     }
-    await n.client.sync(session, n.lastAt, 0, n.book.duration).catchError((_) {});
+    final at = n.lastAt;
+    // (not over a place further on, from another device)
+    if (at != null && there <= at + 1) {
+      await n.client.sync(session, at, 0, n.book.duration).then((_) => _known(n, at)).catchError((_) {});
+    }
     if (moved) await onBookAddresses?.call();
     return moved;
   } catch (_) {
@@ -516,9 +577,16 @@ Future<bool> _reopen(_Listening n) async {
 Future<void> stopListening() async {
   final n = _now;
   _now = null;
+  _opens++;
   if (n == null) return;
   try {
-    await n.client.close(n.session, n.lastAt, n.book.duration);
+    // your place is there already, unless it couldn't be sent. Sent once more it could go over a newer one: the book
+    // may have been paused here for days, and gone on elsewhere
+    final at = n.told ? null : n.lastAt;
+    final there = at == null ? null : await n.client.book(n.book.id);
+    final further = at != null && there != null && (there.finished || there.position > at);
+    await n.client.close(n.session, further ? null : at, n.book.duration);
+    if (at != null && !further) _known(n, at);
   } catch (_) {}
   n.client.dispose();
 }

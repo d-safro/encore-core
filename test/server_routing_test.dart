@@ -55,6 +55,35 @@ void main() {
     expect(c.read(clientProvider)!.base, 'https://b.test'); // B's main address, not A's home one or nowhere
   });
 
+  test('a home address typed (or saved before) without http:// works', () async {
+    final home = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => home.close(force: true));
+    home.listen((req) {
+      req.response.write('{"subsonic-response":{"status":"ok"}}');
+      req.response.close();
+    });
+    expect(await LocalLinkNotifier.answers(_a, ' 127.0.0.1:${home.port}/ '), isTrue);
+    expect(await LocalLinkNotifier.answers(_a, 'localhost:${home.port}'), isTrue);
+    SharedPreferences.setMockInitialValues({'localAddress': '127.0.0.1:${home.port}'});
+    prefs = await SharedPreferences.getInstance();
+    final c = ProviderContainer(overrides: [accountProvider.overrideWith(_Account.new)]);
+    addTearDown(c.dispose);
+    expect(c.read(localAddressProvider), 'http://127.0.0.1:${home.port}');
+    for (final (typed, kept) in [
+      ('192.168.1.20:4533/', 'http://192.168.1.20:4533'),
+      ('nas:4533', 'http://nas:4533'),
+      ('music.local', 'http://music.local'),
+      ('[fd00::5]:4533', 'http://[fd00::5]:4533'),
+      ('lan-music.example.com:4541', 'https://lan-music.example.com:4541'),
+      ('https://192.168.1.20:4541', 'https://192.168.1.20:4541'),
+      ('http://lan-music.example.com', 'http://lan-music.example.com'),
+      ('', ''),
+    ]) {
+      await c.read(localAddressProvider.notifier).set(typed);
+      expect(c.read(localAddressProvider), kept);
+    }
+  });
+
   test("signing out of the last server forgets its home address, queue and scrobbles", () async {
     SharedPreferences.setMockInitialValues({
       'localAddress': 'http://192.0.2.1:4533',

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
@@ -43,6 +44,17 @@ void main() {
     expect(parsePlaylistFile('x.txt', '   '), isEmpty);
   });
 
+  test('M3U with file names alone: accents, other alphabets and a "%" are fine, web addresses are decoded', () {
+    const m3u = '/music/Beyoncé - Halo.mp3\nD:\\Music\\Кино - Группа крови.mp3\nSomeone - 100% Pure Love.mp3\n'
+        'file:///music/Bj%C3%B6rk%20-%20J%C3%B3ga.mp3\n';
+    expect(parsePlaylistFile('x.m3u', m3u).single.entries.map((e) => e.toString()).toList(), [
+      'Beyoncé - Halo',
+      'Кино - Группа крови',
+      'Someone - 100% Pure Love',
+      'Björk - Jóga',
+    ]);
+  });
+
   test('matching: the same song, yours before one to get, the versions ignored', () {
     expect(normTitle('Sunny Afternoon (Remastered 2004)'), normTitle('Sunny Afternoon'));
     expect(normTitle('Hey Jude - Remastered 2015'), 'heyjude');
@@ -55,6 +67,44 @@ void main() {
     expect(bestMatch(e, [toGet, other])?.id, 'dz-t-1');
     expect(bestMatch(e, [other]), isNull);
     expect(bestMatch(const ImportEntry('Sunny Afternoon', ''), [other])?.id, 's2'); // no artist known: the title
+  });
+
+  test('matching: another version of a song is not that song', () {
+    Song song(String id, String title, {String album = ''}) => Song(
+      id: id,
+      title: title,
+      artist: 'Band',
+      album: album,
+      lookup: id.startsWith('dz-') ? LookupState.available : LookupState.none,
+    );
+    String? found(String title, List<Song> songs, {String album = ''}) =>
+        bestMatch(ImportEntry(title, 'Band', album: album), songs)?.id;
+    final plain = song('s1', 'Love Story');
+    for (final other in ["Love Story (Taylor's Version)", 'Love Story (Live)', 'Love Story - Live', 'Love Story (Remix)', 'Love Story (Acoustic Version)']) {
+      expect(found(other, [plain]), isNull, reason: other);
+      expect(found('Love Story', [song('s2', other)]), isNull, reason: other);
+      expect(found(other, [plain, song('s2', other)]), 's2', reason: other);
+      expect(found('Love Story', [song('s2', other), plain]), 's1', reason: other);
+      expect(found(other, [plain, song('dz-t-1', other)]), 'dz-t-1', reason: 'the right one to get: $other');
+    }
+    expect(found('Blue (Eiffel Remix)', [song('s1', 'Blue (Other Remix)')]), isNull);
+    expect(found('Blue (Eiffel Remix)', [song('s1', 'Blue (Remix)')]), 's1');
+    // the same recording under another name
+    for (final same in ['Love Story (Radio Edit)', 'Love Story - Single Version', 'Love Story (2009 Mix)', 'Love Story (feat. Somebody)', 'Love Story (Mono)']) {
+      expect(found(same, [plain]), 's1', reason: same);
+    }
+    expect(found('Love Story', [song('s2', 'Love Story (Remastered)'), plain]), 's1', reason: 'the very title first');
+    // a live album's songs are often called just by their names
+    expect(found('Love Story - Live', [song('s1', 'Love Story', album: 'Live at Leeds')]), 's1');
+    expect(found('Love Story', [song('s1', 'Love Story (Live)', album: 'One Night')], album: 'One Night'), 's1');
+    expect(found('Love Story', [song('s1', 'Love Story (Live)', album: 'Fearless (Deluxe)')], album: 'Fearless (Deluxe)'), isNull);
+  });
+
+  test('Safari before 16.4 can read every pattern: none looks back (there a list could not be imported at all)', () {
+    expect(bestMatch(ImportEntry('Песня (новое демо)', 'Группа'), [Song(id: 's1', title: 'Песня', artist: 'Группа')]), isNull);
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      expect(f.readAsStringSync(), isNot(matches(r'\(\?<[!=]')), reason: f.path);
+    }
   });
 
   test('asks the server: yours, one to get (⬇ from music-lookup), or not found', () async {

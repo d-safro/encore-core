@@ -307,6 +307,9 @@ class Playlist {
   final String id, name, comment, owner, coverArt;
   final int? songCount, duration;
   final bool public;
+
+  /// The server says its songs can't be changed by hand: a smart playlist, or (Navidrome) someone else's.
+  final bool readonly;
   final List<Song> songs;
   final DateTime? changed;
 
@@ -319,6 +322,7 @@ class Playlist {
     this.songCount,
     this.duration,
     this.public = false,
+    this.readonly = false,
     this.songs = const [],
     this.changed,
   });
@@ -332,6 +336,7 @@ class Playlist {
     songCount: _int(j['songCount']),
     duration: _int(j['duration']),
     public: j['public'] == true,
+    readonly: j['readonly'] == true,
     songs: _list(j['entry']).map(Song.fromJson).toList(),
     changed: j['changed'] != null ? DateTime.tryParse(_str(j['changed'])) : null,
   );

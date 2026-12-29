@@ -27,9 +27,19 @@ Object? jsonFromBytes(List<int> bytes) => _jsonFromBytes.convert(bytes);
 class SubsonicException implements Exception {
   final int code;
   final String message;
-  SubsonicException(this.code, this.message);
+
+  /// The answer's HTTP status: servers mostly say what's wrong with a 200.
+  final int status;
+  SubsonicException(this.code, this.message, {this.status = 200});
   @override
   String toString() => message;
+}
+
+/// Nothing of the server's own: a proxy in front of it (Caddy, Cloudflare) says it doesn't answer. The same to the
+/// app as a server that can't be reached.
+class ServerAway extends SubsonicException {
+  ServerAway(int status) : super(0, 'Server answered $status', status: status);
+  static bool says(int status) => status >= 502 && status <= 504 || status >= 520 && status <= 530;
 }
 
 /// The server itself says the name or password is wrong. (Not: an answer from a proxy in front of it, or "too many
@@ -38,11 +48,45 @@ class LoginRefused extends SubsonicException {
   LoginRefused(String message) : super(40, message);
 }
 
+/// Whether [e] leaves open what the server has: it couldn't be reached, had trouble just then or didn't take the login.
+/// Otherwise it answered: it doesn't have the call, or won't do it for you.
+bool nothingKnown(Object e) {
+  if (e is! SubsonicException) return true;
+  if (const [404, 410, 501].contains(e.status)) return false;
+  return e.code == 0 || e.code >= 40 && e.code < 50;
+}
+
 /// The error in a server's answer.
-SubsonicException _errorOf(Map<String, dynamic> r) {
+SubsonicException _errorOf(Map<String, dynamic> r, {int status = 200}) {
   final e = (r['error'] as Map?)?.cast<String, dynamic>() ?? {};
   final code = (e['code'] as num?)?.toInt() ?? 0, message = (e['message'] ?? 'Request failed').toString();
-  return code == 40 && !message.startsWith('Too many') ? LoginRefused(message) : SubsonicException(code, message);
+  return code == 40 && !message.startsWith('Too many') ? LoginRefused(message) : SubsonicException(code, message, status: status);
+}
+
+/// What an answer that isn't a 200 means: the server's own words when it gave some (Conductor answers 503 with why
+/// while the music drive is off), else the number.
+SubsonicException _notOk(http.Response res) {
+  final status = res.statusCode;
+  if (status == 401 || status == 403) return SubsonicException(40, 'Wrong username or password', status: status);
+  // (404, 410 and 501 are how a server says it doesn't have the call, and are looked for by their number)
+  if (status != 404 && status != 410 && status != 501) {
+    try {
+      final r = (jsonFromBytes(res.bodyBytes) as Map)['subsonic-response'] as Map;
+      if (r['error'] is Map) return _errorOf(r.cast<String, dynamic>(), status: status);
+    } catch (_) {}
+  }
+  return ServerAway.says(status) ? ServerAway(status) : SubsonicException(0, 'Server answered $status', status: status);
+}
+
+/// The error in [body], what came where a file was asked for: servers say with a small JSON text (and HTTP 200) that
+/// there's no song, or that they refuse the login. Null when it isn't one.
+SubsonicException? errorInAnswer(String body) {
+  try {
+    final r = ((jsonDecode(body) as Map)['subsonic-response'] as Map).cast<String, dynamic>();
+    return r['error'] is Map ? _errorOf(r) : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 /// The server can't keep a playlist picture (not Navidrome, an older one, or uploads are turned off).
@@ -163,8 +207,7 @@ class SubsonicClient {
       () => _http.post(u, headers: {'Content-Type': 'application/octet-stream'}, body: bytes),
       timeout,
     );
-    if (res.statusCode == 401 || res.statusCode == 403) throw SubsonicException(40, 'Wrong username or password');
-    if (res.statusCode != 200) throw SubsonicException(0, 'Server answered ${res.statusCode}');
+    if (res.statusCode != 200) throw _notOk(res);
     Map<String, dynamic>? r;
     try {
       final body = jsonDecode(utf8.decode(res.bodyBytes));
@@ -200,10 +243,7 @@ class SubsonicClient {
           : _http.get(u),
       timeout,
     );
-    if (res.statusCode == 401 || res.statusCode == 403) {
-      throw SubsonicException(40, 'Wrong username or password');
-    }
-    if (res.statusCode != 200) throw SubsonicException(0, 'Server answered ${res.statusCode}');
+    if (res.statusCode != 200) throw _notOk(res);
     Map<String, dynamic>? r;
     try {
       final body = jsonFromBytes(res.bodyBytes);
@@ -247,15 +287,16 @@ class SubsonicClient {
 
   /// Conductor's live updates (`encore.events`): the event stream, as it comes. The login goes in a form POST,
   /// not in an address that proxies log, and the stream stays open until it's cancelled. [device]: this
-  /// device's id (its commands come here); [lastEventId]: resume after it. Throws when the server won't open one.
+  /// device's id (its commands come here); [lastEventId]: resume after it. That goes in the form too, not in the
+  /// usual Last-Event-ID header: a browser sends a server on another address only the headers it says it takes, and
+  /// Conductor hasn't always named that one. Throws when the server won't open one.
   Future<Stream<List<int>>> openEvents({String? device, String? lastEventId}) async {
     _notRefused('eventStream');
-    final u = url('eventStream', {'id': device});
+    final u = url('eventStream', {'id': device, 'lastEventId': lastEventId});
     final req = http.Request('POST', u.replace(query: ''))
       ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
       ..headers['Accept'] = 'text/event-stream'
       ..body = u.query;
-    if (lastEventId != null) req.headers['Last-Event-ID'] = lastEventId;
     final http.StreamedResponse res;
     try {
       res = await _http.send(req).timeout(const Duration(seconds: 20));
@@ -294,12 +335,15 @@ class SubsonicClient {
 
   Future<Map<String, dynamic>> ping() => call('ping', const {}, null, const Duration(seconds: 15));
 
-  Future<Set<String>> openSubsonicExtensions() async {
+  Future<Set<String>> openSubsonicExtensions() async => await askExtensions() ?? {};
+
+  /// The same, or null when there was no telling (see [nothingKnown]): to be asked again.
+  Future<Set<String>?> askExtensions() async {
     try {
       final r = await call('getOpenSubsonicExtensions');
       return _l(r['openSubsonicExtensions']).map((e) => e['name'].toString()).toSet();
-    } catch (_) {
-      return {};
+    } catch (e) {
+      return nothingKnown(e) ? null : {};
     }
   }
 
@@ -519,9 +563,12 @@ class SubsonicClient {
       call('savePlayQueue', {'id': ids, 'current': current, 'position': positionMs});
 
   // ── Lyrics ──
-  /// [strict]: a server that can't be reached throws (instead of answering "no lyrics"), so that isn't
-  /// remembered as the song having none.
+  /// [strict]: a server that can't be reached, or can't look just now (the music drive is off), throws (instead of
+  /// answering "no lyrics"), so that isn't remembered as the song having none.
   Future<Lyrics> lyrics(Song s, {bool strict = false}) async {
+    SubsonicException? trouble; // no answer to go by
+    bool isTrouble(SubsonicException e) => e.status >= 500 && e.status != 501;
+    var answered = false;
     try {
       final r = await call('getLyricsBySongId', {'id': s.id});
       final list = _l(_m(r['lyricsList'])['structuredLyrics']);
@@ -529,8 +576,10 @@ class SubsonicClient {
         final synced = list.where((l) => l['synced'] == true);
         return Lyrics.fromStructured(synced.isNotEmpty ? synced.first : list.first);
       }
-    } on SubsonicException catch (_) {
+      answered = true;
+    } on SubsonicException catch (e) {
       // an older server without the call: getLyrics below
+      if (isTrouble(e)) trouble = e;
     } catch (_) {
       if (strict) rethrow;
     }
@@ -538,7 +587,10 @@ class SubsonicClient {
       final r = await call('getLyrics', {'artist': s.artist, 'title': s.title});
       final text = (_m(r['lyrics'])['value'] ?? '').toString();
       if (text.trim().isNotEmpty) return Lyrics.plain(text);
+    } on SubsonicException catch (e) {
+      if (!answered && isTrouble(e)) trouble ??= e;
     } catch (_) {}
+    if (strict && trouble != null) throw trouble;
     return const Lyrics();
   }
 

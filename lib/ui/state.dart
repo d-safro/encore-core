@@ -9,9 +9,11 @@ import '../core/settings.dart';
 import '../data/local_files.dart' show isLocalFileId, localUriFor;
 import '../data/ai.dart';
 import '../data/events.dart' show playlistChangesProvider;
+import '../data/account.dart' show accountProvider;
 import '../data/library.dart';
 import '../data/models.dart';
 import '../data/resync.dart' show resyncsProvider;
+import '../data/song_details.dart' show detailsChangedProvider;
 import '../data/song_lyrics.dart';
 import '../playback/handler.dart';
 
@@ -30,11 +32,13 @@ class PositionData {
 
 final positionProvider = StreamProvider<PositionData>((ref) {
   final p = audioHandler.player;
-  return Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
+  return Rx.combineLatest4<Duration, Duration, Duration?, MediaItem?, PositionData>(
     p.positionStream,
     p.bufferedPositionStream,
     p.durationStream,
-    (pos, buf, dur) => PositionData(pos, buf, dur ?? Duration.zero),
+    audioHandler.mediaItem,
+    // (a browser doesn't know the length of a song that the server is still converting: then the song's own)
+    (pos, buf, dur, item) => PositionData(pos, buf, dur ?? item?.duration ?? Duration.zero),
   );
 });
 
@@ -52,14 +56,19 @@ extension HeartOf on WidgetRef {
 const _short = Duration(minutes: 3), _long = Duration(minutes: 15);
 
 // ── Data for screens (re-fetched when the server / offline state changes) ──
+/// Songs' details were fixed, here or elsewhere: asked for again, with what's on screen left up meanwhile.
+void _followFixes(Ref ref) => ref.listen(detailsChangedProvider, (_, _) => ref.invalidateSelf());
+
 final albumProvider = FutureProvider.autoDispose.family<Album, String>((ref, id) {
   ref.cacheFor(_short);
+  _followFixes(ref);
   ref.watch(resyncsProvider); // "Resync with the server" (resync.dart): every list here is asked for again
   return ref.watch(repoProvider).album(id);
 });
 final artistProvider = FutureProvider.autoDispose.family<Artist, String>(
   (ref, id) {
     ref.cacheFor(_short);
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).artist(id);
   },
@@ -88,6 +97,7 @@ final playlistProvider = FutureProvider.autoDispose.family<Playlist, String>(
   (ref, id) {
     ref.cacheFor(_short);
     ref.watch(playlistChangesProvider.select((c) => c.of(id))); // changed on the server (live updates): again
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).playlist(id);
   },
@@ -118,7 +128,8 @@ Stream<List<T>> _remembered<T>(
   }
   try {
     final fresh = await fetch(repo);
-    unawaited(prefs.setString(k, jsonEncode([for (final x in fresh) enc(x)])));
+    // (not while the device is changing accounts: the settings may be the other one's by now)
+    if (!ref.read(accountProvider.notifier).changing) unawaited(prefs.setString(k, jsonEncode([for (final x in fresh) enc(x)])));
     yield fresh;
   } catch (_) {
     if (!showed) rethrow; // keep showing the saved copy rather than an error
@@ -144,6 +155,7 @@ final playlistsProvider = StreamProvider.autoDispose<List<Playlist>>((ref) {
 });
 final artistsProvider = FutureProvider.autoDispose<List<Artist>>((ref) {
   ref.cacheFor(_long);
+  _followFixes(ref);
   ref.watch(resyncsProvider);
   return ref.watch(repoProvider).artists();
 });
@@ -155,29 +167,111 @@ final genresProvider = FutureProvider.autoDispose<List<Genre>>((ref) {
 final starredProvider = FutureProvider.autoDispose<SearchResult>((ref) {
   ref.cacheFor(_short);
   ref.watch(heartsProvider); // a heart changed anywhere (player, notification, car): fetch the list again
+  _followFixes(ref);
   ref.watch(resyncsProvider);
   return ref.watch(repoProvider).starred();
 });
 final albumListProvider = StreamProvider.autoDispose.family<List<Album>, String>(
   (ref, type) {
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return _remembered(ref, 'albums:$type', (r) => r.albums(type, size: 30), (a) => a.toJson(), Album.fromJson);
   },
 );
-final genreSongsProvider = FutureProvider.autoDispose.family<List<Song>, String>(
-  (ref, g) {
+
+/// What has been fetched of a genre so far: it can have tens of thousands of songs, so they come a page at a time.
+class GenrePart<T> {
+  const GenrePart(this.list, {this.whole = true, this.error});
+  final List<T> list;
+  final bool whole; // there's no more to get
+  final Object? error; // why the last page didn't come
+}
+
+abstract class _GenrePages<T> extends AsyncNotifier<GenrePart<T>> {
+  _GenrePages(this.genre);
+  final String genre;
+  static const _size = 200, _most = 500; // (500 is the most a server gives at once)
+  int _round = 0; // goes up when the list starts over: a page asked for before that isn't added to it
+  int _from = 0; // where the next page starts
+  bool _loading = false;
+  final _ids = <String>{};
+
+  Future<List<T>> _page(Repo repo, int size, int offset);
+  String _id(T x);
+
+  @override
+  Future<GenrePart<T>> build() async {
     ref.cacheFor(_long);
+    _followFixes(ref);
     ref.watch(resyncsProvider);
-    return ref.watch(repoProvider).songsByGenre(g);
-  },
+    final repo = ref.watch(repoProvider);
+    final round = ++_round;
+    _loading = false;
+    // as far as it had been scrolled when it's fetched again (a song's details were changed), so the place is kept
+    final had = _from;
+    var part = GenrePart<T>(const [], whole: false);
+    var from = 0;
+    do {
+      final size = had > _size ? _most : _size;
+      final page = await _page(repo, size, from);
+      if (round != _round) return part; // (started over meanwhile: that one counts)
+      if (from == 0) _ids.clear();
+      from += page.length;
+      part = _with(part.list, page, size);
+    } while (!part.whole && from < had);
+    _from = from;
+    return part;
+  }
+
+  /// (a server that knows no pages gives the same songs again: that's all of them then)
+  GenrePart<T> _with(List<T> list, List<T> page, int size) {
+    final fresh = [for (final x in page) if (_ids.add(_id(x))) x];
+    return GenrePart([...list, ...fresh], whole: page.length < size || fresh.isEmpty);
+  }
+
+  /// The next page. After one that didn't come only when asked [again], not at every turn of the wheel.
+  Future<void> more({bool again = false}) async {
+    final now = state.value;
+    if (_loading || state.isLoading || now == null || now.whole || now.error != null && !again) return;
+    final round = _round;
+    _loading = true;
+    if (now.error != null) state = AsyncData(GenrePart(now.list, whole: false));
+    List<T>? page;
+    Object? error;
+    try {
+      page = await _page(ref.read(repoProvider), _size, _from);
+    } catch (e) {
+      error = e;
+    }
+    if (!ref.mounted || round != _round) return;
+    _loading = false;
+    _from += page?.length ?? 0;
+    state = AsyncData(page == null ? GenrePart(now.list, whole: false, error: error) : _with(now.list, page, _size));
+  }
+}
+
+class GenreSongs extends _GenrePages<Song> {
+  GenreSongs(super.genre);
+  @override
+  Future<List<Song>> _page(Repo repo, int size, int offset) => repo.songsByGenre(genre, size: size, offset: offset);
+  @override
+  String _id(Song x) => x.id;
+}
+
+class GenreAlbums extends _GenrePages<Album> {
+  GenreAlbums(super.genre);
+  @override
+  Future<List<Album>> _page(Repo repo, int size, int offset) =>
+      repo.albums('byGenre', size: size, offset: offset, genre: genre);
+  @override
+  String _id(Album x) => x.id;
+}
+
+final genreSongsProvider = AsyncNotifierProvider.autoDispose.family<GenreSongs, GenrePart<Song>, String>(GenreSongs.new);
+final genreAlbumsProvider = AsyncNotifierProvider.autoDispose.family<GenreAlbums, GenrePart<Album>, String>(
+  GenreAlbums.new,
 );
-final genreAlbumsProvider = FutureProvider.autoDispose.family<List<Album>, String>(
-  (ref, g) {
-    ref.cacheFor(_long);
-    ref.watch(resyncsProvider);
-    return ref.watch(repoProvider).albums('byGenre', size: 200, genre: g);
-  },
-);
+
 /// A song's lyrics: the copy kept on this device for downloads and files on this device (offline, and as the
 /// quick answer online), else looked up (song_lyrics.dart). An old saved copy is refreshed in the background.
 final lyricsProvider = FutureProvider.autoDispose.family<Lyrics, String>((ref, id) async {
@@ -187,6 +281,7 @@ final lyricsProvider = FutureProvider.autoDispose.family<Lyrics, String>((ref, i
     (s) => s.id == id,
     orElse: () => Song(id: id, title: ''),
   );
+  ref.watch(settingsProvider.select((s) => (s.onlineLyrics, s.lyricsSources.join(',')))); // other places to look
   final set = ref.read(settingsProvider);
   final local = isLocalFileId(id);
   var alive = true;

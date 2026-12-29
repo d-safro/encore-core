@@ -52,7 +52,7 @@ Future<Lyrics> songLyrics(Song s, LyricsAsk a, {void Function()? changed, DateTi
   final at = now ?? DateTime.now();
   final store = a._store;
   final pick = pickedLyrics(s.id) ?? '';
-  final saved = a.keep && store != null ? await store.read(a.server, s.id) : null;
+  final saved = a.keep && store != null ? await _saved(store, a.server, s.id) : null;
   if (saved != null && (!a.online || saved.matches(pick, a._sources))) {
     if (a.online && saved.staleAt(at)) {
       unawaited(
@@ -75,7 +75,7 @@ Future<bool?> keepLyrics(Song s, LyricsAsk a, {DateTime? now}) async {
   if (store == null) return false;
   final at = now ?? DateTime.now();
   final pick = pickedLyrics(s.id) ?? '';
-  final saved = await store.read(a.server, s.id);
+  final saved = await _saved(store, a.server, s.id);
   if (saved != null && saved.matches(pick, a._sources) && (!a.online || !saved.staleAt(at))) return false;
   final shown = saved == null ? _shown.remove('${a.server}|${s.id}') : null;
   if (shown != null && shown.matches(pick, a._sources) && !shown.staleAt(at)) {
@@ -84,6 +84,11 @@ Future<bool?> keepLyrics(Song s, LyricsAsk a, {DateTime? now}) async {
   }
   if (!a.online && a.localUri == null) return false;
   return await _lookUpAndKeep(s, a.keep ? a : _withKeep(a), saved, pick, at) == null ? null : true;
+}
+
+Future<SavedLyric?> _saved(SavedLyrics store, String server, String id) async {
+  final l = await store.read(server, id);
+  return l == null || saysInstrumental(l.lyrics) ? null : l;
 }
 
 LyricsAsk _withKeep(LyricsAsk a) => LyricsAsk(
@@ -101,16 +106,23 @@ LyricsAsk _withKeep(LyricsAsk a) => LyricsAsk(
 /// quiet), only checked again later.
 Future<Lyrics?> _lookUpAndKeep(Song s, LyricsAsk a, SavedLyric? saved, String pick, DateTime at) async {
   final Lyrics l;
+  var missed = false;
   try {
-    l = await lookUpLyrics(s, a);
+    l = await lookUpLyrics(s, a, missed: () => missed = true);
   } catch (_) {
     return null;
+  }
+  // A source that has trouble just now may have them (or timed ones): looked up again after a day. (Once: some can
+  // never be reached from where you are.)
+  if (missed && !(saved != null && saved.matches(pick, a._sources))) {
+    at = at.subtract((l.isEmpty ? SavedLyrics.noneAgain : SavedLyrics.foundAgain) - const Duration(days: 1));
   }
   final store = a._store;
   if (!a.keep) _remember('${a.server}|${s.id}', SavedLyric(lyrics: l, at: at, pick: pick, sources: a._sources));
   if (a.keep && store != null) {
     try {
-      if (l.isEmpty && saved != null && !saved.none && saved.pick == pick) {
+      final worse = l.isEmpty || missed && !l.synced && (saved?.lyrics.synced ?? false);
+      if (worse && saved != null && !saved.none && saved.pick == pick) {
         await store.write(a.server, s.id, saved.copy(at: at));
         return saved.lyrics;
       }
@@ -144,11 +156,11 @@ void _remember(String key, SavedLyric l) {
 
 bool _same(Lyrics a, Lyrics b) => jsonEncode(lyricsToJson(a)) == jsonEncode(lyricsToJson(b));
 
-/// Looks [s]'s lyrics up now, with nothing saved. Throws when the server can't be reached.
-Future<Lyrics> lookUpLyrics(Song s, LyricsAsk a) async {
+/// Looks [s]'s lyrics up now, with nothing saved. Throws when the server can't be reached. [missed]: see [onlineLyrics].
+Future<Lyrics> lookUpLyrics(Song s, LyricsAsk a, {void Function()? missed}) async {
   final picked = pickedLyrics(s.id); // chosen by hand: wins over the file's and the server's
   if (picked != null && a.online) {
-    final p = await loadCandidate(picked);
+    final p = await loadCandidate(picked, missed: missed);
     if (!p.isEmpty) return p;
   }
   final local = a.localUri;
@@ -156,12 +168,21 @@ Future<Lyrics> lookUpLyrics(Song s, LyricsAsk a) async {
     // a file on this device: the server doesn't know it
     final l = await localFileLyrics(local);
     if (!l.isEmpty) return l;
-    return a.online && a.sources.isNotEmpty ? onlineLyrics(s, a.sources, strict: true) : const Lyrics();
+    return a.online && a.sources.isNotEmpty ? onlineLyrics(s, a.sources, strict: true, missed: missed) : const Lyrics();
   }
   final c = a.client;
   if (c == null || !a.online) throw const SocketException('no server');
-  final l = await c.lyrics(s, strict: true);
-  if (l.isEmpty && a.sources.isNotEmpty) return onlineLyrics(s, a.sources, strict: true);
+  Lyrics l;
+  try {
+    l = await c.lyrics(s, strict: true);
+  } on SubsonicException {
+    // the server can't look just now (the music drive is off): the online ones meanwhile
+    l = a.sources.isEmpty ? const Lyrics() : await onlineLyrics(s, a.sources, strict: true, missed: missed);
+    if (l.isEmpty) rethrow;
+    missed?.call();
+    return l;
+  }
+  if (l.isEmpty && a.sources.isNotEmpty) return onlineLyrics(s, a.sources, strict: true, missed: missed);
   return l;
 }
 

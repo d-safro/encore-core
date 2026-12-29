@@ -33,8 +33,12 @@ const _sortTypes = {
 };
 
 class LibraryScreen extends ConsumerWidget {
-  const LibraryScreen({super.key, this.initialTab = 0});
+  const LibraryScreen({super.key, this.initialTab = 0, this.asked});
   final int initialTab;
+
+  /// The tab the address names and which time it was asked for. A new one is gone to also when the Library is open
+  /// already; without one (the bar at the bottom) it stays on the tab it's on.
+  final (int, Object?)? asked;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -64,20 +68,48 @@ class LibraryScreen extends ConsumerWidget {
             child: Padding(padding: EdgeInsets.only(bottom: 8), child: _Tabs()),
           ),
         ),
-        body: const TabBarView(
-          children: [
-            _PlaylistsTab(),
-            PodcastsTab(),
-            AlbumsTab(),
-            _ArtistsTab(),
-            _SongsTab(),
-            _FavouritesTab(),
-            _GenresTab(),
-          ],
+        body: _GoToTab(
+          asked,
+          child: const TabBarView(
+            children: [
+              _PlaylistsTab(),
+              PodcastsTab(),
+              AlbumsTab(),
+              _ArtistsTab(),
+              _SongsTab(),
+              _FavouritesTab(),
+              _GenresTab(),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+/// See [LibraryScreen.asked].
+class _GoToTab extends StatefulWidget {
+  const _GoToTab(this.asked, {required this.child});
+  final (int, Object?)? asked;
+  final Widget child;
+  @override
+  State<_GoToTab> createState() => _GoToTabState();
+}
+
+class _GoToTabState extends State<_GoToTab> {
+  @override
+  void didUpdateWidget(_GoToTab old) {
+    super.didUpdateWidget(old);
+    final to = widget.asked;
+    if (to == null || to == old.asked) return;
+    // (not while the page is being built: the tabs hear of it at once)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) DefaultTabController.of(context).index = to.$1.clamp(0, 6);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _Tabs extends StatelessWidget {
@@ -122,7 +154,9 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
   }
 
   final _albums = <Album>[];
+  int _from = 0; // where the next page starts
   bool _loading = false, _done = false;
+  bool _bare = false; // there are no albums at all (not only none in this order)
   String? _error;
   final _scroll = ScrollController();
 
@@ -132,6 +166,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     super.dispose();
   }
 
+  bool get _playedOnly => _type == 'recent' || _type == 'frequent';
   String get _type => widget.fixedType ?? _sortTypes[ref.read(settingsProvider).albumSort]!.$1;
 
   @override
@@ -143,10 +178,26 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _more());
   }
 
+  /// Once a page is in, or the window has another size: another page where what's there leaves nothing to scroll (a
+  /// very large window). Not after an error, which would be asked for over and over.
+  void _fill() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _error == null && _scroll.hasClients && _scroll.position.extentAfter < 600) _more();
+  });
+
+  void _sort(AlbumSort by) {
+    ref.read(settingsProvider.notifier).update({'albumSort': by.name});
+    _reset();
+  }
+
+  int _asked = 0; // goes up when the list starts over: a page asked for before that isn't added to it
+
   Future<void> _reset() async {
+    _asked++;
     _safeSetState(() {
       _albums.clear();
+      _from = 0;
       _done = false;
+      _loading = false;
       _error = null;
     });
     await _more();
@@ -154,20 +205,30 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
 
   Future<void> _more() async {
     if (_loading || _done) return;
+    final asked = _asked;
     _safeSetState(() => _loading = true);
     try {
       final repo = ref.read(repoProvider);
       final page = _type == 'starred'
           ? (await repo.starred()).albums
-          : await repo.albums(_type, size: 60, offset: _albums.length);
+          : await repo.albums(_type, size: 60, offset: _from);
+      // nothing played: or is there nothing to play?
+      final bare = page.isEmpty && _from == 0 && _playedOnly && (await repo.albums('alphabeticalByName', size: 1)).isEmpty;
+      if (asked != _asked) return;
       _safeSetState(() {
+        _error = null;
+        _bare = bare;
+        _from += page.length;
         _albums.addAll(page.where((a) => !a.isLookup));
         _done = page.length < 60 || _type == 'starred' || _type == 'random' && _albums.length >= 240;
       });
     } catch (e) {
-      _safeSetState(() => _error = '$e');
+      if (asked == _asked) _safeSetState(() => _error = '$e');
     } finally {
-      if (mounted) _safeSetState(() => _loading = false);
+      if (asked == _asked) {
+        _safeSetState(() => _loading = false);
+        _fill();
+      }
     }
   }
 
@@ -197,10 +258,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
                     for (final e in _sortTypes.entries)
                       MenuItemButton(
                         leadingIcon: Icon(e.key == sort ? Icons.check : null),
-                        onPressed: () {
-                          ref.read(settingsProvider.notifier).update({'albumSort': e.key.name});
-                          _reset();
-                        },
+                        onPressed: () => _sort(e.key),
                         child: Text(e.value.$2),
                       ),
                   ],
@@ -219,7 +277,10 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     }
     return RefreshIndicator(
       onRefresh: _reset,
-      child: CustomScrollView(
+      child: NotificationListener<ScrollMetricsNotification>(onNotification: (_) {
+        _fill();
+        return false;
+      }, child: CustomScrollView(
         controller: _scroll,
         slivers: [
           if (header != null) SliverToBoxAdapter(child: header),
@@ -268,17 +329,39 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
           if (!_loading && _done && _albums.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: EmptyState(
-                Icons.album_outlined,
-                _type == 'starred' ? 'No liked albums yet' : 'No albums yet',
-                hint: _type == 'starred'
-                    ? 'Like an album and it shows up here.'
-                    : 'They show up here once your server has scanned your music.',
-              ),
+              child: switch (_type) {
+                'starred' => const EmptyState(
+                  Icons.album_outlined,
+                  'No liked albums yet',
+                  hint: 'Like an album and it shows up here.',
+                ),
+                // these two have only what this account has played (offline, the downloaded ones stand in for them)
+                'recent' || 'frequent' when !_bare && ref.watch(repoProvider).online => EmptyState(
+                  Icons.album_outlined,
+                  'Nothing played yet',
+                  hint: 'Albums show up here once you\'ve played something from them.',
+                  action: widget.fixedType != null
+                      ? null
+                      : FilledButton.tonal(
+                          onPressed: () => _sort(AlbumSort.alphabetical),
+                          child: const Text('Show all albums'),
+                        ),
+                ),
+                'recent' when !ref.watch(repoProvider).online => EmptyState(
+                  Icons.album_outlined,
+                  'No downloaded albums yet',
+                  hint: 'You\'re offline. The albums you have songs downloaded from show up here.',
+                ),
+                _ => const EmptyState(
+                  Icons.album_outlined,
+                  'No albums yet',
+                  hint: 'They show up here once your server has scanned your music.',
+                ),
+              },
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ],
-      ),
+      )),
     );
   }
 }

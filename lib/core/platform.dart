@@ -31,6 +31,10 @@ class Capabilities {
     this.localFiles = true,
     this.homeAddress = true,
     this.updates = true,
+    this.deviceSound = true,
+    this.notifications = true,
+    this.recording = true,
+    this.homeWidget = true,
   });
 
   /// Keeping songs, episodes and books on the device, and so offline mode.
@@ -48,6 +52,19 @@ class Capabilities {
   /// Looking for a newer version and installing it. (A web page is whatever the server serves.)
   final bool updates;
 
+  /// The device's own volume and where it plays, and what's done to the sound: equalizer, pitch, skipping silence.
+  /// (A page only sets how fast and how loud its own songs play.)
+  final bool deviceSound;
+
+  /// Telling you about something while you're elsewhere.
+  final bool notifications;
+
+  /// Recording what's playing, to find out which song it is.
+  final bool recording;
+
+  /// A widget on the home screen.
+  final bool homeWidget;
+
   static const everything = Capabilities();
   static const browser = Capabilities(
     downloads: false,
@@ -55,6 +72,10 @@ class Capabilities {
     localFiles: false,
     homeAddress: false,
     updates: false,
+    deviceSound: false,
+    notifications: false,
+    recording: false,
+    homeWidget: false,
   );
 }
 

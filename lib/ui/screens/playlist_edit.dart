@@ -395,7 +395,8 @@ class PlaylistEditScreen extends ConsumerStatefulWidget {
   const PlaylistEditScreen({super.key, required this.playlist, this.rules, this.addFirst = false});
   final Playlist playlist;
 
-  /// A smart playlist's rules: then the screen has Edit rules in place of the songs.
+  /// A smart playlist's rules: then the screen has Edit rules in place of the songs. Empty when they couldn't be read:
+  /// then there's no Edit rules either (saving would replace the real ones).
   final Map<String, dynamic>? rules;
   final bool addFirst;
   @override
@@ -412,6 +413,7 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
   late final int _waiting = _p.songs.where(_pending).length;
   bool _saving = false, _leaving = false;
 
+  late Map<String, dynamic>? _rulesNow = widget.rules; // as last saved: they can be opened again from here
   bool get _smart => widget.rules != null;
 
   bool get _songsChanged {
@@ -473,6 +475,7 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
           songCount: _p.songCount,
           duration: _p.duration,
           public: _public,
+          readonly: _p.readonly,
           songs: _p.songs,
           changed: _p.changed,
         );
@@ -536,6 +539,8 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
         SnackBar(
           content: Text('Took out "${s.title}". Save to keep it that way.'),
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          persist: MediaQuery.accessibleNavigationOf(context),
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () {
@@ -552,9 +557,10 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
   });
 
   Future<void> _rules() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: _p.id, name: _name.text.trim(), rules: widget.rules)),
+    final saved = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(builder: (_) => SmartPlaylistScreen(id: _p.id, name: _name.text.trim(), rules: _rulesNow)),
     );
+    if (saved != null) _rulesNow = saved;
     // the rules screen saves the name with the rules: start from what the server has now
     final c = ref.read(clientProvider);
     if (c == null || !mounted) return;
@@ -629,14 +635,20 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
         const SizedBox(height: 8),
         Text('This playlist fills itself from its rules.', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.tonalIcon(
-            onPressed: _rules,
-            icon: const Icon(Icons.tune_rounded),
-            label: const Text('Edit rules'),
+        if (widget.rules!.isEmpty)
+          Text(
+            "They couldn't be read from your server just now, so they can't be changed here.",
+            style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+          )
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              onPressed: _rules,
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Edit rules'),
+            ),
           ),
-        ),
       ] else ...[
         const SizedBox(height: 8),
         Row(

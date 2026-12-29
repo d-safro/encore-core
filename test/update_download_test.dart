@@ -80,4 +80,28 @@ void main() {
     await expectLater(done, throwsA(isA<http.ClientException>()));
     expect(left(), isEmpty);
   });
+
+  group('a connection that goes dead in the middle, without an error:', () {
+    // (the first piece comes, then nothing)
+    http.Client dead() => MockClient.streaming((req, _) async => http.StreamedResponse(
+          req.url.path.endsWith('SHA256SUMS.txt')
+              ? Stream.value(utf8.encode('${sha256.convert(body)}  ${u.apkName}\n'))
+              : (StreamController<List<int>>()..add(body.sublist(0, 8192))).stream,
+          200,
+          contentLength: body.length,
+        ));
+
+    test('closing the update screen still stops the download', () async {
+      var closed = false;
+      final done = http.runWithClient(() => downloadUpdate(u, (p) => closed = true, cancelled: () => closed), dead);
+      await expectLater(done.timeout(const Duration(seconds: 5)), throwsA(isA<UpdateDownloadCancelled>()));
+      expect(left(), isEmpty);
+    });
+
+    test('it ends by itself, and says so', () async {
+      final done = http.runWithClient(() => downloadUpdate(u, (_) {}, quiet: const Duration(milliseconds: 200)), dead);
+      await expectLater(done.timeout(const Duration(seconds: 5)), throwsA('nothing more arrived'));
+      expect(left(), isEmpty);
+    });
+  });
 }

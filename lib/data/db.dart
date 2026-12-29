@@ -473,8 +473,21 @@ class LibraryDb {
   Future<List<Song>> starredSongs() async =>
       _songs(await db.query('songs', where: 'starred > 0', orderBy: 'starred, artist_lc, pos'));
 
-  Future<List<Song>> songsByGenre(String genre) async =>
-      _songs(await db.query('songs', where: 'genre = ?', whereArgs: [genre], orderBy: 'artist_lc, album_lc, track'));
+  Future<List<Song>> songsByGenre(String genre, {int limit = 100000, int offset = 0}) async => _songs(
+    await db.query(
+      'songs',
+      where: 'genre = ?',
+      whereArgs: [genre],
+      orderBy: 'artist_lc, album_lc, track, id',
+      limit: limit,
+      offset: offset,
+    ),
+  );
+
+  Future<Map<String, int>> genreSongCounts() async => {
+    for (final r in await db.rawQuery("SELECT genre, COUNT(*) AS n FROM songs WHERE genre != '' GROUP BY genre"))
+      r['genre'] as String: r['n'] as int,
+  };
 
   /// Your liked albums, in the server's order (see [replaceLibrary]).
   Future<List<Album>> starredAlbums() async =>
@@ -562,6 +575,13 @@ class LibraryDb {
   }, conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<void> removeDownload(String songId) => db.delete('downloads', where: 'song_id = ?', whereArgs: [songId]);
+  Future<void> removeDownloads(Iterable<String> songIds) async {
+    final b = db.batch();
+    for (final id in songIds) {
+      b.delete('downloads', where: 'song_id = ?', whereArgs: [id]);
+    }
+    await b.commit(noResult: true);
+  }
 
   /// Whether the library file [file] lists any downloads. (Can't tell, e.g. a damaged file: true.)
   static Future<bool> hasDownloads(String file) async {

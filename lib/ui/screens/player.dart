@@ -890,9 +890,10 @@ Future<void> showSleepTimer(BuildContext context, WidgetRef ref) async {
   );
 }
 
-/// Sound panel: output device, system volume, boost, speed and pitch, equalizer, ReplayGain, mono/balance.
+/// Sound panel: output device, system volume, boost, speed and pitch, equalizer, ReplayGain, mono/balance. In a
+/// browser what a page can set: the speed and ReplayGain.
 Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
-  var (vol, maxVol) = await AudioDevice.volume();
+  var (vol, maxVol) = can.deviceSound ? await AudioDevice.volume() : (0, 1);
   var output = await AudioDevice.output();
   if (!context.mounted) return;
   final noPitch = desktopEffectMissing('pitch'), noSkipSilence = desktopEffectMissing('skipSilence');
@@ -936,7 +937,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                           }, color: cs.primary),
                           title: Text(output.$1),
                           subtitle: const Text('Playing on'),
-                          trailing: FilledButton.tonal(
+                          trailing: !can.deviceSound ? null : FilledButton.tonal(
                             onPressed: () async {
                               if (isDesktop) {
                                 final id = await pickOutputDevice(ctx);
@@ -955,8 +956,8 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                         ),
                       ),
                     ),
-                    label('Volume'),
-                    Row(
+                    if (can.deviceSound) label('Volume'),
+                    if (can.deviceSound) Row(
                       children: [
                         const SizedBox(width: 12),
                         const Icon(Icons.volume_down_rounded),
@@ -977,15 +978,15 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     ),
                     label('Speed  ${s.speed.toStringAsFixed(2)}×'),
                     Slider(value: s.speed, min: 0.5, max: 2.0, divisions: 30, onChanged: (v) => n.update({'speed': v})),
-                    label('Pitch  ${s.pitch.toStringAsFixed(2)}×'),
-                    Slider(
+                    if (can.deviceSound) label('Pitch  ${s.pitch.toStringAsFixed(2)}×'),
+                    if (can.deviceSound) Slider(
                       value: s.pitch,
                       min: 0.5,
                       max: 2.0,
                       divisions: 30,
                       onChanged: noPitch != null ? null : (v) => n.update({'pitch': v}),
                     ),
-                    if (noPitch != null)
+                    if (can.deviceSound && noPitch != null)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                         child: Text(noPitch, style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
@@ -996,7 +997,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                         spacing: 8,
                         children: [
                           ActionChip(
-                            label: const Text('Reset speed & pitch'),
+                            label: Text(can.deviceSound ? 'Reset speed & pitch' : 'Reset speed'),
                             onPressed: () => n.update({'speed': 1.0, 'pitch': 1.0}),
                           ),
                         ],
@@ -1004,7 +1005,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                     ),
                     const SizedBox(height: 8),
                     const Divider(),
-                    ListTile(
+                    if (can.deviceSound) ListTile(
                       leading: const Icon(Icons.equalizer_rounded),
                       title: const Text('Equalizer'),
                       subtitle: Text(s.eqEnabled ? 'On' : 'Off'),
@@ -1022,14 +1023,14 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                       onChanged: (v) =>
                           n.update({'replayGain': v ? ReplayGainMode.auto.name : ReplayGainMode.off.name}),
                     ),
-                    SwitchListTile(
+                    if (can.deviceSound) SwitchListTile(
                       secondary: const Icon(Icons.fast_forward_rounded),
                       title: const Text('Skip silence'),
                       subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
                       value: s.skipSilence && noSkipSilence == null,
                       onChanged: noSkipSilence != null ? null : (v) => n.update({'skipSilence': v}),
                     ),
-                    ListTile(
+                    if (can.deviceSound) ListTile(
                       leading: const Icon(Icons.surround_sound_rounded),
                       title: Text(isDesktop ? 'Sound settings' : 'Mono audio and left/right balance'),
                       subtitle: Text(isDesktop
@@ -1038,7 +1039,7 @@ Future<void> showSoundPanel(BuildContext context, WidgetRef ref) async {
                       trailing: const Icon(Icons.open_in_new_rounded, size: 18),
                       onTap: () => AudioDevice.openSettings(isDesktop ? 'sound' : 'accessibility'),
                     ),
-                    ListTile(
+                    if (can.deviceSound) ListTile(
                       leading: const Icon(Icons.bluetooth_rounded),
                       title: const Text('Bluetooth devices'),
                       trailing: const Icon(Icons.open_in_new_rounded, size: 18),

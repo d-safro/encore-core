@@ -318,6 +318,9 @@ class FakePlaylist {
   /// ⬇ songs on their way (dz- ids): listed after the entries, not entries themselves.
   final List<String> pending;
 
+  /// Its songs can't be changed by hand (a smart playlist).
+  bool readonly = false;
+
   /// What getPlaylist lists, in order: the entries that aren't missing.
   List<String> get shown => [for (final id in songs) if (!missing.contains(id)) id];
 }
@@ -333,6 +336,9 @@ class FakePlaylists {
     }
   }
   final lists = <String, FakePlaylist>{};
+
+  /// The ones that are your mixes (made anew by the server).
+  final mixes = <String>{};
 
   /// Every change, as 'update pl1 -[2] +[s1-1]', 'replace pl1', 'create name', 'delete pl1', 'request dz-t-9'.
   final writes = <String>[];
@@ -357,6 +363,7 @@ class FakePlaylists {
     'comment': p.comment,
     'owner': p.owner,
     'public': p.public,
+    'readonly': p.readonly,
     'songCount': p.shown.length + p.pending.length,
     'duration': (p.shown.length + p.pending.length) * 200,
     'coverArt': '',
@@ -627,7 +634,7 @@ Map<String, dynamic> answer(String method, Map<String, String> q, [Map<String, L
           ],
           'mix': [
             for (var i = 0; i < 5; i++)
-              {
+              if (playlistStore?.mixes.contains('pl$i') ?? true) {
                 'kind': i == 0 ? 'discover' : 'daily',
                 'playlistId': 'pl$i',
                 'name': i == 0 ? 'Discover Weekly' : 'Daily Mix $i',

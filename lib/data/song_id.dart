@@ -18,7 +18,7 @@ const recordSeconds = 10;
 const _system = MethodChannel('encore/system');
 
 /// Whether this device can record for it (Android: the microphone; Linux: PipeWire / PulseAudio's monitor).
-bool get canIdentify => !isDesktop || Platform.isLinux;
+bool get canIdentify => can.recording && (!isDesktop || Platform.isLinux);
 
 /// What the server said.
 class Identification {
