@@ -82,6 +82,8 @@ class _SongsToFixScreenState extends ConsumerState<SongsToFixScreen> {
         ..showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+            persist: MediaQuery.accessibleNavigationOf(context), // (a screen reader takes longer to get there)
             content: Text(d.note.isNotEmpty ? d.note : 'Fixed "${d.title}"'),
             action: SnackBarAction(label: 'Undo', onPressed: () => _undo(s.id)),
           ),
