@@ -296,6 +296,55 @@ void main() {
     expect(phone().heard, false, reason: 'only the speaker is heard');
   }
 
+  group('a song the speaker can\'t play', () {
+    test('is sent once more as MP3', () async {
+      final s = _Cast()..refuses.add('s2 audio/flac');
+      await cast(s);
+      await player.skipToNext();
+      await seconds(0.5);
+      expect(s.did, ['load s1', 'load s2', 'load s2']);
+      expect(s.types, ['audio/flac', 'audio/flac', 'audio/mpeg']);
+      expect(s.state, 'PLAYING');
+      expect(notices, isEmpty);
+    });
+
+    for (final make in [_Cast.new, _Tv.new]) {
+      test('is skipped, and that\'s said (${make == _Tv.new ? 'UPnP' : 'Google Cast'})', () async {
+        final s = make()..refuses.add('s2');
+        await cast(s);
+        await player.skipToNext();
+        await seconds(0.8);
+        expect(notices, ['${s.device.name} couldn\'t play "Song 2", skipped it']);
+        expect(player.currentSong!.id, 's3');
+        expect(s.did.last, make == _Tv.new ? 'play' : 'load s3');
+        expect(s.state, 'PLAYING');
+        expect(castInfo.value?.name, s.device.name);
+        expect(phone().heard, false);
+      });
+    }
+
+    test('none of them (it can\'t reach this device, say): it stops there and says so', () async {
+      final s = _Cast()..refuses.addAll(['s2', 's3', 's4', 's5']);
+      await cast(s);
+      await player.skipToNext();
+      await seconds(1.5);
+      expect(player.currentSong!.id, 's4');
+      expect(player.player.playing, false);
+      expect(notices.last, startsWith('Kitchen couldn\'t play "Song 4"'));
+      expect(s.count('load s5'), 0);
+    });
+
+    test('a TV that takes the songs and stays silent: said too', () async {
+      final s = _Tv();
+      await cast(s, songs: [song(1), song(2, suffix: 'wma')]);
+      s.staysSilent = true;
+      await player.skipToNext();
+      await seconds(17);
+      expect(notices.last, startsWith('TV couldn\'t play "Song 2"'));
+      expect(player.player.playing, false);
+    }, timeout: const Timeout(Duration(minutes: 1)));
+  });
+
   group('the speaker isn\'t moved around in the song', () {
     for (final (what, make, speed, plays) in [
       ('at 1.5x, which Google Cast plays', () => _Cast(), 1.5, 1.5),

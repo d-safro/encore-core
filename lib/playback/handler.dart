@@ -688,13 +688,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
       if (run != _castRun) return await s.close(stopApp: !d.isUpnp); // stopped meanwhile (a TV wasn't told anything yet)
       _cast = s;
+      _castErrors = 0;
       _cancelFade();
       _setMainVolume(_mainVolume); // silences the phone
       _castSub = s.status.stream.listen(_onCastStatus);
       final it = s;
       s.closed.future.then((_) => failed ? null : _castEnded(it));
       _castAtSpeed(_extras.speed);
-      await _castCurrent();
+      await _castCurrent(first: true);
       if (_cast != s) return;
       castInfo.value = CastInfo(d.name, volume: s.volume);
       _castSync = Timer.periodic(const Duration(seconds: 5), (_) => _castDrift());
@@ -759,9 +760,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   int _castLoadRun = 0; // goes up with each song sent to the speaker
   bool _castLoading = false; // the speaker is being given a song: what it's told meanwhile is about the one before
   bool _castMoved = false; // you went to another place in the song meanwhile
+  int _castFailed = 0; // the last [_castLoadRun] that it couldn't play (it can say so more than once)
+  int _castErrors = 0; // songs it couldn't play, one after the other
+  final Set<String> _castConvert = {}; // songs it couldn't play as they are: sent as MP3
 
-  /// Send the song that's playing to the speaker.
-  Future<void> _castCurrent() async {
+  /// Send the song that's playing to the speaker. One it can't play is sent once more as MP3; if that doesn't play
+  /// either, it's said ([first], when casting starts: thrown, there's no casting then).
+  Future<void> _castCurrent({bool first = false}) async {
     final s = _cast;
     if (s == null) return;
     final run = ++_castLoadRun;
@@ -771,10 +776,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final play = player.playing;
     try {
       await _castSend(s, play);
-    } finally {
-      if (run == _castLoadRun) _castLoading = false;
+    } catch (_) {
+      if (_cast != s || run != _castLoadRun) return; // stopped, or on to another song
+      _castLoading = false;
+      _castFailed = run;
+      if (_castAsMp3()) return _castCurrent(first: first);
+      if (first) rethrow;
+      return _castRefused(s);
     }
     if (_cast != s || run != _castLoadRun) return;
+    _castLoading = false;
     _castCommandAt = DateTime.now();
     if (_castState == 'IDLE') _castState = 'BUFFERING'; // (as it was before this song)
     // paused or played while it was busy with the song
@@ -782,10 +793,40 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (_castMoved) _castSeek(player.position);
   }
 
+  /// The speaker couldn't play the song: true when it's to be tried once more, converted by the server.
+  bool _castAsMp3() {
+    final song = radioStation == null ? currentSong : null;
+    if (song == null || isAudiobookId(song.id) || isLocalFileId(song.id)) return false;
+    if (container.read(clientProvider) == null || container.read(offlineProvider)) return false;
+    return !_castMp3 && _castConvert.add(song.id);
+  }
+
+  bool _castMp3 = false; // the song was sent as MP3
+
+  /// The speaker can't play the song: said, and on to the next one. After a few in a row it isn't the songs: it stops.
+  void _castRefused(RemoteSpeaker s) {
+    final song = radioStation == null ? currentSong : null;
+    _castConvert.remove(song?.id); // (it wasn't the format)
+    final next = (player.currentIndex ?? 0) + 1;
+    final what = '${s.device.name} couldn\'t play "${song?.title ?? radioStation?.name ?? ''}"';
+    // (a book doesn't go on without one of its parts)
+    if (song != null && !isAudiobookId(song.id) && next < _songs.length && ++_castErrors < 3) {
+      playerNotices.add('$what, skipped it');
+      player.seek(Duration.zero, index: next);
+      return;
+    }
+    _castErrors = 0;
+    player.pause();
+    playerNotices.add(isDesktop
+        ? "$what. If it plays nothing at all, this computer's firewall may be keeping it out (port $castRelayPort)"
+        : what);
+  }
+
   Future<void> _castSend(RemoteSpeaker s, bool play) async {
     final relay = _relay, c = container.read(clientProvider);
     final song = currentSong;
     if (relay == null) return;
+    _castMp3 = false;
     final station = radioStation;
     if (station != null) {
       await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station', play: play);
@@ -796,28 +837,29 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final suffix = (file?.split('.').last ?? song.suffix).toLowerCase(); // a download may be a smaller Opus copy
     // m4a over ~600 kbps is Apple Lossless, which speakers can't play: converted like any other format
     bool plays(String suffix) =>
-        castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600);
+        castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600) && !_castConvert.contains(song.id);
     String src, type;
     if (isAudiobookId(song.id)) {
       // a file of an audiobook: from Audiobookshelf, or the copy downloaded here (not your music server)
       final u = audiobookUrl(song.id);
-      if (u == null) return playerNotices.add("This book can't be cast right now");
+      if (u == null) throw Exception("This book can't be cast right now");
       final uri = Uri.parse(u);
       (src, type) = (uri.scheme == 'file' ? uri.toFilePath() : u, audiobookMime(song.id) ?? 'audio/mpeg');
     } else if (isLocalFileId(song.id)) {
       // a file on this device: the relay serves the file itself (Android's content:// files can't be cast)
       final path = localUriFor(song.id) ?? song.path;
       final t = castNative[song.suffix.toLowerCase()];
-      if (path.contains('://') || t == null) return playerNotices.add("This file on your device can't be cast");
+      if (path.contains('://') || t == null) throw Exception("This file on your device can't be cast");
       (src, type) = (path, t);
     } else if (file != null && (plays(suffix) || (castNative[suffix] != null && container.read(offlineProvider)))) {
       (src, type) = (file, castNative[suffix]!); // (offline nothing converts it: some speakers play it anyway)
     } else if (c != null && plays(song.suffix.toLowerCase())) {
       (src, type) = (c.streamUrl(song.id).toString(), castNative[song.suffix.toLowerCase()]!);
     } else if (c != null) {
+      _castMp3 = true;
       (src, type) = (c.streamUrl(song.id, format: 'mp3', maxBitRate: 320).toString(), 'audio/mpeg');
     } else {
-      return playerNotices.add("This song can't be cast without your server");
+      throw Exception("This song can't be cast without your server");
     }
     final art = song.coverArt.startsWith('http')
         ? relay.artUrl('book-${bookIdOf(song.id) ?? song.id}', song.coverArt) // an audiobook's, on Audiobookshelf
@@ -840,6 +882,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _castState = st.state;
     _castPos = (st.position, DateTime.now());
     _castFollowSpeed();
+    final s = _cast;
+    if (s != null && st.idleReason == 'ERROR') {
+      if (_castLoading || _castFailed == _castLoadRun) return; // (about the song before, or known already)
+      _castFailed = _castLoadRun;
+      _castAsMp3() ? _castCurrent() : _castRefused(s);
+      return;
+    }
     // paused or played from the TV remote / Google Home: follow it (not our own commands echoing back)
     if (_castLoading || DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
     if (st.state == 'PAUSED' && player.playing) player.pause();
@@ -851,6 +900,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   void _castDrift() {
     final s = _cast, p = _castPos;
     if (s == null || p == null || !player.playing || _castLoading || _castState != 'PLAYING') return;
+    _castErrors = 0;
     if ((_extras.speed - s.speed).abs() > 0.01 && !_castSpeedSaid) {
       _castSpeedSaid = true;
       String x(double speed) => '${'$speed'.replaceFirst(RegExp(r'\.0$'), '')}x';

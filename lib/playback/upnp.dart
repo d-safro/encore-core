@@ -154,6 +154,7 @@ class UpnpSession implements RemoteSpeaker {
   Timer? _poll;
   bool _closing = false;
   int _loads = 0; // goes up with each song: what an older one still has to be told is dropped
+  DateTime? _startsBy; // told to play a song, and it has to have started by then
   int _failures = 0;
   String _last = 'IDLE';
 
@@ -204,7 +205,12 @@ class UpnpSession implements RemoteSpeaker {
       };
       final finished = state == 'IDLE' && _last == 'PLAYING';
       _last = state;
-      status.add(CastMediaStatus(state, parseUpnpTime(_tag(p, 'RelTime')), idleReason: finished ? 'FINISHED' : null));
+      // it took the song, but couldn't get it or play it: it only stays silent
+      if (state == 'PLAYING' || state == 'PAUSED') _startsBy = null;
+      final silent = state == 'IDLE' && (_startsBy?.isBefore(DateTime.now()) ?? false);
+      if (silent) _startsBy = null;
+      status.add(CastMediaStatus(state, parseUpnpTime(_tag(p, 'RelTime')),
+          idleReason: silent ? 'ERROR' : finished ? 'FINISHED' : null));
     } catch (_) {
       if (++_failures >= 5) await close(stopApp: false); // switched off or gone from the network
     }
@@ -222,6 +228,7 @@ class UpnpSession implements RemoteSpeaker {
   }) async {
     final load = ++_loads;
     bool dropped() => !isOpen || load != _loads; // no longer casting, or on to another song
+    _startsBy = null;
     _quiet(() => _call(_avTransport, 'Stop', {'InstanceID': '0'}));
     await _call(_avTransport, 'SetAVTransportURI', {
       'InstanceID': '0',
@@ -229,7 +236,10 @@ class UpnpSession implements RemoteSpeaker {
       'CurrentURIMetaData': didl(url, contentType, title, artist, album, image),
     });
     if (dropped()) return;
-    if (play) await _call(_avTransport, 'Play', {'InstanceID': '0', 'Speed': '1'});
+    if (play) {
+      _startsBy = DateTime.now().add(const Duration(seconds: 15));
+      await _call(_avTransport, 'Play', {'InstanceID': '0', 'Speed': '1'});
+    }
     if (!isOpen) return _quiet(() => _call(_avTransport, 'Stop', {'InstanceID': '0'})); // (Play may have come last)
     if (position > const Duration(seconds: 2)) {
       // many renderers only seek once they're playing

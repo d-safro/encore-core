@@ -168,6 +168,8 @@ abstract class RemoteSpeaker {
   double get volume;
   double get speed; // how fast it really plays (1: normal)
   bool get isOpen;
+
+  /// Gives it a song. An error: it can't play it.
   Future<void> load(String url, {
     required String contentType,
     required String title,
@@ -350,7 +352,7 @@ class CastSession implements RemoteSpeaker {
     if (t == null) return;
     _mediaSessionId = null;
     _speedAsked = false;
-    await _request(t, _nsMedia, {
+    final r = await _request(t, _nsMedia, {
       'type': 'LOAD',
       'autoplay': play,
       'currentTime': position.inMilliseconds / 1000,
@@ -369,6 +371,10 @@ class CastSession implements RemoteSpeaker {
         },
       },
     }, wait: const Duration(seconds: 20));
+    final st = (r['status'] as List?)?.firstOrNull;
+    if (const ['LOAD_FAILED', 'INVALID_REQUEST'].contains(r['type']) || (st is Map && st['idleReason'] == 'ERROR')) {
+      throw Exception("it can't play this song");
+    }
   }
 
   void _media(Map<String, dynamic> p) {
