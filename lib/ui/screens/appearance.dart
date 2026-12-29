@@ -13,6 +13,12 @@ const accentChoices = [
   0xFF5D5F00, 0xFF8B5000, 0xFFA0410D, 0xFFB3261E, 0xFF984061, 0xFF7D5260,
 ];
 
+/// What a screen reader calls them, in the same order.
+const _accentNames = [
+  'Purple', 'Indigo', 'Blue', 'Teal', 'Green', 'Moss green', //
+  'Olive', 'Brown', 'Rust', 'Red', 'Raspberry', 'Mauve',
+];
+
 const homeSectionNames = {
   'yourMixes': 'Repertoire · Your mixes',
   'newest': 'Recently added',
@@ -131,19 +137,26 @@ class AppearanceScreen extends ConsumerWidget {
           ),
           if (s.themeSource == ThemeSource.fixed)
             Padding(
-              padding: const EdgeInsets.fromLTRB(72, 4, 16, 8),
+              // the circles 10 apart, with the room between them theirs to touch
+              padding: const EdgeInsets.fromLTRB(67, 0, 11, 3),
               child: Wrap(
-                spacing: 10,
-                runSpacing: 10,
                 children: [
-                  for (final c in accentChoices)
-                    InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => set('accentColor', c),
-                      child: CircleAvatar(
-                        radius: 18,
-                        backgroundColor: Color(c),
-                        child: s.accentColor == c ? const Icon(Icons.check, color: Colors.white) : null,
+                  for (final (i, c) in accentChoices.indexed)
+                    Semantics(
+                      button: true,
+                      selected: s.accentColor == c,
+                      label: _accentNames[i],
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => set('accentColor', c),
+                        child: Padding(
+                          padding: const EdgeInsets.all(5),
+                          child: CircleAvatar(
+                            radius: 18,
+                            backgroundColor: Color(c),
+                            child: s.accentColor == c ? const Icon(Icons.check, color: Colors.white) : null,
+                          ),
+                        ),
                       ),
                     ),
                 ],

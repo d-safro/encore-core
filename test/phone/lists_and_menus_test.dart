@@ -2,6 +2,7 @@
 // phone (see test/support/phone_rig.dart).
 import 'dart:convert';
 import 'dart:math' show max;
+import 'dart:ui' show Tristate;
 
 import 'package:encore_core/app.dart' show openNewEpisodes;
 import 'package:encore_core/core/settings.dart';
@@ -380,4 +381,22 @@ void main() {
       expect(tabs().index, 1);
     });
   }
+
+  testWidgets('the accent colours have names, a place to touch, and one is the chosen one', (t) async {
+    final h = t.ensureSemantics();
+    await pumpPhone(t, '/appearance', size: const Size(412, 3000), settings: {'themeSource': 'fixed'});
+    final dots = find.byWidgetPredicate((w) => w is InkWell && find.descendant(of: find.byWidget(w), matching: find.byType(CircleAvatar)).evaluate().isNotEmpty);
+    expect(dots, findsNWidgets(12));
+    final names = <String>{};
+    var chosen = 0;
+    for (var i = 0; i < 12; i++) {
+      final d = t.getSemantics(dots.at(i)).getSemanticsData();
+      names.add(d.label);
+      if (d.flagsCollection.isSelected == Tristate.isTrue) chosen++;
+      expect(t.getSize(dots.at(i)).shortestSide, greaterThanOrEqualTo(46));
+    }
+    h.dispose();
+    expect(names.where((n) => n.isNotEmpty), hasLength(12));
+    expect(chosen, 1);
+  });
 }
