@@ -749,7 +749,8 @@ class SongTile extends ConsumerWidget {
       onLongPress: menu,
       customSemanticsActions: {
         if (!song.isLookup) CustomSemanticsAction(label: 'Play next'): () => audioHandler.playNext([song]),
-        CustomSemanticsAction(label: hearted ? 'Unlike' : 'Like'): () => toggleStarSong(context, ref, song),
+        if (!isPodcastId(song.id))
+          CustomSemanticsAction(label: hearted ? 'Unlike' : 'Like'): () => toggleStarSong(context, ref, song),
         if (!mine && !offline)
           const CustomSemanticsAction(label: 'Add to my library'): () =>
               addToMyLibrary(context, ref, [song.id], '"${song.title}"'),
@@ -1907,7 +1908,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                       icon: Icon(Icons.add_rounded, color: cs.onSurfaceVariant),
                       onPressed: () => addToMyLibrary(context, ref, [s.id], '"${s.title}"'),
                     )
-                  : widget.hearted || _hover
+                  : (widget.hearted || _hover) && !isPodcastId(s.id)
                   ? IconButton(
                       tooltip: widget.hearted ? 'Unlike' : 'Like',
                       iconSize: 18,

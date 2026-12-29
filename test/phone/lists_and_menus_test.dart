@@ -5,7 +5,10 @@ import 'dart:convert';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
 import 'package:encore_core/data/library.dart' show heartsProvider;
+import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/screens/podcasts.dart' show PodcastScreen;
+import 'package:encore_core/ui/sheets.dart' show MenuTile;
 import 'package:encore_core/ui/state.dart' show albumProvider;
 import 'package:encore_core/ui/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -277,4 +280,19 @@ void main() {
       expect(offered.where({'Mine', 'Ann\'s', 'Smart', 'Daily Mix'}.contains), ['Mine', if (admin) 'Ann\'s']);
     });
   }
+
+  testWidgets('an episode in the queue has only what an episode can do in its menu', (t) async {
+    if (!asPhone) return;
+    const episode = PodcastEpisode(id: 'pe-1', channelId: 'pc1', title: 'The Episode', show: 'The Show', duration: 1800);
+    await pumpPhone(t, '/queue', queue: [Song.fromJson(songJson(1, 1)), episode.toSong()]);
+    List<String?> items() => [
+      for (final m in t.widgetList<MenuTile>(find.byType(MenuTile))) (m.title as Text).data,
+    ];
+    await t.longPress(find.text('The Episode'));
+    await settle(t);
+    expect(items(), ['Play next', 'Add to queue', 'Download for offline', 'Remove from queue', 'Go to show', 'Details']);
+    await t.tap(find.text('Go to show'));
+    await settle(t);
+    expect(find.byType(PodcastScreen), findsOneWidget);
+  });
 }

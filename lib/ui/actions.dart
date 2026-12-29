@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/account.dart';
+import '../data/audiobooks.dart' show bookIdOf;
 import '../data/library.dart';
 import '../data/library_pins.dart';
 import '../data/mixes.dart';
@@ -567,6 +568,9 @@ Future<void> showSongMenu(
   bool nowPlaying = false,
 }) async {
   if (isLocalFileId(song.id)) return showLocalSongMenu(context, ref, song, queueIndex: queueIndex);
+  // an episode or an audiobook's file (the queue has them too): no heart, rating or playlists, and no songs like it
+  final spoken = isPodcastId(song.id);
+  final book = bookIdOf(song.id);
   final downloads = ref.read(downloadsProvider);
   final have = downloads.files.containsKey(song.id);
   final online = ref.read(repoProvider).online;
@@ -679,7 +683,7 @@ Future<void> showSongMenu(
                   },
                 ),
               ] else ...[
-                if (online)
+                if (online && !spoken)
                   MenuTile(
                     leading: const Icon(Icons.radio_rounded),
                     title: const Text('Song radio'),
@@ -709,7 +713,7 @@ Future<void> showSongMenu(
                     toast(context, 'Added to queue: ${song.title}');
                   },
                 ),
-                if (online)
+                if (online && !spoken)
                   MenuTile(
                     leading: const Icon(Icons.timeline),
                     title: const Text('Mix to another song…'),
@@ -721,7 +725,7 @@ Future<void> showSongMenu(
                   ),
               ],
               if (online || !song.isLookup || queueIndex != null) const MenuDivider(),
-              if (online)
+              if (online && !spoken)
                 MenuTile(
                   leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
                   title: Text(liked ? 'Unlike' : 'Like'),
@@ -730,7 +734,7 @@ Future<void> showSongMenu(
                     toggleStarSong(context, ref, song);
                   },
                 ),
-              if (online && !song.isLookup && !isPodcastId(song.id) && !mine)
+              if (online && !song.isLookup && !spoken && !mine)
                 MenuTile(
                   leading: const Icon(Icons.library_add_outlined),
                   title: const Text('Add to my library'),
@@ -740,7 +744,7 @@ Future<void> showSongMenu(
                     addToMyLibrary(context, ref, [song.id], '"${song.title}"');
                   },
                 ),
-              if (online && !song.isLookup && !isPodcastId(song.id) && mine && ownLibrary)
+              if (online && !song.isLookup && !spoken && mine && ownLibrary)
                 MenuTile(
                   leading: const Icon(Icons.library_add_check_outlined),
                   title: const Text('Remove from my library'),
@@ -750,7 +754,7 @@ Future<void> showSongMenu(
                     removeFromMyLibrary(context, ref, [song.id], '"${song.title}"');
                   },
                 ),
-              if (online && !song.isLookup) ...[
+              if (online && !song.isLookup && !spoken) ...[
                 MenuTile(
                   leading: const Icon(Icons.star_outline_rounded),
                   title: Text(stars > 0 ? 'Rating: $stars/5' : 'Rate'),
@@ -779,7 +783,7 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
-              if (!song.isLookup && can.downloads)
+              if (!song.isLookup && can.downloads && book == null)
                 MenuTile(
                   leading: Icon(have ? Icons.delete_outline : Icons.offline_pin_outlined),
                   title: Text(have ? 'Remove download' : 'Download for offline'),
@@ -809,7 +813,16 @@ Future<void> showSongMenu(
                   },
                 ),
               if (song.albumId.isNotEmpty || song.artistId.isNotEmpty || online) const MenuDivider(),
-              if (song.albumId.isNotEmpty)
+              if (spoken && (book != null || song.albumId.isNotEmpty))
+                MenuTile(
+                  leading: Icon(book != null ? Icons.menu_book_rounded : Icons.podcasts_rounded),
+                  title: Text(book != null ? 'Go to book' : 'Go to show'),
+                  onTap: () {
+                    close();
+                    context.push(book != null ? '/audiobook/$book' : '/podcast/${song.albumId}');
+                  },
+                ),
+              if (song.albumId.isNotEmpty && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.album_outlined),
                   title: const Text('Go to album'),
@@ -827,7 +840,7 @@ Future<void> showSongMenu(
                     context.push('/artist/${song.artistId}');
                   },
                 ),
-              if (online)
+              if (online && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.share_outlined),
                   title: const Text('Share'),
@@ -837,8 +850,8 @@ Future<void> showSongMenu(
                     shareLink(context, '${song.title} · ${song.artist}', () => songLink(song));
                   },
                 ),
-              if (!song.isLookup && !isPodcastId(song.id)) const MenuDivider(),
-              if (!song.isLookup && !isPodcastId(song.id)) ...[
+              if (!song.isLookup && !spoken) const MenuDivider(),
+              if (!song.isLookup && !spoken) ...[
                 MenuTile(
                   leading: const Icon(Icons.do_not_disturb_on_outlined),
                   title: const Text('Don\'t suggest this song'),
@@ -873,7 +886,7 @@ Future<void> showSongMenu(
                   showSongInfo(context, song);
                 },
               ),
-              if (online && fixable && !song.isLookup && !isPodcastId(song.id))
+              if (online && fixable && !song.isLookup && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.auto_fix_high_outlined),
                   title: const Text('Fix details…'),
@@ -883,7 +896,7 @@ Future<void> showSongMenu(
                     fixSongDetails(context, song.id);
                   },
                 ),
-              if (online && removable && !song.isLookup && !isPodcastId(song.id))
+              if (online && removable && !song.isLookup && !spoken)
                 MenuTile(
                   leading: Icon(Icons.delete_forever_outlined, color: Theme.of(ctx).colorScheme.error),
                   title: Text('Remove from library…', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
