@@ -250,6 +250,7 @@ void main() {
       File('${dir.path}/other$i.opus').writeAsBytesSync([1]);
     }
     final part = File('${dir.path}/q7.opus.part')..writeAsBytesSync([1]);
+    final partOf = File('${dir.path}/q7.opus.part-of')..writeAsStringSync('"a"');
     await n.pin('library', songs);
     expect(await until(() => rig.asked.length == 3), isTrue);
     final t = Stopwatch()..start();
@@ -259,7 +260,7 @@ void main() {
     expect((n.queued, c.read(downloadsProvider).progress.length, rig.savedQueue.length), (0, 0, 0));
     await off;
     expect(t.elapsed, lessThan(const Duration(seconds: 3)));
-    expect(part.existsSync(), isFalse);
+    expect(part.existsSync() || partOf.existsSync(), isFalse);
     hold.complete();
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(rig.asked, hasLength(3)); // nothing asked for just to throw it away
@@ -283,17 +284,18 @@ void main() {
 
     test('while the server is gone for a moment, until every song is here', () async {
       var gone = false;
-      rig.answer = (r) => gone ? r.response.detachSocket(writeHeaders: false).then((s) => s.destroy()) : slowly(r);
+      rig.answer = (r) {
+        // (gone by the count of songs, not by the clock: all six could have been asked for before it went)
+        if (rig.asked.length == 5) gone = true;
+        gone ? r.response.detachSocket(writeHeaders: false).then((s) => s.destroy()) : slowly(r);
+      };
       final c = await rig.app();
       final n = c.read(downloadsProvider.notifier);
       await n.download(DownloadRig.songs(6));
-      expect(await until(() => n.queued <= 4), isTrue);
-      gone = true;
-      final had = rig.asked.length;
-      expect(await until(() => rig.asked.length >= had + n.queued), isTrue); // each of them failed once
+      expect(await until(() => n.queued == 2 && rig.asked.length == 6), isTrue); // four came, two failed once
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      expect(n.queued, greaterThan(0));
-      expect(rig.toGo.last, n.queued);
+      expect((n.queued, rig.asked.length), (2, 6));
+      expect(rig.toGo.last, 2);
       gone = false;
       n.resume();
       expect(await until(() => n.queued == 0), isTrue);

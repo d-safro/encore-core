@@ -174,7 +174,7 @@ class SettingsScreen extends ConsumerWidget {
               if (v != null) set('lyricsLanguage', v);
             },
           ),
-          SwitchListTile(
+          if (can.notifications) SwitchListTile(
             secondary: const Icon(Icons.stadium_outlined),
             title: const Text('Marquee · Concerts near you'),
             subtitle: const Text('A notification when an artist you play or follow announces a show near you'),
@@ -185,7 +185,7 @@ class SettingsScreen extends ConsumerWidget {
               ref.invalidate(settingsProvider); // redraw
             },
           ),
-          SwitchListTile(
+          if (can.notifications) SwitchListTile(
             secondary: const Icon(Icons.podcasts_rounded),
             title: const Text('New podcast episodes'),
             subtitle: const Text('A notification when a show you follow has a new episode'),
@@ -274,7 +274,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             onTap: () => context.push('/appearance'),
           ),
-          if (!isDesktop) ListTile(
+          if (!isDesktop && can.homeWidget) ListTile(
             leading: const Icon(Icons.widgets_outlined),
             title: const Text('Add the widget to your home screen'),
             subtitle: const Text('What\'s playing, with play, pause and skip'),
@@ -282,7 +282,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
 
           _Section('Playback'),
-          ListTile(
+          if (can.deviceSound) ListTile(
             leading: const Icon(Icons.equalizer),
             title: const Text('Equalizer'),
             subtitle: Text(s.eqEnabled ? 'On' : 'Off'),
@@ -374,7 +374,7 @@ class SettingsScreen extends ConsumerWidget {
               value: s.crossfadeAlbums,
               onChanged: (v) => set('crossfadeAlbums', v),
             ),
-          SwitchListTile(
+          if (can.deviceSound) SwitchListTile(
             secondary: const Icon(Icons.fast_forward_outlined),
             title: const Text('Skip silence'),
             subtitle: noSkipSilence != null ? Text(noSkipSilence) : null,
@@ -1739,14 +1739,15 @@ class _ScrobblingSettingsState extends ConsumerState<ScrobblingSettings> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    // no browser to open it: the dialog still comes, with its own button for it
-    await openUrl(link.url).catchError((_) {});
+    // it couldn't be opened (no browser, or one that blocks pop-ups): the dialog still comes, with its own button for it
+    var opened = true;
+    await openUrl(link.url).catchError((_) => opened = false);
     if (!mounted) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final status = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _LastfmWaitDialog(client: c, link: link),
+      builder: (_) => _LastfmWaitDialog(client: c, link: link, opened: opened),
     );
     container.invalidate(scrobblingProvider);
     if (!mounted) return;
@@ -1826,7 +1827,7 @@ class _TokenDialogState extends State<_TokenDialog> {
         TextButton.icon(
           icon: const Icon(Icons.open_in_new_rounded, size: 18),
           label: const Text('listenbrainz.org/settings'),
-          onPressed: () => openUrl('https://listenbrainz.org/settings/').catchError((_) {}),
+          onPressed: () => openLink(context, 'https://listenbrainz.org/settings/'),
         ),
         TextField(
           controller: _c,
@@ -1846,9 +1847,10 @@ class _TokenDialogState extends State<_TokenDialog> {
 
 /// While you approve Encore's server on Last.fm's page: it checks every few seconds until it's linked.
 class _LastfmWaitDialog extends StatefulWidget {
-  const _LastfmWaitDialog({required this.client, required this.link});
+  const _LastfmWaitDialog({required this.client, required this.link, required this.opened});
   final SubsonicClient client;
   final LastfmLink link;
+  final bool opened;
   @override
   State<_LastfmWaitDialog> createState() => _LastfmWaitDialogState();
 }
@@ -1895,13 +1897,15 @@ class _LastfmWaitDialogState extends State<_LastfmWaitDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Last.fm opened in your browser. Allow access there, then come back: this finishes by itself.'),
+        Text(widget.opened
+            ? 'Last.fm opened in your browser. Allow access there, then come back: this finishes by itself.'
+            : 'Open Last.fm and allow access there, then come back: this finishes by itself.'),
         const SizedBox(height: 16),
         const LinearProgressIndicator(),
         TextButton.icon(
           icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: const Text('Open Last.fm again'),
-          onPressed: () => openUrl(widget.link.url).catchError((_) {}),
+          label: Text(widget.opened ? 'Open Last.fm again' : 'Open Last.fm'),
+          onPressed: () => openLink(context, widget.link.url),
         ),
       ],
     ),

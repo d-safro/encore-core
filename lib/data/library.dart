@@ -1302,8 +1302,8 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     for (final dir in [await _ownDir(), await musicDir()]) {
       try {
         await for (final f in dir.list()) {
-          // <song>.<format>.part
-          if (!f.path.endsWith('.part')) continue;
+          // <song>.<format>.part, and .part-of (which version it's from)
+          if (!f.path.endsWith('.part') && !f.path.endsWith('.part-of')) continue;
           final id = p.basenameWithoutExtension(p.basenameWithoutExtension(f.path));
           if (ids.contains(id) && !_queue.containsKey(id)) await f.delete();
         }

@@ -14,7 +14,6 @@ import '../../data/shows.dart';
 import '../../data/library_pins.dart';
 import '../../data/models.dart';
 import '../../data/my_library.dart';
-import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
 import '../../data/subsonic.dart' show SubsonicException;
 import '../../data/radio_browser.dart';
@@ -423,12 +422,11 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
     if (extra.albums.isEmpty) {
       return [if (own.isNotEmpty) shelf('Albums', own), if (missing.isNotEmpty) shelf('Not in your library', missing)];
     }
-    final byName = {for (final al in own) normName(al.name): al};
+    final copies = ownCopies(own, [for (final (al, _) in extra.albums) al]);
     final used = <String>{};
     final groups = <String, List<Album>>{'album': [], 'single': [], 'compile': []};
-    for (final (al, type) in extra.albums) {
-      final k = normName(al.name);
-      final mine = byName[k];
+    for (final (i, (al, type)) in extra.albums.indexed) {
+      final mine = copies[i];
       if (mine != null) used.add(mine.id);
       final g = type == 'ep' || type == 'single' ? 'single' : (type == 'compile' ? 'compile' : 'album');
       groups[g]!.add(mine ?? al);
@@ -597,7 +595,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                               style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                               icon: const Icon(Icons.open_in_new_rounded, size: 16),
                               label: const Text('From Wikipedia: read the whole article'),
-                              onPressed: () => openUrl(wikiUrl).catchError((_) {}),
+                              onPressed: () => openLink(context, wikiUrl),
                             )
                           else
                             Text(

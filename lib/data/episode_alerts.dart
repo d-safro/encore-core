@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
@@ -52,6 +53,30 @@ Future<void> askNotificationPermission(SharedPreferences p) async {
   await notifications
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.requestNotificationsPermission();
+}
+
+/// Whether there's something to tell you about by now, so that Android may be asked: a podcast, an artist you follow, a
+/// town for concerts, or the year in review in December.
+bool worthNotifying(SharedPreferences p, {DateTime? now}) {
+  if (p.getStringList('podcastSeen')?.isNotEmpty == true) return true;
+  if (releaseAlertsOn(p) && readFollows(p).isNotEmpty) return true;
+  if ((p.getBool('concertAlerts') ?? true) && _town(p).isNotEmpty) return true;
+  return _reviewDue(p, now ?? DateTime.now());
+}
+
+String _town(SharedPreferences p) {
+  try {
+    return '${(jsonDecode(p.getString('showsPrefs') ?? '{}') as Map)['city'] ?? ''}';
+  } catch (_) {
+    return '';
+  }
+}
+
+/// Android lets Encore notify. (True where nobody's asked: the desktop, and Android up to 12.)
+Future<bool> _mayNotify() async {
+  if (isDesktop || isWeb) return true;
+  final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+  return await android?.areNotificationsEnabled() ?? true;
 }
 
 bool alertsOn(SharedPreferences p) => p.getBool('podcastAlerts') ?? true;
@@ -160,11 +185,14 @@ const _reviewChannel = AndroidNotificationDetails(
   icon: 'drawable/ic_stat_encore',
 );
 
+bool _reviewDue(SharedPreferences p, DateTime n) =>
+    n.month == 12 && p.getInt('reviewAnnounced') != n.year && (p.getBool('reviewAlerts') ?? true);
+
 /// Once a year, from 1 December: "Your 2026 in music is ready" (opens the story).
 Future<void> announceYearReview({SharedPreferences? p, DateTime? now}) async {
   p ??= await SharedPreferences.getInstance();
   final n = now ?? DateTime.now();
-  if (n.month != 12 || p.getInt('reviewAnnounced') == n.year || !(p.getBool('reviewAlerts') ?? true)) return;
+  if (!_reviewDue(p, n) || !await _mayNotify()) return; // (not allowed yet: it isn't told, so it's still to come)
   await p.setInt('reviewAnnounced', n.year);
   await _show(3, 'Curtain Call: your ${n.year} in music is ready', 'Your top artists, songs, streaks and finds', 'review',
       android: _reviewChannel);

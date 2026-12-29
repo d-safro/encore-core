@@ -16,6 +16,9 @@ class FakeServer {
   int? dropAfter;
   int status = 200;
   final asked = <String?>[]; // the Range header of every request
+  final versions = <String?>[]; // and its If-Range
+  Map<String, String> headers = {}; // what it says about the file: ETag, Last-Modified
+  bool honours = true; // whether it knows If-Range
   late HttpServer _server;
 
   Uri get url => Uri.parse('http://127.0.0.1:${_server.port}/rest/stream');
@@ -26,6 +29,9 @@ class FakeServer {
       final range = req.headers.value(HttpHeaders.rangeHeader);
       asked.add(range);
       final res = req.response;
+      final had = req.headers.value(HttpHeaders.ifRangeHeader);
+      versions.add(had);
+      headers.forEach(res.headers.set);
       if (status != 200) {
         res.statusCode = status;
         await res.close();
@@ -33,7 +39,7 @@ class FakeServer {
       }
       var start = 0;
       final m = RegExp(r'bytes=(\d+)-').firstMatch(range ?? '');
-      if (ranges && m != null) {
+      if (ranges && m != null && !(honours && had != null && !headers.containsValue(had))) {
         start = int.parse(m.group(1)!);
         if (start >= body.length) {
           res.statusCode = 416;
@@ -183,6 +189,82 @@ void main() {
     final f = await resumableDownload(http, s.url, dest());
     expect(await f.readAsBytes(), s.body);
     await s.stop();
+  });
+
+  group('which version the first part is of is sent along', () {
+    File partOf() => File('${dest().path}.part-of');
+
+    test('the same file: only the rest is sent', () async {
+      final s = FakeServer(song(300000))
+        ..headers = {'etag': '"a"'}
+        ..dropAfter = 120000;
+      await s.start();
+      await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+      final f = await resumableDownload(http, s.url, dest());
+      expect(await f.readAsBytes(), s.body);
+      expect(s.versions, [null, '"a"']);
+      expect(s.asked, [null, 'bytes=${120000 - 64 * 1024}-']);
+      expect(dir.listSync().map((f) => f.path), [dest().path]); // nothing left beside it
+      await s.stop();
+    });
+
+    test('a file changed only in what is already here: the new one, from its start', () async {
+      // (its last 64 KB on the phone are the same in both, so comparing them can't tell)
+      final old = song(300000), now = Uint8List.fromList(old)..setRange(1000, 2000, song(1000, seed: 7));
+      final s = FakeServer(old)
+        ..headers = {'etag': '"a"'}
+        ..dropAfter = 120000;
+      await s.start();
+      await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+      s
+        ..body = now
+        ..headers = {'etag': '"b"'}
+        ..dropAfter = 500; // and it breaks off again before the change
+      await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+      s.dropAfter = 90000;
+      await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+      expect(await partOf().readAsString(), '"b"');
+      final f = await resumableDownload(http, s.url, dest());
+      expect(await f.readAsBytes(), now);
+      await s.stop();
+    });
+
+    test('by the time it was changed, and not by a weak tag or a time of just now', () async {
+      const long = 'Mon, 05 Jan 2026 10:00:00 GMT';
+      for (final (headers, sent) in [
+        ({'last-modified': long, 'date': 'Tue, 06 Jan 2026 10:00:00 GMT'}, long),
+        ({'last-modified': long, 'date': 'Mon, 05 Jan 2026 10:00:30 GMT'}, null),
+        ({'etag': 'W/"a"', 'last-modified': long, 'date': 'Tue, 06 Jan 2026 10:00:00 GMT'}, null),
+        (<String, String>{}, null),
+      ]) {
+        final s = FakeServer(song(300000))
+          ..headers = headers
+          ..dropAfter = 120000;
+        await s.start();
+        await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+        final f = await resumableDownload(http, s.url, dest());
+        expect(await f.readAsBytes(), s.body);
+        expect(s.versions, [null, sent]);
+        expect(s.asked.last, startsWith('bytes='));
+        await f.delete();
+        await s.stop();
+      }
+    });
+
+    test('a server that takes no notice of it: the end is compared, as ever', () async {
+      final s = FakeServer(song(300000))
+        ..headers = {'etag': '"a"'}
+        ..honours = false
+        ..dropAfter = 120000;
+      await s.start();
+      await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+      s
+        ..body = song(310000, seed: 2)
+        ..headers = {'etag': '"b"'};
+      final f = await resumableDownload(http, s.url, dest());
+      expect(await f.readAsBytes(), s.body);
+      await s.stop();
+    });
   });
 
   test('a song gone from the server fails for good and its partial file goes', () async {

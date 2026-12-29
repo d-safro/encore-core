@@ -13,6 +13,7 @@ import '../../data/account.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
 import '../../data/subsonic.dart';
+import '../../playback/episode_places.dart';
 import '../../playback/handler.dart';
 import '../actions.dart';
 import '../state.dart';
@@ -695,7 +696,10 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
               MenuTile(
                 leading: const Icon(Icons.playlist_add_rounded),
                 title: const Text('Play next'),
-                onTap: () => act(() => audioHandler.playNext([e.toSong()]), 'Plays next'),
+                onTap: () => act(() {
+                  if (e.inProgress) episodePlaceSeen(e.id, e.position);
+                  return audioHandler.playNext([e.toSong()]);
+                }, 'Plays next'),
               ),
               const MenuDivider(),
               if (c != null)

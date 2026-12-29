@@ -214,7 +214,7 @@ void main() {
     final rw = _Rewrite(abs, 'http://127.0.0.1:${files.port}', abs.play);
     await c.read(bookDownloadsProvider.notifier).download(const AbsAccount('http://abs', 'tok'), const Book(id: 'b1', title: 'Dune', duration: 1500), client: rw);
     expect(c.read(bookDownloadsProvider).kept, contains('b1'));
-    expect(rw.closed, [1234]); // the session the download opened is closed where you were, not at 0
+    expect(rw.closed, [null]); // the session the download opened is closed without a place: nothing was played
   });
 
   group('Audiobookshelf 3, whose token ends in the middle of a download', () {
@@ -312,7 +312,7 @@ class _Rewrite extends AbsClient {
 
   @override
   Future<Book> book(String id) => _inner.book(id);
-  final closed = <double>[];
+  final closed = <double?>[];
   @override
-  Future<void> close(String session, double at, double duration) async => closed.add(at);
+  Future<void> close(String session, double? at, double duration) async => closed.add(at);
 }

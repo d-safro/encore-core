@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../core/host.dart';
+import '../core/open_page_none.dart' if (dart.library.js_interop) '../core/open_page_web.dart' as web;
 
 /// Updates come from the app's GitHub releases (EncoreHost.updateRepo: d-safro/encore for the phone,
 /// d-safro/encore-desktop for the desktop). Only GitHub is asked (no account, nothing about you is sent).
@@ -249,13 +251,14 @@ class UpdateDownloadCancelled implements Exception {
 
 /// Downloads the APK (progress 0..1), checks it against the release's SHA256SUMS.txt, and returns the file.
 /// A release with no checksum for the file is refused: an unchecked download is never installed. [cancelled]:
-/// asked as the download goes; when it says yes the download stops (throwing [UpdateDownloadCancelled]). A
-/// download that stops or fails leaves no part of the file behind.
+/// asked as the download goes; when it says yes the download stops (throwing [UpdateDownloadCancelled]). So does one
+/// where nothing arrives for [quiet]. A download that stops or fails leaves no part of the file behind.
 Future<File> downloadUpdate(
   UpdateInfo u,
   void Function(double) onProgress, {
   String? url,
   bool Function()? cancelled,
+  Duration quiet = const Duration(seconds: 45),
 }) async {
   if (u.sumsUrl.isEmpty) throw const FormatException("This release has no checksum, so the download can't be checked");
   final dir = await _updatesDir();
@@ -264,24 +267,34 @@ Future<File> downloadUpdate(
   final fileUrl = url ?? u.apkUrl;
   final file = File('${dir.path}/$name');
   final client = http.Client();
+  // (a connection can go dead without a word: neither the next piece nor an error ever comes)
+  final stop = Completer<Never>()..future.ignore();
+  final watch = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    if (!stop.isCompleted && (cancelled?.call() ?? false)) stop.completeError(const UpdateDownloadCancelled());
+  });
+  Future<T> answer<T>(Future<T> f) =>
+      Future.any([f, stop.future]).timeout(quiet, onTimeout: () => throw 'nothing more arrived');
   try {
-    final sums = await client.get(Uri.parse(u.sumsUrl));
+    final sums = await answer(client.get(Uri.parse(u.sumsUrl)));
     if (sums.statusCode != 200) throw HttpException("Couldn't get the release's checksums (${sums.statusCode})");
     final want = checksumFor(utf8.decode(sums.bodyBytes, allowMalformed: true), name);
     if (want == null) throw const FormatException("The release's checksums don't list this file");
-    final res = await client.send(http.Request('GET', Uri.parse(fileUrl)));
+    final res = await answer(client.send(http.Request('GET', Uri.parse(fileUrl))));
     if (res.statusCode != 200) throw HttpException('Download failed (${res.statusCode})');
     final total = res.contentLength ?? u.size;
     final sink = file.openWrite();
     var got = 0;
+    final pieces = StreamIterator(res.stream);
     try {
-      await for (final chunk in res.stream) {
+      while (await answer(pieces.moveNext())) {
         if (cancelled?.call() ?? false) throw const UpdateDownloadCancelled();
+        final chunk = pieces.current;
         sink.add(chunk);
         got += chunk.length;
         if (total > 0) onProgress(got / total);
       }
     } catch (_) {
+      unawaited(pieces.cancel().catchError((_) {}));
       await sink.close().catchError((_) {});
       if (await file.exists()) await file.delete();
       rethrow;
@@ -294,6 +307,7 @@ Future<File> downloadUpdate(
     }
     return file;
   } finally {
+    watch.cancel();
     client.close();
   }
 }
@@ -308,9 +322,14 @@ Future<void> allowInstalls() => encoreHost.updates.allowInstalls();
 /// version in place of this one; the app then restarts (see EncoreHost.updates).
 Future<void> installUpdate(File f) => encoreHost.updates.install(f);
 
-/// Opens a web page in the browser.
+/// Opens a web page in the browser (from a browser: in a new tab). Throws when it can't be opened.
 Future<void> openUrl(String url) async {
-  if (isDesktop && Platform.isWindows) {
+  if (isWeb) {
+    // (only a page: a "javascript:" address from a feed would run as part of Encore)
+    if (!const {'https', 'http'}.contains(Uri.tryParse(url)?.scheme) || !web.openPage(url)) {
+      throw StateError('The browser didn\'t open $url');
+    }
+  } else if (isDesktop && Platform.isWindows) {
     await Process.start('rundll32', ['url.dll,FileProtocolHandler', url], mode: ProcessStartMode.detached);
   } else if (isDesktop) {
     await Process.start('xdg-open', [url], mode: ProcessStartMode.detached);

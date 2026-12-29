@@ -6,8 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/account.dart';
 import '../data/link_import.dart';
 import '../data/subsonic.dart';
-import '../data/updates.dart' show openUrl;
-import 'actions.dart' show confirm, toast;
+import 'actions.dart' show confirm, openLink, toast;
 import 'screens/getting.dart' show requestWhen;
 import 'sheets.dart';
 import 'state.dart' show playlistProvider, playlistsProvider;
@@ -414,7 +413,7 @@ class _LinkedSheet extends ConsumerWidget {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.open_in_new_rounded),
               title: Text('Open it in ${p.serviceName}'),
-              onTap: () => openUrl(p.url).catchError((_) {}),
+              onTap: () => openLink(context, p.url),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,

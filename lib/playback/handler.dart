@@ -148,7 +148,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Timer? _reportTimer;
   DateTime? _podSavedAt; // last time a podcast position was saved
   String? _podDone; // the episode last marked played
-  String? _podActive; // the episode actually played this session (a restored queue mustn't overwrite newer progress)
+  String? _podActive; // the episode (or book) actually played this session (a restored queue mustn't overwrite newer progress)
+  DateTime? _podSince; // when it began to be played
+  String? _placeKnown; // the one whose newest place is the one here (see _knowPlace)
   bool _reportsWork = true; // the server understands playback reports
   String? _reportedId, _reportedState;
   bool isSuggested(String id) => _suggested.contains(id);
@@ -203,6 +205,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     });
     player.playingStream.distinct().listen((playing) {
       if (playing) _asleep = false;
+      if (!playing) {
+        _pausedAt = clock.now();
+      } else if (_pausedAt != null && clock.now().difference(_pausedAt!) > const Duration(minutes: 1)) {
+        _unknowPlace(); // you may have gone on with it on another device
+      }
       // a song you don't have that's still on its way: nothing plays until it's there (only silence would)
       if (playing && _waitingFor != null && currentSong?.id == _waitingFor) {
         player.pause();
@@ -474,6 +481,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (i + 1 >= _songs.length) return null;
     final chosen = _chosen(i);
     if (chosen == TransitionKind.cut) return null;
+    if (isPodcastId(_songs[i + 1].id)) return null; // it goes on at your place, not from its start
     return planTransition(
       length: dur,
       a: _mixInfo[_songs[i].id],
@@ -1404,6 +1412,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _songs
       ..clear()
       ..addAll(list);
+    _placeKnown = _placeKey(list[start].id); // where it starts is what you chose
+    _podActive = null;
     await player.setShuffleModeEnabled(false);
     if (list[start].id == _lastSongId) _lastSongId = null; // played again: a new play
     final ok = await _load(list, start, position: position);
@@ -1418,6 +1428,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// A new queue replaces the old one: autoplay songs go with it.
   void _newQueue() {
     _queueGen++;
+    _unknowPlace();
+    _pausedAt = null;
     _queueHistory.clear(); // what you played before isn't what this is about
     _autoplay.clear();
     _queued.clear();
@@ -1929,11 +1941,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           ? now
           : PodcastEpisode(id: e.id, duration: e.duration, position: mine.position, played: mine.played);
     }
+    for (final x in then) {
+      if (x.inProgress) episodePlaceSeen(x.id, x.position);
+    }
     // (loaded at that place: its start isn't heard first, and Play goes there too when it couldn't be loaded)
-    await playSongs(
+    final playing = playSongs(
       [e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())],
       position: place.inProgress ? Duration(milliseconds: place.position) : null,
     );
+    _placeKnown = null; // it's what the page says, which may have been open for long
+    await playing;
   }
 
   int _episodeRun = 0;
@@ -1948,17 +1965,117 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
   }
 
+  // ── Your place, when you've gone on with an episode or a book on another device ──
+  // A place played here goes over the server's only once that one is known: else a queue left on this device for a
+  // day, or an episode that starts in the queue, would put you back everywhere.
+  (String, Future<bool>)? _askingPlace;
+  DateTime? _pausedAt;
+  int _seeks = 0; // goes up with each place you choose yourself
+
+  /// What a place is kept for: the episode, or the whole book when it's one of its files.
+  static String _placeKey(String songId) => bookIdOf(songId) ?? songId;
+
+  void _unknowPlace() => _placeKnown = _podActive = null;
+
+  /// Asks the server for your place in [s] (the song you're on), and goes there when you've gone on with it on another
+  /// device. False while that isn't known: then what's played here stays on this device.
+  Future<bool> _knowPlace(Song s) {
+    final key = _placeKey(s.id);
+    if (_placeKnown == key) return Future.value(true);
+    final asking = _askingPlace;
+    if (asking != null && asking.$1 == key) return asking.$2;
+    final answer = _askPlace(s, key);
+    _askingPlace = (key, answer);
+    return answer.whenComplete(() {
+      if (identical(_askingPlace?.$2, answer)) _askingPlace = null;
+    });
+  }
+
+  Future<bool> _askPlace(Song s, String key) async {
+    final gen = _queueGen, seeks = _seeks, book = isAudiobookId(s.id);
+    final at = _held ? _restoredPosition : player.position;
+    final here = book ? ((bookSecond(s.id, at) ?? 0) * 1000).round() : at.inMilliseconds;
+    final kept = episodePlaces(books: book)[key];
+    int there;
+    bool over;
+    if (book) {
+      final b = await bookNow(s.id);
+      if (b == null) return false;
+      (there, over) = ((b.position * 1000).round(), b.finished);
+    } else {
+      final c = container.read(clientProvider);
+      if (c == null || container.read(offlineProvider)) return false;
+      PodcastEpisode? e;
+      try {
+        e = await c.podcastEpisode(s.id).timeout(const Duration(seconds: 10));
+      } catch (e) {
+        if (nothingKnown(e)) return false; // (else an older server that can't say)
+      }
+      (there, over) = (e?.position ?? 0, e?.played ?? false);
+    }
+    final cur = currentSong;
+    if (cur == null || _placeKey(cur.id) != key || gen != _queueGen) return false; // on to something else meanwhile
+    if (_placeKnown == key) return true;
+    final since = _podSince;
+    final played = _podActive == key && since != null ? clock.now().difference(since) : Duration.zero;
+    if (over) {
+      // heard to its end on another device: it stays so until you're really listening to it again
+      if (played < const Duration(minutes: 1)) return false;
+    } else {
+      // still where this device put it: you went to another place yourself, or heard more here. Else another one moved it
+      final elsewhere = kept != null && kept.sent ? there != kept.position : there > here;
+      if (elsewhere && there > 0 && (there - here).abs() > 10000) {
+        // The server was away when you started: you're in the middle of listening now. Neither jumps, and yours isn't
+        // told while it's behind
+        if (played > const Duration(seconds: 25)) return false;
+        if (seeks == _seeks) {
+          keepEpisodePlace(key, EpisodePlace(there, at: DateTime.now().millisecondsSinceEpoch, sent: true), book: book);
+          await _toPlace(there, book);
+        }
+      }
+    }
+    _placeKnown = key;
+    return true;
+  }
+
+  /// Goes to a place (ms) in the episode or the book you're on.
+  Future<void> _toPlace(int ms, bool book) async {
+    var i = _at ?? 0;
+    var to = Duration(milliseconds: ms);
+    if (book) {
+      final spot = bookSpot(ms / 1000);
+      if (spot == null) return;
+      i = _songs.indexWhere((x) => x.id == spot.$1);
+      if (i < 0) return;
+      to = spot.$2;
+    }
+    if (_held) {
+      _restoredIndex = i;
+      _restoredPosition = to;
+      return _heldChanged();
+    }
+    if (i == player.currentIndex) {
+      await player.seek(to);
+      _castSeek(to);
+    } else {
+      _userMoved(i > (player.currentIndex ?? 0));
+      await player.seek(to, index: i);
+    }
+    await _saveQueue();
+  }
+
   Future<void> _savePodcast() async {
     final s = currentSong;
-    if (s == null || !isPodcastId(s.id) || _podActive != s.id) return; // not played here yet: leave it alone
+    if (s == null || !isPodcastId(s.id) || _podActive != _placeKey(s.id)) return; // not played here yet: leave it alone
+    final now = _podSavedAt = DateTime.now();
+    final known = _placeKnown == _podActive || await _knowPlace(s);
+    if (currentSong?.id != s.id) return; // on to something else, or another part of the book
     if (isAudiobookId(s.id)) {
       // kept on Audiobookshelf, which doesn't need your music server (offline here means that one is away)
-      _podSavedAt = DateTime.now();
-      return saveBookPlace(s.id, player.position);
+      return known ? saveBookPlace(s.id, player.position) : null;
     }
     final c = container.read(clientProvider);
     if (c == null) return;
-    final now = _podSavedAt = DateTime.now();
     final pos = player.position.inMilliseconds;
     final len = (player.duration ?? Duration(seconds: s.duration ?? 0)).inMilliseconds;
     final played = len > 0 && pos >= len * 0.95;
@@ -1966,7 +2083,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _podDone = played ? s.id : null;
     final place = EpisodePlace(played ? 0 : pos, played: played, at: now.millisecondsSinceEpoch);
     keepEpisodePlace(s.id, place);
-    if (container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
+    if (!known || container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
     await _sendPlace(c, s.id, place);
   }
 
@@ -2008,7 +2125,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         final mine = episodePlaces()[id];
         if (mine == null || mine.sent) continue; // told meanwhile
         there != null && serverPlaceWins(mine, there.position)
-            ? keepEpisodePlace(id, EpisodePlace(there.position, played: there.played, at: mine.at, sent: true))
+            ? keepEpisodePlace(id, null) // (a queue left at the place here is then behind: _knowPlace)
             : await _sendPlace(c, id, mine);
       }
     } catch (_) {
@@ -2663,6 +2780,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     } else if (_handOffAt != null) {
       _cancelFade(); // moved on again while the main player was taking over: that hand-over is off
     }
+    if (was != null && sameQueue && !_loading && isPodcastId(s.id) && _placeKey(was.id) != _placeKey(s.id)) _resume(s);
     mediaItem.add(_mediaItem(s));
     _rebroadcast(); // its heart and its skip buttons
     _fetchArt(s);
@@ -2675,6 +2793,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _reportSoon();
     _fetchMixInfo(i);
   }
+
+  /// An episode's (or a book's) turn in the queue, which starts at 0:00: on from where you stopped. (What the server
+  /// says is asked right after: [_knowPlace].)
+  void _resume(Song s) {
+    _unknowPlace();
+    final at = _keptPlace(s);
+    if (at > player.position) player.seek(at);
+  }
+
+  /// Where you stopped in an episode, as far as it's known here.
+  Duration _keptPlace(Song s) => Duration(milliseconds: episodePlaces()[s.id]?.position ?? 0);
 
   /// The song ended and starts again by itself: Repeat one, Repeat all with one song, or the same song twice in a row
   /// in the queue. ([_onIndex] only notices another song.)
@@ -2775,7 +2904,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final s = currentSong;
     if (s != null && isPodcastId(s.id)) {
       // podcasts: keep where you are on the server (every 15 s), and mark the episode played near its end
-      if (player.playing) _podActive = s.id;
+      if (_loading) return; // (the player may still be at the place in the song before)
+      if (player.playing && _podActive != _placeKey(s.id)) {
+        _podActive = _placeKey(s.id);
+        _podSince = clock.now();
+        _podSavedAt = null;
+      }
       if (player.playing && (_podSavedAt == null || now.difference(_podSavedAt!) > const Duration(seconds: 15))) {
         _savePodcast();
       }
@@ -2948,6 +3082,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         // a downloaded book plays from its files here (offline too)
         final kept = container.read(bookDownloadsProvider).kept;
         await reopenBooks([for (final s in songs) s.id], local: {for (final e in kept.entries) e.key: e.value.tracks});
+        if (gen != _queueGen || _songs.isNotEmpty) return; // Audiobookshelf took long: something else plays by now
       }
       final position = Duration(milliseconds: (j['position'] as num?)?.toInt() ?? 0);
       // where it is until it loads (the 5-second save keeps this, not the empty player's 0:00 of song 1)
@@ -2970,8 +3105,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await _load(songs, index, position: position, quiet: true);
       _broadcastQueue();
       _rebroadcast();
+      _pausedAt = clock.now(); // (asked again if you press Play much later)
+      final cur = currentSong;
+      if (gen == _queueGen && !player.playing && cur != null && isPodcastId(cur.id)) unawaited(_knowPlace(cur));
     } catch (_) {
-      _songs.clear();
+      if (gen == _queueGen) _songs.clear();
     } finally {
       _restoring = false;
     }
@@ -3071,6 +3209,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> seek(Duration position) async {
     if (_fadeFrom != null) _cancelFade();
+    _seeks++;
     await player.seek(position);
     _castSeek(position);
     _reportSoon();
@@ -3122,7 +3261,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (!_loaded) {
       // a queue that couldn't load yet (no server at start-up): it's tried again from the song picked
       _restoredIndex = index;
-      _restoredPosition = Duration.zero;
+      _restoredPosition = _keptPlace(_songs[index]);
       return startPlaying();
     }
     _userMoved(index > (player.currentIndex ?? 0));
