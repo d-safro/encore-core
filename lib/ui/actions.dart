@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../data/account.dart';
 import '../data/library.dart';
 import '../data/library_pins.dart';
+import '../data/mixes.dart';
 import '../data/models.dart';
 import '../data/my_library.dart';
 import '../data/playlist_add.dart';
@@ -197,10 +198,22 @@ Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
   }
 }
 
+/// The playlists you can add songs to: yours, or anyone's when you're an admin. Not the smart ones (their rules pick the
+/// songs) or your mixes (made anew every so often, without what you added).
+Future<List<Playlist>> _takeSongs(ProviderContainer box) async {
+  Future<T?> soon<T>(Future<T> f) => f.then<T?>((v) => v).timeout(const Duration(seconds: 3)).catchError((_) => null);
+  final mixes = soon(box.read(mixesProvider.future));
+  final lists = await box.read(repoProvider).playlists();
+  final made = {for (final m in (await mixes)?.mixes ?? const <Mix>[]) m.playlistId};
+  final me = box.read(accountProvider).value?.username ?? '';
+  final all = lists.every((p) => _isOwn(me, p)) || ((await soon(box.read(meProvider.future)))?.admin ?? false);
+  return [for (final p in lists) if (!p.readonly && !made.contains(p.id) && (all || _isOwn(me, p))) p];
+}
+
 Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs) async {
   final c = ref.read(clientProvider);
   if (c == null || songs.isEmpty) return;
-  final lists = await ref.read(repoProvider).playlists();
+  final lists = await _takeSongs(ProviderScope.containerOf(context, listen: false));
   if (!context.mounted) return;
   final choice = isDesktop
       // the desktop: a second menu where the first was, as "Add to playlist ›" leads you to expect
@@ -375,10 +388,9 @@ class PlaylistSpot {
 }
 
 /// Whether it's your own playlist (a server that doesn't say whose it is only lists yours).
-bool ownPlaylist(WidgetRef ref, Playlist p) {
-  final me = ref.watch(accountProvider).value?.username ?? '';
-  return me.isNotEmpty && (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase());
-}
+bool ownPlaylist(WidgetRef ref, Playlist p) => _isOwn(ref.watch(accountProvider).value?.username ?? '', p);
+
+bool _isOwn(String me, Playlist p) => me.isNotEmpty && (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase());
 
 /// Whether you can change this playlist, as the server decides (Conductor's and Navidrome's rule): yours, or any
 /// when you're an admin. Someone else's public playlist is only for listening. Friends invited through Chorus add

@@ -255,4 +255,26 @@ void main() {
     router.pop();
     await settle(t);
   });
+
+  for (final admin in [false, true]) {
+    testWidgets('Add to playlist offers the ones that take songs${admin ? ' (an admin)' : ''}', (t) async {
+      if (!asPhone) return;
+      fakeAdmin = admin;
+      playlistStore = FakePlaylists([
+        FakePlaylist('pl1', 'Mine', []),
+        FakePlaylist('pl2', 'Ann\'s', [], owner: 'ann', public: true),
+        FakePlaylist('pl3', 'Smart', [])..readonly = true,
+        FakePlaylist('pl4', 'Daily Mix', []),
+      ])..mixes.add('pl4');
+      addTearDown(() {
+        playlistStore = null;
+        fakeAdmin = false;
+      });
+      await pumpPhone(t, '/album/al1');
+      await _choose(t, _title('s1-1'), 'Add to playlist');
+      await settle(t);
+      final offered = [for (final x in t.widgetList<ListTile>(find.byType(ListTile))) (x.title as Text?)?.data];
+      expect(offered.where({'Mine', 'Ann\'s', 'Smart', 'Daily Mix'}.contains), ['Mine', if (admin) 'Ann\'s']);
+    });
+  }
 }
