@@ -181,4 +181,36 @@ void main() {
       await a.close();
     });
   });
+
+  group('the notification\'s heart', () {
+    test('changes as you like the song there, and a second tap takes it back', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      expect(a.heart, 'Like');
+      await a.now(() => a.player.customAction('toggleStar'));
+      expect(a.heart, 'Unlike');
+      await a.now(() => a.player.customAction('toggleStar'));
+      expect((a.heart, a.player.currentSong!.starred), ('Like', false));
+      await a.close();
+    });
+
+    test('changes as you like the song in the app', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      await a.now(() => a.player.updateSong(a.player.currentSong!.copyWith(starred: true)));
+      expect(a.heart, 'Unlike');
+      await a.close();
+    });
+
+    test('and the skip buttons are the next item\'s as soon as it starts', () async {
+      final a = await _App.start(audio, settings: {'skipButtons': 'spoken'});
+      List<String> buttons() => [for (final c in a.player.playbackState.value.controls) c.label];
+      await a.play([songs(1).first, const Song(id: 'pe-1', title: 'Episode', duration: 180)]);
+      await a.now(() => a.sound.next());
+      final now = buttons();
+      await a.now(() => a.sound.at(sec(10))); // the player says something: they're right by then
+      expect(now, buttons());
+      await a.close();
+    });
+  });
 }

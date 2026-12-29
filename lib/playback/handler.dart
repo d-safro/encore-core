@@ -1455,6 +1455,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     if (mediaItem.value?.id == s.id) mediaItem.add(_mediaItem(s));
     _broadcastQueue();
+    _rebroadcast(); // the notification's heart is one of its buttons
   }
 
   Song? get currentSong {
@@ -2384,6 +2385,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _cancelFade(); // moved on again while the main player was taking over: that hand-over is off
     }
     mediaItem.add(_mediaItem(s));
+    _rebroadcast(); // its heart and its skip buttons
     _fetchArt(s);
     _applyReplayGain();
     if (_cast != null) _castCurrent();
