@@ -1247,20 +1247,22 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Load a new queue. If the first song can't be loaded (server down, file gone, unreadable file), start
   /// from the next one that loads. False when none would (nothing should then claim to be playing).
   bool _loading = false; // a queue is being loaded (its errors are handled there)
+  int _loadRun = 0; // goes up with each queue being loaded: an older one leaves the newer alone
 
   Future<bool> _load(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
     _cancelFade(); // a blend into the old queue's next song can't carry on into this one
     _loading = true;
+    final run = ++_loadRun;
     try {
       return await _loadNow(list, index, position: position, quiet: quiet);
     } finally {
-      _loading = false;
+      if (run == _loadRun) _loading = false;
     }
   }
 
   Future<bool> _loadNow(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
-    final offline = container.read(offlineProvider);
-    final edits = _heldEdits;
+    var offline = container.read(offlineProvider);
+    final edits = _heldEdits, run = _loadRun;
     // changed while it was being loaded: the player is given the queue as it is now
     Future<bool> again() => _loadNow(List.of(_songs), _restoredIndex, position: _restoredPosition, quiet: quiet);
     for (var i = index, tries = 0; i < list.length && tries < 6; i++) {
@@ -1269,11 +1271,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _restoredIndex = i; // where it is until it's loaded: the player still says song 1, 0:00 (or the old queue's)
       _restoredPosition = i == index ? position ?? Duration.zero : Duration.zero;
       try {
-        await player.setAudioSources(
+        final loading = player.setAudioSources(
           list.map(_source).toList(),
           initialIndex: i,
           initialPosition: i == index ? position : null,
         );
+        if (offline || _onDevice(list[i]) || isAudiobookId(list[i].id)) {
+          await loading;
+        } else if (!await _loadedOrGone(loading)) {
+          if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
+          if (edits != _heldEdits) return again();
+          offline = true;
+          continue;
+        }
         if (edits != _heldEdits && _songs.isNotEmpty) return again();
         if (i != index && !quiet) {
           playerNotices.add("Couldn't play \"${list[index].title}\", skipped it");
@@ -1284,12 +1294,18 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } on PlayerException catch (_) {
         // a file on this device that won't open says nothing about the server
         if (!isLocalFileId(list[i].id)) container.read(serverReachableProvider.notifier).suspect();
+        if (!offline && !_onDevice(list[i]) && !isAudiobookId(list[i].id)) {
+          // the server gone, or only this song? The next one would take as long to fail (half a minute on the phone)
+          offline = container.read(offlineProvider) || !await _serverAnswers();
+          if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
+        }
         if (edits != _heldEdits && _songs.isNotEmpty) return again();
       } on PlayerInterruptedException catch (_) {
         return false; // replaced by a newer request
       }
     }
     _loaded = false;
+    player.pause(); // (something else was playing when this queue was picked)
     _restoredIndex = index; // pressing play tries again from here
     _restoredPosition = position ?? Duration.zero;
     if (!offline && index < list.length) _diagnose(list[index]);
@@ -1299,6 +1315,28 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       );
     }
     return false;
+  }
+
+  /// Waits for a song being loaded from the server ([loading]). When that takes long, the server is asked whether it's
+  /// there, and once the app knows that it isn't, the song is given up: false.
+  Future<bool> _loadedOrGone(Future<void> loading) async {
+    final run = _loadRun;
+    final gone = Completer<bool>();
+    final slow = Timer(const Duration(seconds: 5), () => container.read(serverReachableProvider.notifier).suspect());
+    final watch = container.listen(offlineProvider, (_, away) {
+      if (away && !gone.isCompleted) gone.complete(false);
+    });
+    try {
+      final loaded = await Future.any([loading.then((_) => true), gone.future]);
+      if (!loaded && run == _loadRun && _songs.isNotEmpty) {
+        // (else it would go on trying, and could start by itself later)
+        await _quiet(() => player.stop().timeout(const Duration(seconds: 2)));
+      }
+      return loaded;
+    } finally {
+      slow.cancel();
+      watch.close();
+    }
   }
 
   /// Whether the player holds the queue. A restored queue that couldn't load (server away at start-up)

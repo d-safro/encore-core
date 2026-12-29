@@ -18,7 +18,7 @@ class FakeAudio extends JustAudioPlatform {
   /// Songs (their ids) that can't be played: a player that gets to one fails.
   final broken = <String>{};
 
-  /// While set, every load fails after this long (a server that's gone: the phone's player tries for half a minute).
+  /// While set, every load from an address fails after this long (a server that's gone: the phone's player tries for half a minute).
   Duration? loadsFailAfter;
 
   /// The addresses the queue's songs were last loaded from, in order.
@@ -215,7 +215,9 @@ class FakePlayer extends AudioPlayerPlatform {
     state = ProcessingStateMessage.loading;
     _emit();
     await _reply('load');
-    if (_audio.loadsFailAfter case final after?) {
+    final first = (request.audioSourceMessage as ConcatenatingAudioSourceMessage).children.elementAtOrNull(index);
+    final file = first is UriAudioSourceMessage && first.uri.startsWith('file:');
+    if (_audio.loadsFailAfter case final after? when !file) {
       await Future<void>.delayed(after);
       if (gone) throw PlatformException(code: 'abort', message: 'Connection aborted');
       fail();

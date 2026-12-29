@@ -28,9 +28,11 @@ import 'fake_audio.dart';
 
 Duration sec(num s) => Duration(milliseconds: (s * 1000).round());
 
-class _NoDownloads extends DownloadsNotifier {
+class _Downloads extends DownloadsNotifier {
+  _Downloads(this.ids);
+  final List<String> ids;
   @override
-  DownloadsState build() => const DownloadsState();
+  DownloadsState build() => DownloadsState(files: {for (final id in ids) id: '/downloads/$id'});
 }
 
 List<Song> songs(int n, {int secs = 180}) =>
@@ -47,6 +49,7 @@ class _App {
     bool serverAway = false,
     bool realReach = false,
     bool offline = false,
+    List<String> downloaded = const [],
   }) async {
     final a = _App._(audio)..serverAway = serverAway;
     a._do(() {
@@ -70,7 +73,7 @@ class _App {
         if (!realReach) offlineProvider.overrideWithValue(offline),
         connectivityProvider.overrideWith((ref) => Stream.value([ConnectivityResult.wifi])),
         onWifiProvider.overrideWithValue(true),
-        downloadsProvider.overrideWith(_NoDownloads.new),
+        downloadsProvider.overrideWith(() => _Downloads(downloaded)),
       ]);
       a.container.read(settingsProvider.notifier).update({
         'crossfade': 0,
@@ -487,6 +490,87 @@ void main() {
       await a.play(songs(2, secs: 2));
       await hear(a);
       expect(a.plays, 2);
+      await a.close();
+    });
+  });
+
+  group('the server stops answering, and the app hasn\'t noticed yet', () {
+    Future<_App> gone({List<String> downloaded = const []}) async {
+      final a = await _App.start(audio, realReach: true, downloaded: downloaded);
+      await a.wait(5);
+      await a.play(songs(2));
+      expect(audio.heard, 'main:s1');
+      a.serverAway = true;
+      return a;
+    }
+
+    Future<void> tap(_App a) => a.now(() => a.player.playSongs([for (var i = 1; i <= 12; i++) Song(id: 'n$i', title: 'New $i')]));
+    int loads() => audio.made.expand((p) => p.asked).where((e) => e.startsWith('load n1 ')).length;
+    const away = "Can't reach your server, and none of these songs are downloaded";
+
+    test('a queue you start says so within half a minute, however long a song takes to fail', () async {
+      final a = await gone();
+      audio.loadsFailAfter = sec(35); // as the phone's player: four tries of 8 s
+      final from = a._time.elapsed.inSeconds;
+      await tap(a);
+      await a.wait(30, step: 0.25);
+      expect(a.said.map((e) => e.$2), [away]);
+      expect(a.said.single.$1 - from, lessThan(25));
+      expect((audio.heard, a.player.player.playing), ('', false), reason: 'nothing claims to be playing');
+      await a.wait(60, step: 0.25);
+      expect((loads(), a.said.length), (1, 1), reason: 'the other songs aren\'t tried one after another');
+      // back again: Play plays the song you picked
+      a.serverAway = false;
+      audio.loadsFailAfter = null;
+      await a.wait(30, step: 0.25);
+      await a.now(() => a.player.play());
+      await a.wait(1);
+      expect((audio.heard, a.showing), ('main:n1', 'n1'));
+      await a.close();
+    });
+
+    test('a downloaded song further on plays instead', () async {
+      final a = await gone(downloaded: ['n4']);
+      audio.loadsFailAfter = sec(35);
+      await tap(a);
+      await a.wait(30, step: 0.25);
+      expect((audio.heard, a.showing), ('main:n4', 'n4'));
+      expect(a.said.map((e) => e.$2), ['Couldn\'t play "New 1", skipped it']);
+      await a.wait(60, step: 0.25); // the load given up on fails by now
+      expect((audio.heard, a.showing), ('main:n4', 'n4'));
+      await a.close();
+    });
+
+    test('and at once when each fails at once', () async {
+      final a = await gone();
+      audio.loadsFailAfter = sec(3);
+      await tap(a);
+      await a.wait(12, step: 0.25);
+      expect(a.said.map((e) => e.$2), [away]);
+      expect(loads(), 1);
+      await a.close();
+    });
+
+    test('something else picked meanwhile plays, and the first one says no more', () async {
+      final a = await gone();
+      audio.loadsFailAfter = sec(3);
+      await tap(a);
+      await a.wait(4, step: 0.25); // it failed, and the server is being asked
+      a.serverAway = false;
+      audio.loadsFailAfter = null;
+      await a.play(songs(3));
+      await a.wait(20, step: 0.25);
+      expect((audio.heard, a.showing), ('main:s1', 's1'));
+      expect(a.said, isEmpty);
+      await a.close();
+    });
+
+    test('the server is there and the songs are broken: the first one that plays does', () async {
+      final a = await _App.start(audio, realReach: true);
+      audio.broken.addAll(['s1', 's2']);
+      await a.play(songs(4));
+      expect((audio.heard, a.showing), ('main:s3', 's3'));
+      expect(a.said.map((e) => e.$2), ['Couldn\'t play "Song 1", skipped it']);
       await a.close();
     });
   });
