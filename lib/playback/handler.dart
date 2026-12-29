@@ -202,6 +202,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
     });
     player.playingStream.distinct().listen((playing) {
+      if (playing) _asleep = false;
       // a song you don't have that's still on its way: nothing plays until it's there (only silence would)
       if (playing && _waitingFor != null && currentSong?.id == _waitingFor) {
         player.pause();
@@ -231,8 +232,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _reportSoon();
     });
     player.processingStateStream.listen((s) {
-      if (s == ProcessingState.completed && _extras.sleepAfterTrack) _sleepNow();
-      if (s == ProcessingState.completed && !_extras.sleepAfterTrack) _continueAfterEnd();
+      if (s == ProcessingState.completed) _extras.sleepAfterTrack ? _sleepNow() : _continueAfterEnd();
       if (s == ProcessingState.completed || s == ProcessingState.idle) _reportSoon();
     });
     container.listen(settingsProvider, (prev, next) => _applySettings(prev, next), fireImmediately: true);
@@ -1835,7 +1835,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await player.addAudioSources(add.map(_source).toList());
       _broadcastQueue();
       _scheduleSave();
-      if (ended && !_extras.sleepAfterTrack) {
+      if (ended && !_extras.sleepAfterTrack && !_asleep) {
         // the last song finished before these were ready: carry on with them
         await player.seek(Duration.zero, index: next);
         player.play();
@@ -2768,7 +2768,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     );
   }
 
+  bool _asleep = false; // the sleep timer stopped the music, and it hasn't been started again
+
   void _sleepNow() {
+    _asleep = true;
     _sleepTimer?.cancel();
     pause();
     _setExtras(PlayerExtras(speed: _extras.speed));
@@ -2786,6 +2789,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       // the place it was held at (not the player's: it holds nothing that loaded)
       final i = _restoredIndex.clamp(0, _songs.length - 1);
       if (!await _load(List.of(_songs), i, position: _restoredPosition)) return;
+    } else if (_asleep && player.processingState == ProcessingState.completed && _songs.isNotEmpty) {
+      // it went to sleep at the queue's end, and a song that has ended doesn't play on: what came after it
+      // meanwhile, else that song again (and autoplay is asked for more)
+      await player.seek(Duration.zero, index: min((player.currentIndex ?? 0) + 1, _songs.length - 1));
+      _keepGoing();
     }
     await player.play();
   }

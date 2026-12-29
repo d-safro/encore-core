@@ -3,11 +3,13 @@
 // pretend time, as in never_two_songs_test.dart; plays are counted on the real clock, so those tests take seconds.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
+import 'package:encore_core/data/db.dart';
 import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
@@ -20,6 +22,7 @@ import 'package:http/testing.dart';
 import 'package:just_audio/just_audio.dart' show LoopMode;
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'fake_audio.dart';
 
@@ -52,6 +55,7 @@ class _App {
           const Credentials('https://music.test', 'me', 'pw'),
           httpClient: MockClient((r) async {
             if (a.serverAway) await Completer<void>().future; // no answer at all
+            if (a.answersAfter > 0) await Future<void>.delayed(Duration(seconds: a.answersAfter));
             if (a.refuses) throw http.ClientException('away');
             a.asked.add(r.url);
             return http.Response(jsonEncode({
@@ -87,6 +91,7 @@ class _App {
   late final ProviderContainer container;
   late final EncoreAudioHandler player;
   bool serverAway = false, refuses = false;
+  int answersAfter = 0; // seconds
   final asked = <Uri>[];
   final said = <(int, String)>[]; // when (seconds), what
 
@@ -148,6 +153,14 @@ Future<void> saved(List<Song> songs, int index, [Map<String, dynamic> more = con
 
 void main() {
   late FakeAudio audio;
+
+  // autoplay looks at the liked and the downloaded songs too
+  setUpAll(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfiNoIsolate;
+    await databaseFactory.setDatabasesPath((await Directory.systemTemp.createTemp('player')).path);
+    libraryDb = await LibraryDb.open(file: 'player.db');
+  });
 
   setUp(() async {
     // no platform underneath: every plugin call is answered "not here" at once
@@ -389,6 +402,42 @@ void main() {
       await a.wait(0.5);
       expect(a.showing, 's1');
       await asleep(a);
+    });
+
+    // autoplay's songs couldn't be got when the last song started; [comesBack]: they can be at its end, or only later
+    for (final late in [false, true]) {
+      test('on the last song: autoplay doesn\'t start the music again${late ? ' when its songs come late' : ''}', () async {
+        final a = await _App.start(audio, settings: {'autoplay': true});
+        late ? a.answersAfter = 5 : a.refuses = true;
+        await a.play(songs(1));
+        await a.wait(2);
+        a.player.setSleepTimer(null, afterTrack: true);
+        a.refuses = false;
+        await a.now(() => a.sound.ended());
+        await a.wait(20);
+        expect(a.queue, late ? startsWith('s1 auto') : 's1');
+        expect((audio.heard, a.player.player.playing), ('', false));
+        // in the morning Play plays, and autoplay is there again
+        await a.now(() => a.player.play());
+        await a.wait(20);
+        expect(a.sound.heard, isTrue);
+        expect(a.sound.song, late ? startsWith('auto') : 's1');
+        expect(a.queue, startsWith('s1 auto'));
+        await a.close();
+      });
+    }
+
+    test('not chosen: autoplay goes on after the last song', () async {
+      final a = await _App.start(audio, settings: {'autoplay': true});
+      a.refuses = true;
+      await a.play(songs(1));
+      await a.wait(2);
+      a.refuses = false;
+      await a.now(() => a.sound.ended());
+      await a.wait(5);
+      expect(a.sound.heard, isTrue);
+      expect(a.sound.song, startsWith('auto'));
+      await a.close();
     });
 
     test('when the queue has the same song twice in a row', () async {
