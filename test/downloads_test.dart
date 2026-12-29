@@ -86,4 +86,23 @@ void main() {
     c.read(settingsProvider.notifier).update({'offlineMode': false});
     expect(await until(() => c.read(downloadsProvider).files.length == 5), isTrue);
   });
+
+  test("removing everything also calls off the songs still waiting, and switches the collections off", () async {
+    rig.answer = (r) async {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.pin('library', DownloadRig.songs(20));
+    expect(await until(() => c.read(downloadsProvider).files.length >= 3), isTrue);
+    await n.removeAll();
+    expect(rig.savedQueue, isEmpty);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    final now = c.read(downloadsProvider);
+    expect([...now.files.keys, ...now.progress.keys, ...now.pins], isEmpty);
+    expect(n.queued, 0);
+    expect(await libraryDb.downloads(), isEmpty);
+    expect(Directory('${rig.tmp.path}/music/a').listSync(), isEmpty);
+  });
 }

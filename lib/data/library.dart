@@ -1361,11 +1361,22 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     await prefs.setString('podcastDone', jsonEncode(done));
   }
 
+  /// Everything off this device: the songs that are here, those still waiting or on their way, and every collection's
+  /// switch.
+  Future<void> removeAll() async {
+    await loaded;
+    _savePins(const {});
+    await remove({...state.files.keys, ..._queue.keys, for (final l in _waiting.values) ...l.map((s) => s.id)});
+  }
+
   Future<void> remove(Iterable<String> ids) async {
     final files = {...state.files};
     final gone = <String>{};
     final progress = {...state.progress};
     var dequeued = false;
+    for (final l in _waiting.values) {
+      l.removeWhere((s) => ids.contains(s.id));
+    }
     for (final id in ids) {
       final q = _queue.remove(id); // still on its way: called off, and its partial file goes
       if (q != null) {
@@ -1450,7 +1461,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final fresh = <String>{};
     for (final k in state.pins) {
       final l = await _pinSongs(k, keep: true);
-      if (l == null) continue;
+      if (l == null || !state.pins.contains(k)) continue; // (switched off meanwhile)
       final list = l.where((s) => !s.isLookup && !has(s.id) && !_queue.containsKey(s.id)).toList();
       fresh.addAll(list.map((s) => s.id));
       await download(list);

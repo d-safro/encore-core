@@ -1120,10 +1120,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                         'Frees the space on the $deviceWord. Your server keeps everything.',
                         ok: 'Remove all',
                       )) {
-                        for (final k in [...dl.pins]) {
-                          ref.read(downloadsProvider.notifier).unpin(k, const []);
-                        }
-                        ref.read(downloadsProvider.notifier).remove(songs.map((e) => e.id));
+                        await ref.read(downloadsProvider.notifier).removeAll();
                       }
                     },
                     child: const Text('Remove all'),
