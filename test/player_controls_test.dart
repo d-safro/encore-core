@@ -279,4 +279,70 @@ void main() {
       await a.close();
     });
   });
+
+  group('a queue that couldn\'t load at the start (the server away), held at s3, 1:00', () {
+    for (final to in [ShuffleKind.on, ShuffleKind.smart, ShuffleKind.off]) {
+      test('shuffle ${to.name}: still that song, and Play goes on with it', () async {
+        final list = songs(40);
+        // (switched off: a shuffled queue)
+        await saved(list, 2, to == ShuffleKind.off
+            ? {'shuffle': 'on', 'original': [for (final s in list.reversed) s.id]}
+            : const {});
+        audio.loadsFailAfter = Duration.zero;
+        final a = await _App.start(audio, serverAway: true);
+        await a.wait(8);
+        await a.now(() => a.player.setShuffleKind(to));
+        await a.wait(1);
+        expect((a.player.currentSong!.id, a.player.shuffleKind), ('s3', to));
+        expect(a.queue, isNot(list.map((s) => s.id).join(' ')), reason: 'the rest is in another order');
+        expect(a.queue.split(' ').toSet().length, 40);
+        // the server is back
+        a.serverAway = false;
+        audio.loadsFailAfter = null;
+        await a.now(() => a.player.play());
+        await a.wait(1);
+        expect((audio.heard, a.showing, audio.main.song), ('main:s3', 's3', 's3'));
+        expect(audio.main.position, const Duration(minutes: 1));
+        expect(audio.main.songs.join(' '), a.queue);
+        await a.close();
+      });
+    }
+
+    test('known to be offline: shuffle really shuffles', () async {
+      await saved(songs(40), 2);
+      final a = await _App.start(audio, offline: true);
+      await a.wait(1);
+      await a.now(() => a.player.setShuffleKind(ShuffleKind.on));
+      expect(a.player.currentSong!.id, 's3');
+      expect(a.queue, isNot(songs(40).map((s) => s.id).join(' ')));
+      await a.close();
+    });
+
+    test('smart shuffle back to plain: its picks go, the song stays', () async {
+      await saved(songs(6), 2, {'shuffle': 'smart', 'suggested': ['s2', 's5'], 'original': ['s6', 's4', 's3', 's1']});
+      final a = await _App.start(audio, offline: true);
+      await a.wait(1);
+      await a.now(() => a.player.setShuffleKind(ShuffleKind.on));
+      expect((a.queue, a.player.currentSong!.id), ('s1 s3 s4 s6', 's3'));
+      await a.close();
+    });
+
+    test('shuffle on while it still loads: what plays is what is shown', () async {
+      await saved(songs(40), 2);
+      audio.stall('load');
+      final a = await _App.start(audio);
+      await a.wait(3);
+      await a.now(() => a.player.setShuffleKind(ShuffleKind.on));
+      await a.now(() => a.player.playNext([x]));
+      await a.now(audio.answer);
+      await a.wait(1);
+      await a.now(() => a.player.play());
+      await a.wait(1);
+      expect((audio.heard, a.showing), ('main:s3', 's3'));
+      expect(audio.main.position, const Duration(minutes: 1));
+      expect(audio.main.songs.join(' '), a.queue);
+      expect(a.queue, isNot(songs(40).map((s) => s.id).join(' ')));
+      await a.close();
+    });
+  });
 }

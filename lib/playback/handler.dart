@@ -1257,6 +1257,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   Future<bool> _loadNow(List<Song> list, int index, {Duration? position, bool quiet = false}) async {
     final offline = container.read(offlineProvider);
+    final edits = _heldEdits;
+    // changed while it was being loaded: the player is given the queue as it is now
+    Future<bool> again() => _loadNow(List.of(_songs), _restoredIndex, position: _restoredPosition, quiet: quiet);
     for (var i = index, tries = 0; i < list.length && tries < 6; i++) {
       if (offline && !_onDevice(list[i])) continue; // can't stream it: don't even try
       tries++;
@@ -1268,6 +1271,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           initialIndex: i,
           initialPosition: i == index ? position : null,
         );
+        if (edits != _heldEdits && _songs.isNotEmpty) return again();
         if (i != index && !quiet) {
           playerNotices.add("Couldn't play \"${list[index].title}\", skipped it");
           if (!offline) _diagnose(list[index]);
@@ -1277,6 +1281,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } on PlayerException catch (_) {
         // a file on this device that won't open says nothing about the server
         if (!isLocalFileId(list[i].id)) container.read(serverReachableProvider.notifier).suspect();
+        if (edits != _heldEdits && _songs.isNotEmpty) return again();
       } on PlayerInterruptedException catch (_) {
         return false; // replaced by a newer request
       }
@@ -1305,9 +1310,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// The song you're on: the player's, or the held one ([_held]).
   int? get _at => _held ? _restoredIndex : player.currentIndex;
 
+  int _heldEdits = 0; // goes up with each change to a held queue (one being loaded is then loaded again)
+
   /// A held queue was changed: the player holds none of it (it's loaded from [_songs] on play), so only
   /// the place and what's shown change.
   void _heldChanged() {
+    _heldEdits++;
     _broadcastQueue();
     _rebroadcast();
     final cur = currentSong;
@@ -2097,7 +2105,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Switch between off, shuffle and smart shuffle without interrupting the song that's playing.
   Future<void> setShuffleKind(ShuffleKind k) async {
     if (k != ShuffleKind.off) prefs.setBool('smartShuffle', k == ShuffleKind.smart);
-    final i = player.currentIndex;
+    final i = _at;
     if (k == _shuffleKind || _songs.isEmpty || i == null || i >= _songs.length) {
       _shuffleKind = k;
       _rebroadcast();
@@ -2137,6 +2145,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _shuffleKind = k; // shuffle → smart: same order, picks get added
     }
     _rebroadcast();
+    if (_held) return; // nothing is added to a queue the player doesn't hold yet
     if (k == ShuffleKind.smart) {
       _smartNoticeShown = false;
       _smartFill();
@@ -2147,6 +2156,15 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Replace everything around the playing song (index [i]) with [before] and [after]; it keeps playing.
   Future<void> _replaceAround(int i, List<Song> before, List<Song> after) async {
     final cur = _songs[i];
+    if (_held) {
+      _songs
+        ..clear()
+        ..addAll(before.map(_hearted))
+        ..add(cur)
+        ..addAll(after.map(_hearted));
+      _restoredIndex = before.length;
+      return _heldChanged();
+    }
     _rearranging = true;
     try {
       if (i + 1 < _songs.length) await player.removeAudioSourceRange(i + 1, _songs.length);
@@ -2170,17 +2188,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Take smart-shuffle picks out of the queue (but not the one playing).
   Future<void> _removePicks() async {
-    final cur = player.currentIndex ?? -1;
+    final held = _held;
+    final cur = _at ?? -1;
     _rearranging = true;
     try {
       for (var k = _songs.length - 1; k >= 0; k--) {
         if (k != cur && _suggested.contains(_songs[k].id)) {
           _songs.removeAt(k);
-          await player.removeAudioSourceAt(k);
+          if (!held) await player.removeAudioSourceAt(k);
+          if (held && k < cur) _restoredIndex--;
         }
       }
     } finally {
       _rearranging = false;
+    }
+    if (held) {
+      _suggested.removeWhere((id) => id != currentSong?.id);
+      _pickPool.clear();
+      return _heldChanged();
     }
     _onIndex(player.currentIndex);
     final now = player.currentIndex;
@@ -2348,6 +2373,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// so only a real change counts.)
   void _onIndex(int? i) {
     if (_rearranging || i == null || i >= _songs.length) return;
+    if (_held && i != _restoredIndex) return; // held elsewhere: the player's place is an older one
     final s = _songs[i];
     if (s.id == _lastSongId) return; // same song, maybe moved by a queue edit: not a new track
     _lastSongId = s.id;
