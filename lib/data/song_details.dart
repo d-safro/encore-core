@@ -268,7 +268,7 @@ class DetailsChanged extends Notifier<int> {
     state++;
     _soon?.cancel();
     _soon = Timer(const Duration(seconds: 2), () {
-      if (ref.mounted) unawaited(ref.read(syncProvider.notifier).sync());
+      if (ref.mounted) unawaited(ref.read(syncProvider.notifier).syncAgain());
     });
   }
 }

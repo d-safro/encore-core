@@ -230,7 +230,7 @@ final libraryChangesProvider = Provider<void>((ref) {
     soon?.cancel();
     soon = Timer(const Duration(seconds: 2), () {
       ref.invalidate(myLibraryProvider);
-      unawaited(ref.read(syncProvider.notifier).sync());
+      unawaited(ref.read(syncProvider.notifier).syncAgain());
     });
   });
   ref.onDispose(() {

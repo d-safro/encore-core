@@ -493,10 +493,12 @@ class SyncIncomplete implements Exception {
 class SyncNotifier extends Notifier<SyncState> {
   int _gen = 0; // goes up when you switch servers: a sync of the server you left stops
   Future<void>? _busy; // the sync that's running
+  Future<void>? _next; // the one after it ([syncAgain])
 
   @override
   SyncState build() {
     final gen = ++_gen;
+    _next = null;
     ref.read(dbProvider).lastSync().then((d) {
       // (switched servers meanwhile, or signed out: this notifier is gone)
       if (ref.mounted && gen == _gen && !state.running) state = SyncState(last: d);
@@ -521,12 +523,31 @@ class SyncNotifier extends Notifier<SyncState> {
     }
   }
 
+  /// Something changed on the server: the copy follows. A sync that's running may have read that part already, so then
+  /// it's once more after it (once, however many changes wait for it).
+  Future<void> syncAgain() => _busy == null ? sync() : _next ??= _afterThis();
+
+  Future<void> _afterThis() async {
+    final gen = _gen;
+    await _over();
+    if (!ref.mounted || gen != _gen) return; // (switched servers meanwhile: see [build])
+    _next = null; // a change from here on isn't in the sync that starts now
+    await sync();
+  }
+
+  /// No sync is running.
+  Future<void> _over() async {
+    while (_busy != null) {
+      await _busy;
+    }
+  }
+
   /// The same, to the letter, for "Resync with the server" (resync.dart): the copy becomes exactly what the server
   /// has, or stays as it was. Where [sync] carries on past a playlist that won't load, this stops, and it won't take
   /// "no songs" from a server that had some for an answer (a music drive that isn't there right now). Waits for a
   /// sync that's running. Throws what went wrong; null when you switched servers meanwhile.
   Future<SyncedLibrary?> syncExactly() async {
-    await _busy;
+    await _over();
     if (state.running) throw SyncIncomplete('A sync is already running');
     final run = _sync(exact: true);
     final busy = _busy = run.then<void>((_) {}, onError: (_) {});

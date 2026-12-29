@@ -71,7 +71,7 @@ Future<void> showMyLibrary(BuildContext context, WidgetRef ref, LibraryInfo lib,
       await c.setLibrary(own: toOwn, start: start, username: person?.name);
       ref.invalidate(myLibraryProvider);
       ref.invalidate(peopleProvider);
-      if (person == null) unawaited(ref.read(syncProvider.notifier).sync()); // this device's copy follows
+      if (person == null) unawaited(ref.read(syncProvider.notifier).syncAgain()); // this device's copy follows
       if (context.mounted) {
         toast(
           context,
