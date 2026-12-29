@@ -512,8 +512,8 @@ class _ShareCardPageState extends State<_ShareCardPage> {
                 onPressed: _busy ? null : _share,
                 icon: _busy
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(isDesktop ? Icons.download_rounded : Icons.share_rounded),
-                label: Text(isDesktop ? 'Save picture' : 'Share'),
+                    : Icon(isDesktop || isWeb ? Icons.download_rounded : Icons.share_rounded),
+                label: Text(isDesktop || isWeb ? 'Save picture' : 'Share'),
               ),
             ],
           ),
