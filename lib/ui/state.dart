@@ -203,6 +203,7 @@ final lyricsProvider = FutureProvider.autoDispose.family<Lyrics, String>((ref, i
     (s) => s.id == id,
     orElse: () => Song(id: id, title: ''),
   );
+  ref.watch(settingsProvider.select((s) => (s.onlineLyrics, s.lyricsSources.join(',')))); // other places to look
   final set = ref.read(settingsProvider);
   final local = isLocalFileId(id);
   var alive = true;

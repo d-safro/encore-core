@@ -444,8 +444,9 @@ class BigGradient extends StatelessWidget {
   );
 }
 
-/// Builds the right thing for loading / error / data.
-class AsyncView<T> extends StatelessWidget {
+/// Builds the right thing for loading / error / data. Data that is asked for again (a heart changed, the device went
+/// offline) stays up until the new data is here, so a list keeps its place; not another account's, though.
+class AsyncView<T> extends ConsumerStatefulWidget {
   const AsyncView(this.value, this.builder, {super.key, this.onRetry, this.error});
   final AsyncValue<T> value;
   final Widget Function(T data) builder;
@@ -453,26 +454,39 @@ class AsyncView<T> extends StatelessWidget {
   final Widget Function(Object error)? error; // instead of the usual message and Retry
 
   @override
-  Widget build(BuildContext context) => value.when(
-    data: builder,
-    loading: () => const Center(
-      child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()),
-    ),
-    error: (e, _) => error != null ? error!(e) : Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.cloud_off_outlined, size: 36, color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(height: 8),
-            Text('$e', textAlign: TextAlign.center),
-            if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Try again')),
-          ],
+  ConsumerState<AsyncView<T>> createState() => _AsyncViewState<T>();
+}
+
+class _AsyncViewState<T> extends ConsumerState<AsyncView<T>> {
+  bool _up = false; // this account's data is on screen
+
+  @override
+  Widget build(BuildContext context) {
+    final AsyncView(:value, :onRetry, :error) = widget;
+    ref.listen(clientProvider.select((c) => (c?.creds.base, c?.creds.username)), (_, _) => setState(() => _up = false));
+    if (!value.isLoading) _up = value.hasValue && !value.hasError;
+    return value.when(
+      skipLoadingOnReload: _up,
+      data: widget.builder,
+      loading: () => const Center(
+        child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator()),
+      ),
+      error: (e, _) => error != null ? error(e) : Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.cloud_off_outlined, size: 36, color: Theme.of(context).colorScheme.onSurfaceVariant),
+              const SizedBox(height: 8),
+              Text('$e', textAlign: TextAlign.center),
+              if (onRetry != null) TextButton(onPressed: onRetry, child: const Text('Try again')),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class LookupBadge extends StatelessWidget {

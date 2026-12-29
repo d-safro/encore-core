@@ -1,0 +1,176 @@
+// The phone's lists and the menus of their songs, on a pretend server that keeps hearts and ratings. Run as the
+// phone (see test/support/phone_rig.dart).
+import 'dart:convert';
+
+import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/account.dart' show clientProvider;
+import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../support/phone_rig.dart';
+
+/// The pretend server with hearts and ratings that stay, and a note of what was asked.
+class _Server {
+  final hearts = <String>{};
+  final ratings = <String, int>{};
+  final asked = <String>[];
+  Duration writes = Duration.zero; // how long a heart takes
+
+  Object? _dressed(Object? v) => switch (v) {
+    Map() when v['title'] != null && '${v['id']}'.startsWith('s') => {
+      for (final e in v.entries) if (e.key != 'starred') '${e.key}': e.value,
+      if (hearts.contains(v['id'])) 'starred': '2026-01-01T00:00:00Z',
+      'userRating': ratings[v['id']] ?? 0,
+    },
+    Map() => {for (final e in v.entries) '${e.key}': _dressed(e.value)},
+    List() => [for (final x in v) _dressed(x)],
+    _ => v,
+  };
+
+  late final _rest = fakeServer();
+  late final client = SubsonicClient(
+    const Credentials('https://music.example.test', 'demo', 'demo'),
+    httpClient: MockClient((req) async {
+      final m = req.url.pathSegments.last.replaceAll('.view', '');
+      final q = {...req.url.queryParameters, if (req.method == 'POST') ...Uri.splitQueryString(req.body)};
+      asked.add('$m ${q['id'] ?? ''}'.trim());
+      Object? body;
+      switch (m) {
+        case 'star' || 'unstar':
+          await Future<void>.delayed(writes);
+          m == 'star' ? hearts.add(q['id']!) : hearts.remove(q['id']);
+          body = const {};
+        case 'setRating':
+          ratings[q['id']!] = int.parse(q['rating']!);
+          body = const {};
+        case 'getStarred2':
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          body = {
+            'starred2': {'song': [for (final id in hearts) FakePlaylists.song(id)]},
+          };
+      }
+      if (body == null) {
+        final all = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        final r = await http.Response.fromStream(await _rest.send(all));
+        if (!(r.headers['content-type'] ?? '').contains('json')) return r;
+        body = ((jsonDecode(r.body) as Map)['subsonic-response']);
+      }
+      return http.Response(
+        jsonEncode({'subsonic-response': {'status': 'ok', 'version': '1.16.1', ..._dressed(body) as Map}}),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    }),
+  );
+}
+
+class _Account extends Notifier<SubsonicClient?> {
+  SubsonicClient _of(String user) =>
+      SubsonicClient(Credentials('https://music.example.test', user, 'pw'), httpClient: fakeServer());
+  @override
+  SubsonicClient? build() => _of('ann');
+  void use(String user) => state = _of(user);
+}
+
+Finder _more(String title) => find.descendant(
+  of: find.ancestor(of: find.text(title), matching: find.byType(SongTile)).first,
+  matching: find.byTooltip('More'),
+);
+
+Future<void> _menu(WidgetTester t, String song) async {
+  await t.ensureVisible(_more(song));
+  await settle(t);
+  await t.tap(_more(song));
+  await settle(t);
+}
+
+Future<void> _choose(WidgetTester t, String song, String item) async {
+  await _menu(t, song);
+  await t.ensureVisible(find.text(item));
+  await settle(t);
+  await t.tap(find.text(item));
+}
+
+ProviderContainer _box(WidgetTester t) => ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
+
+void main() {
+  setUpAll(setUpPhoneRig);
+
+  group('a list keeps its place', () {
+    ScrollPosition at(WidgetTester t) => t
+        .state<ScrollableState>(find.descendant(of: find.byType(LazyListView), matching: find.byType(Scrollable)).first)
+        .position;
+
+    testWidgets('when one of its songs is un-liked', (t) async {
+      if (!asPhone) return;
+      final server = _Server();
+      server.hearts.addAll([for (var i = 0; i < 60; i++) 's${i % 18}-${i ~/ 18}']);
+      await pumpPhone(t, '/liked', client: server.client);
+      at(t).jumpTo(1500);
+      await settle(t);
+      await _choose(t, t.widget<SongTile>(find.byType(SongTile).at(3)).song.title, 'Unlike');
+      final place = at(t).pixels;
+      var gone = false;
+      for (var i = 0; i < 40; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+        gone |= find.byType(LazyListView).evaluate().isEmpty;
+      }
+      expect(server.hearts, hasLength(59));
+      expect(server.asked.where((a) => a == 'getStarred2'), hasLength(2), reason: 'the list was asked for again');
+      expect(gone, false, reason: 'a spinner in place of the list');
+      expect(place, greaterThan(1000));
+      expect(at(t).pixels, place);
+    });
+
+    testWidgets('but not when another account is used', (t) async {
+      if (!asPhone) return;
+      var shown = const AsyncData('Ann\'s music') as AsyncValue<String>;
+      late StateSetter set;
+      final account = NotifierProvider<_Account, SubsonicClient?>(_Account.new);
+      final box = ProviderContainer(overrides: [clientProvider.overrideWith((ref) => ref.watch(account))]);
+      addTearDown(box.dispose);
+      await t.pumpWidget(UncontrolledProviderScope(
+        container: box,
+        child: MaterialApp(
+          home: StatefulBuilder(
+            builder: (_, s) {
+              set = s;
+              return AsyncView(shown, Text.new);
+            },
+          ),
+        ),
+      ));
+      // ignore: invalid_use_of_internal_member
+      AsyncValue<String> again() => const AsyncLoading<String>().copyWithPrevious(shown, isRefresh: false);
+      set(() => shown = again());
+      await t.pump();
+      expect(find.text('Ann\'s music'), findsOneWidget);
+      box.read(account.notifier).use('ben');
+      set(() => shown = again());
+      await t.pump();
+      expect(find.text('Ann\'s music'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('and is not asked for again, when a setting changes that it has nothing to do with', (t) async {
+      if (!asPhone) return;
+      final server = _Server();
+      await pumpPhone(t, '/album/al5', client: server.client);
+      server.asked.clear();
+      _box(t).read(settingsProvider.notifier).update({'autoplay': false, 'speed': 1.1});
+      await settle(t);
+      expect(server.asked, isNot(contains('getAlbum al5')));
+      // one it does have to do with
+      _box(t).read(settingsProvider.notifier).update({'showLookup': false});
+      await settle(t);
+      expect(server.asked, contains('getAlbum al5'));
+    });
+  });
+}

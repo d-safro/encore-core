@@ -444,16 +444,18 @@ SearchResult mergeSearch(SearchResult first, SearchResult more) {
   );
 }
 
-final repoProvider = Provider<Repo>(
-  (ref) => Repo(
+final repoProvider = Provider<Repo>((ref) {
+  // the one setting it goes by: any other (the speed, autoplay…) would have the page on screen asked for again
+  ref.watch(settingsProvider.select((s) => s.showLookup));
+  return Repo(
     ref.watch(clientProvider),
     ref.watch(dbProvider),
     ref.watch(offlineProvider),
-    ref.watch(settingsProvider),
+    ref.read(settingsProvider),
     onNetworkError: () => ref.read(serverReachableProvider.notifier).suspect(),
     hearts: () => ref.mounted ? ref.read(heartsProvider.notifier) : null,
-  ),
-);
+  );
+});
 
 // ── Library sync (local copy for offline browsing / search) ──
 class SyncState {
