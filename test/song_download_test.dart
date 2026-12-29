@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -109,7 +110,7 @@ void main() {
     expect(await dest().exists(), isFalse);
     final f = await resumableDownload(http, s.url, dest());
     expect(await f.readAsBytes(), s.body);
-    expect(s.asked.last, 'bytes=120000-');
+    expect(s.asked.last, 'bytes=${120000 - 65536}-'); // and the end of what's here, to compare
     await s.stop();
   });
 
@@ -146,10 +147,39 @@ void main() {
     await s.stop();
   });
 
-  test('everything already arrived (the server says the range is past the end)', () async {
-    final s = FakeServer(song(50000));
+  test('everything already arrived', () async {
+    final s = FakeServer(song(200000));
     await s.start();
     await part().writeAsBytes(s.body);
+    final f = await resumableDownload(http, s.url, dest());
+    expect(await f.readAsBytes(), s.body);
+    expect(s.asked, ['bytes=${200000 - 65536}-']);
+    await s.stop();
+  });
+
+  test('more arrived than the server now has: it starts over', () async {
+    final s = FakeServer(song(50000));
+    await s.start();
+    await part().writeAsBytes(song(200000, seed: 2));
+    final f = await resumableDownload(http, s.url, dest());
+    expect(await f.readAsBytes(), s.body);
+    await s.stop();
+  });
+
+  test("the server converted the song again meanwhile: the new copy isn't joined to the old one", () async {
+    // as ffmpeg makes Ogg files: the same sound, with another number on every page
+    Uint8List ogg(int number) {
+      final b = song(300000);
+      for (var i = 14; i < b.length; i += 20000) {
+        b[i] = number;
+      }
+      return b;
+    }
+
+    final s = FakeServer(ogg(1))..dropAfter = 170000;
+    await s.start();
+    await expectLater(resumableDownload(http, s.url, dest()), throwsA(anything));
+    s.body = ogg(2);
     final f = await resumableDownload(http, s.url, dest());
     expect(await f.readAsBytes(), s.body);
     await s.stop();
@@ -191,7 +221,24 @@ void main() {
     expect(kept, greaterThan(0));
     final f = await resumableDownload(http, s.url, dest());
     expect(await f.readAsBytes(), s.body);
-    expect(s.asked.last, 'bytes=$kept-');
+    if (kept > 65536) expect(s.asked.last, 'bytes=${kept - 65536}-');
     await s.stop();
+  });
+
+  test('a server that takes the request and never answers: given up on, and what arrived stays', () async {
+    final silent = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    silent.listen((_) {});
+    final url = Uri.parse('http://127.0.0.1:${silent.port}/rest/stream');
+    await part().writeAsBytes([1, 2, 3]);
+    await expectLater(
+      resumableDownload(http, url, dest(), answer: const Duration(seconds: 1)),
+      throwsA(isA<TimeoutException>()),
+    );
+    var stop = false;
+    final f = resumableDownload(http, url, dest(), cancelled: () => stop);
+    stop = true;
+    await expectLater(f, throwsA(isA<DownloadCancelled>()));
+    expect(await part().length(), 3);
+    await silent.close(force: true);
   });
 }

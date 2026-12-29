@@ -45,6 +45,17 @@ SubsonicException _errorOf(Map<String, dynamic> r) {
   return code == 40 && !message.startsWith('Too many') ? LoginRefused(message) : SubsonicException(code, message);
 }
 
+/// The error in [body], what came where a file was asked for: servers say with a small JSON text (and HTTP 200) that
+/// there's no song, or that they refuse the login. Null when it isn't one.
+SubsonicException? errorInAnswer(String body) {
+  try {
+    final r = ((jsonDecode(body) as Map)['subsonic-response'] as Map).cast<String, dynamic>();
+    return r['error'] is Map ? _errorOf(r) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// The server can't keep a playlist picture (not Navidrome, an older one, or uploads are turned off).
 class CoverRefused implements Exception {
   final String message;

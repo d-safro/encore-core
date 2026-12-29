@@ -62,7 +62,9 @@ class AccountScreen extends ConsumerWidget {
     final canChangePassword = ref.watch(passwordChangeProvider);
     // what "This account" has under it (see the heading)
     final hasLibrary = ref.watch(myLibraryProvider).value != null;
-    final hasDownloads = ref.watch(downloadsProvider.select((d) => d.files.isNotEmpty || d.pins.isNotEmpty));
+    final hasDownloads = ref.watch(
+      downloadsProvider.select((d) => d.files.isNotEmpty || d.pins.isNotEmpty || d.progress.isNotEmpty),
+    );
     // a picture and a name of your own, where the server keeps them (Conductor's encore.account); else greyed out
     // with why
     final editable = ref.watch(accountExtensionProvider).value == true;
@@ -518,7 +520,7 @@ class _DeleteDownloadsTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final dl = ref.watch(downloadsProvider);
     final n = dl.files.length;
-    if (n == 0 && dl.pins.isEmpty) return const SizedBox.shrink();
+    if (n == 0 && dl.pins.isEmpty && dl.progress.isEmpty) return const SizedBox.shrink();
     return FutureBuilder<int>(
       future: _bytes(dl.files.values),
       builder: (context, size) {
@@ -536,11 +538,7 @@ class _DeleteDownloadsTile extends ConsumerWidget {
             )) {
               return;
             }
-            final d = ref.read(downloadsProvider.notifier);
-            for (final k in [...dl.pins]) {
-              d.unpin(k, const []);
-            }
-            await d.remove([...ref.read(downloadsProvider).files.keys]);
+            await ref.read(downloadsProvider.notifier).removeAll();
             if (context.mounted) toast(context, "This account's downloads are deleted");
           },
         );
