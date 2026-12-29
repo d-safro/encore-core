@@ -730,16 +730,18 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final gen = _gen;
     bool stale() => _disposed || gen != _gen;
     late final db = ref.read(dbProvider); // first read inside the try below (a test or early start may not have it yet)
-    // files replaced by smaller copies while the player was using them
-    for (final p in prefs.getStringList('deleteLater') ?? const <String>[]) {
-      try {
-        File(p).deleteSync();
-      } catch (_) {}
-    }
-    prefs.remove('deleteLater');
     try {
       final rows = await db.downloads();
       if (stale()) return;
+      // files replaced by smaller copies while the player was using them (an older Encore could also list
+      // the file a song still has)
+      final now = {for (final (_, path, _) in rows) path};
+      for (final p in prefs.getStringList('deleteLater') ?? const <String>[]) {
+        try {
+          if (!now.contains(p)) File(p).deleteSync();
+        } catch (_) {}
+      }
+      prefs.remove('deleteLater');
       final m = {for (final (song, path, _) in rows) song.id: path};
       final bad = <String>[];
       final ok = <String, bool>{};
@@ -1248,10 +1250,16 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     for (final e in byPath.entries) {
       final st = File(e.key).statSync();
       if (st.type == FileSystemEntityType.notFound) continue;
+      // (some songs stay bigger than that: one already made at this quality won't get smaller by asking again)
+      final name = p.basename(e.key);
+      if (e.value.any((s) => name == _shrunkName(s, set))) continue;
       if (st.size > sizeAt(e.value.first, set.downloadBitrate) * 1.3 + 65536) out.add((e.value, e.key, st.size));
     }
     return out;
   }
+
+  /// What a song's smaller copy is called.
+  static String _shrunkName(Song s, Settings set) => '${s.id}-${set.downloadBitrate}.${set.downloadFormat}';
 
   /// (done, total) while shrinking; null otherwise.
   final shrinking = ValueNotifier<(int, int)?>(null);
@@ -1260,14 +1268,20 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   Future<void> shrink(List<(List<Song>, String, int)> files) async {
     final c = ref.read(clientProvider);
     final set = ref.read(settingsProvider);
-    if (c == null || files.isEmpty || set.downloadFormat == 'raw') return;
+    if (c == null || set.downloadFormat == 'raw') return;
+    // (not onto the file it has now, nor a second time while the first is on its way)
+    files = [
+      for (final f in files)
+        if (p.basename(f.$2) != _shrunkName(f.$1.first, set) && !_shrinkOld.containsKey(f.$1.first.id)) f,
+    ];
+    if (files.isEmpty) return;
     shrinking.value = (0, files.length);
     for (final (songs, oldPath, _) in files) {
       final s = songs.first;
       final task = DownloadTask(
         taskId: 'shrink-${s.id}',
         url: c.streamUrl(s.id, format: set.downloadFormat, maxBitRate: set.downloadBitrate).toString(),
-        filename: '${s.id}-${set.downloadBitrate}.${set.downloadFormat}',
+        filename: _shrunkName(s, set),
         directory: 'music/$_ownFolder',
         baseDirectory: BaseDirectory.applicationSupport,
         updates: Updates.status,
@@ -1301,6 +1315,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     if (u.status != TaskStatus.complete) return; // the old file stays
     final newPath = await u.task.filePath();
     if (job == null || !await _isAudio(newPath)) {
+      if (job == null && state.files.containsValue(newPath)) return; // it came twice: the file the song has now
       try {
         await File(newPath).delete();
       } catch (_) {}

@@ -1,0 +1,70 @@
+// The songs kept on this device: the queue, taking songs off again, and what happens while both go on.
+import 'dart:io';
+
+import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/library.dart';
+import 'package:encore_core/data/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/download_rig.dart';
+
+void main() {
+  late DownloadRig rig;
+  setUp(() async => rig = await DownloadRig.start());
+  tearDown(() => rig.stop());
+  const until = DownloadRig.until;
+
+  // 30 s at 160 kbps is 600 KB; more than 845 KB counts as bigger than the quality makes it
+  const big = Song(id: 's1', title: 'Pluck', artist: 'A', duration: 30, suffix: 'flac');
+
+  test("a song that doesn't get smaller keeps its file when it's made smaller again, and isn't offered again", () async {
+    rig.answer = (r) => DownloadRig.song(r, size: 1000 * 1024);
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.download([big]);
+    expect(await until(() => n.has('s1')), isTrue);
+    String file() => c.read(downloadsProvider).files['s1']!;
+    Future<void> shrink(List<(List<Song>, String, int)> l) async {
+      await n.shrink(l);
+      expect(await until(() => n.shrinking.value == null), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+
+    final offered = await n.oversized();
+    expect(offered, hasLength(1));
+    await shrink(offered);
+    expect(file(), endsWith('s1-160.opus'));
+    expect(File(file()).existsSync(), isTrue);
+    await shrink([([big], file(), 1000 * 1024)]);
+    expect(File(file()).existsSync(), isTrue);
+    expect(await n.oversized(), isEmpty); // it won't get smaller than this
+  });
+
+  test('asked twice to make a song smaller before the first copy came: the copy stays', () async {
+    rig.answer = (r) async {
+      if (rig.asked.length == 1) return DownloadRig.song(r, size: 3000 * 1024);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.download([big]);
+    expect(await until(() => n.has('s1')), isTrue);
+    final offered = await n.oversized();
+    await n.shrink(offered);
+    await n.shrink(offered);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(File(c.read(downloadsProvider).files['s1']!).lengthSync(), 600 * 1024);
+  });
+
+  test("a song's file isn't deleted at the start for a list an older Encore left, one that was replaced is", () async {
+    final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
+    final has = File('${dir.path}/s1-160.opus')..writeAsBytesSync(List.filled(20000, 1));
+    final old = File('${dir.path}/s1.opus')..writeAsBytesSync(List.filled(30000, 1));
+    await libraryDb.addDownload(big, has.path, 20000);
+    await prefs.setStringList('deleteLater', [has.path, old.path]);
+    final c = await rig.app();
+    expect(c.read(downloadsProvider).files, {'s1': has.path});
+    expect((has.existsSync(), old.existsSync()), (true, false));
+  });
+}
