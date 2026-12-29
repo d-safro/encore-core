@@ -298,6 +298,30 @@ void main() {
 
   for (final s in [_Cast.new, _Tv.new]) {
     final kind = s == _Tv.new ? 'UPnP' : 'Google Cast';
+    test('a radio station started while casting plays on the speaker ($kind)', () async {
+      final speaker = s();
+      await cast(speaker);
+      await player.playRadio(const InternetRadio('r1', 'FIP', 'http://radio.test/fip.mp3', ''));
+      await seconds(6); // past a check: a station has no place to go back to
+      expect(speaker.addresses.last, 'http://radio.test/fip.mp3');
+      expect(speaker.state, 'PLAYING');
+      expect(speaker.count('seek'), 0);
+      expect(phone().heard, false);
+    });
+
+    test('a song on repeat plays again on the speaker ($kind)', () async {
+      final speaker = s();
+      await cast(speaker);
+      await player.setRepeatMode(AudioServiceRepeatMode.one);
+      phone().at(const Duration(seconds: 179));
+      speaker.to('IDLE', at: 0); // it ended there
+      await seconds(1.2);
+      phone().at(Duration.zero); // and starts again here
+      await seconds(0.5);
+      expect(speaker.count('load s1'), 2);
+      expect(speaker.state, 'PLAYING');
+    });
+
     test('"Stop casting" while the speaker takes the song stops it there ($kind)', () async {
       final speaker = s == _Tv.new ? (_Tv()..takesSongIn = const Duration(seconds: 1)) : _Cast(answersLoad: false);
       speaker is _Tv ? await speaker.start() : await (speaker as _Cast).start();

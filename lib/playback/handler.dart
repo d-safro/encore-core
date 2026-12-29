@@ -216,7 +216,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final c = _cast;
       if (c != null && c.isOpen) {
         _castCommandAt = DateTime.now();
-        playing ? c.play() : c.pause();
+        // (while it's loading a song, Play would be for the one before; that song then starts if it's to play)
+        if (!playing) {
+          c.pause();
+        } else if (!_castLoading) {
+          _castState == 'IDLE' ? _castCurrent() : c.play(); // (idle: the song was over, or stopped, there)
+        }
       }
       _periodicSave?.cancel();
       _periodicSave = playing
@@ -734,14 +739,39 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _setMainVolume(_mainVolume);
   }
 
+  int _castLoadRun = 0; // goes up with each song sent to the speaker
+  bool _castLoading = false; // the speaker is being given a song: what it's told meanwhile is about the one before
+  bool _castMoved = false; // you went to another place in the song meanwhile
+
   /// Send the song that's playing to the speaker.
   Future<void> _castCurrent() async {
-    final s = _cast, relay = _relay, c = container.read(clientProvider);
+    final s = _cast;
+    if (s == null) return;
+    final run = ++_castLoadRun;
+    _castLoading = true;
+    _castMoved = false;
+    _castCommandAt = DateTime.now();
+    final play = player.playing;
+    try {
+      await _castSend(s, play);
+    } finally {
+      if (run == _castLoadRun) _castLoading = false;
+    }
+    if (_cast != s || run != _castLoadRun) return;
+    _castCommandAt = DateTime.now();
+    if (_castState == 'IDLE') _castState = 'BUFFERING'; // (as it was before this song)
+    // paused or played while it was busy with the song
+    if (player.playing != play) player.playing ? s.play() : s.pause();
+    if (_castMoved) _castSeek(player.position);
+  }
+
+  Future<void> _castSend(RemoteSpeaker s, bool play) async {
+    final relay = _relay, c = container.read(clientProvider);
     final song = currentSong;
-    if (s == null || relay == null) return;
+    if (relay == null) return;
     final station = radioStation;
     if (station != null) {
-      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station');
+      await s.load(station.streamUrl, contentType: 'audio/mpeg', title: station.name, artist: 'Radio station', play: play);
       return;
     }
     if (song == null) return;
@@ -777,7 +807,6 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         : c != null && song.coverArt.isNotEmpty && !song.coverArt.startsWith('file:') // a local file's: not the server's
         ? relay.artUrl(song.coverArt, c.coverUrl(song.coverArt, size: 600).toString())
         : null;
-    _castCommandAt = DateTime.now();
     await s.load(
       relay.songUrl(song.id, src, type),
       contentType: type,
@@ -786,7 +815,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       album: song.album,
       image: art,
       position: player.position,
-      play: player.playing,
+      play: play,
     );
   }
 
@@ -794,7 +823,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _castState = st.state;
     _castPos = (st.position, DateTime.now());
     // paused or played from the TV remote / Google Home: follow it (not our own commands echoing back)
-    if (DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
+    if (_castLoading || DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
     if (st.state == 'PAUSED' && player.playing) player.pause();
     if (st.state == 'PLAYING' && !player.playing) player.play();
   }
@@ -803,10 +832,25 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   void _castDrift() {
     final s = _cast, p = _castPos;
     if (s == null || p == null || !player.playing || _castState != 'PLAYING') return;
+    if (_castLoading || radioStation != null) return; // (a station has no place to go back to)
     final there = p.$1 + DateTime.now().difference(p.$2);
     if ((there - player.position).inMilliseconds.abs() > 2500) {
       _castCommandAt = DateTime.now();
       s.seek(player.position);
+    }
+  }
+
+  /// You went to another place in the song: the speaker goes there too.
+  void _castSeek(Duration to) {
+    final s = _cast;
+    if (s == null) return;
+    if (_castLoading) {
+      _castMoved = true;
+    } else if (_castState == 'IDLE') {
+      _castCurrent(); // the song is over there
+    } else {
+      _castCommandAt = DateTime.now();
+      s.seek(to);
     }
   }
 
@@ -1603,6 +1647,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     mediaItem.add(item);
     player.play();
+    if (_cast != null) _castCurrent();
   }
 
   /// Queue entries that are downloaded but were set up to stream (queued before the download finished, or
@@ -2548,6 +2593,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
     _newPlay();
     if (_extras.sleepAfterTrack) _sleepAtStart();
+    if (_cast != null) _castCurrent(); // it has ended on the speaker too
   }
 
   /// A song starts (the same one again too): how long it's heard, and what's been said about it, begins anew.
@@ -2921,7 +2967,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> seek(Duration position) async {
     if (_fadeFrom != null) _cancelFade();
     await player.seek(position);
-    _cast?.seek(position);
+    _castSeek(position);
     _reportSoon();
   }
 
