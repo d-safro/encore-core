@@ -304,6 +304,22 @@ void main() {
       expect(rig.toGo.skipWhile((n) => n < 6).skipWhile((n) => n > 0), everyElement(0)); // and not once before
     });
 
+    test('not for a song the server has nothing but an error for, however often it is asked for again', () async {
+      rig.answer = (r) {
+        if (rig.asked.lastOrNull != 'bad0') return DownloadRig.song(r);
+        r.response.write('{"subsonic-response":{"status":"failed","error":{"code":0,"message":"no such file"}}}');
+        r.response.close().ignore();
+      };
+      final c = await rig.app();
+      final n = c.read(downloadsProvider.notifier);
+      await n.download(DownloadRig.songs(1, id: 'bad'));
+      for (var i = 1; i < 4; i++) {
+        expect(await until(() => rig.asked.length == i && rig.toGo.lastOrNull == 0, seconds: 3), isTrue, reason: 'try $i: ${rig.toGo}');
+        n.resume(); // (as its next try by itself)
+      }
+      expect(n.queued, 1);
+    });
+
     test('off Wi-Fi only for a while, and not in offline mode', () async {
       rig.answer = slowly;
       KeepAwake.patience = const Duration(seconds: 1);

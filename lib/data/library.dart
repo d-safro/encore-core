@@ -1219,6 +1219,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     if (ref.read(usbLinkProvider)) url = UsbLinkNotifier.viaCable(url); // plugged in: through the cable
     final ext = raw ? (q.song.suffix.isEmpty ? 'mp3' : q.song.suffix) : q.format;
     final guess = raw ? q.song.size : sizeAt(q.song, q.kbps); // when the server doesn't say how big
+    int? from; // what was here of it when it began
     try {
       final dir = await _ownDir();
       final net = _net ??= HttpClient()
@@ -1230,7 +1231,9 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         File(p.join(dir.path, '$id.$ext')),
         onProgress: (got, total) {
           if (gone()) return;
-          keepAwake.arrived('songs');
+          if (got < (from ??= got)) from = got;
+          // (not an error's text, which is tried again and again: the phone would stay awake for it)
+          if (got - from! >= _errorSize) keepAwake.arrived('songs');
           _progress(id, got, total ?? guess);
         },
         cancelled: () => gone() || _cancel.contains(id),
@@ -1284,6 +1287,8 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     state = state.copy(progress: {...state.progress, id: v});
   }
 
+  static const _errorSize = 64 * 1024; // what's smaller may be an error's text instead of a song
+
   Future<void> _done(_Queued q, String path) async {
     final id = q.song.id;
     if (!await _isAudio(path)) {
@@ -1291,7 +1296,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       SubsonicException? e;
       try {
         final f = File(path);
-        if (await f.length() < 64 * 1024) e = errorInAnswer(utf8.decode(await f.readAsBytes(), allowMalformed: true));
+        if (await f.length() < _errorSize) e = errorInAnswer(utf8.decode(await f.readAsBytes(), allowMalformed: true));
         await f.delete();
       } catch (_) {}
       // the server's own trouble (0) or the login (40 to 44), not the song's: it's asked for again later
@@ -1299,6 +1304,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       await _drop(q);
       return;
     }
+    keepAwake.arrived('songs');
     final size = await File(path).length();
     if (_queue.remove(id) == null) {
       // taken off the device just as it arrived: it doesn't come back
