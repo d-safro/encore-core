@@ -186,6 +186,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     DownloadsNotifier.fileInUse = (id) => _onPhone.contains(id) && _songs.any((s) => s.id == id);
     player.currentIndexStream.listen(_onIndex);
     player.processingStateStream.listen((st) {
+      if (st == ProcessingState.loading || st == ProcessingState.buffering) {
+        _waitsSince ??= clock.now();
+      } else {
+        final since = _waitsSince;
+        _waited = since == null ? Duration.zero : clock.now().difference(since);
+        _waitsSince = null;
+      }
       final s = currentSong;
       if (st == ProcessingState.ready && s != null && !_onPhone.contains(s.id) && player.playing) {
         serverTrouble.value = null; // streaming works again
@@ -1248,6 +1255,12 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     );
   }
 
+  /// A song that fails after longer than this never came: it says nothing about its format (that shows as soon as it's
+  /// there), and the next one would mostly keep you waiting as long.
+  static const _neverCame = Duration(seconds: 20);
+  DateTime? _waitsSince; // the player has been waiting for the song's sound since then
+  Duration _waited = Duration.zero; // how long it did, the last time
+
   final Set<String> _converted = {}; // songs that didn't play as they are, asked of the server as MP3 (see below)
 
   /// The server is there but [s] wouldn't start: its format may be one this device can't play (Apple Lossless or AIFF in
@@ -1469,6 +1482,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       tries++;
       _restoredIndex = i; // where it is until it's loaded: the player still says song 1, 0:00 (or the old queue's)
       _restoredPosition = i == index ? position ?? Duration.zero : Duration.zero;
+      final began = clock.now();
       try {
         final loading = player.setAudioSources(
           list.map(_source).toList(),
@@ -1493,11 +1507,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } on PlayerException catch (_) {
         // a file on this device that won't open says nothing about the server
         if (!isLocalFileId(list[i].id)) container.read(serverReachableProvider.notifier).suspect();
+        final late = clock.now().difference(began) > _neverCame;
+        if (late) tries += 2; // (not six times as long)
         if (!offline && !_onDevice(list[i]) && !isAudiobookId(list[i].id)) {
           // the server gone, or only this song? The next one would take as long to fail (half a minute on the phone)
           offline = container.read(offlineProvider) || !await _serverAnswers();
           if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
-          if (!offline && edits == _heldEdits && _tryConverted(list[i])) {
+          if (!offline && !late && edits == _heldEdits && _tryConverted(list[i])) {
             i--; // the same song once more
             tries--;
             continue;
@@ -1882,7 +1898,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (dropped()) return;
     cur = player.currentIndex ?? cur; // (the queue may have changed around it)
     if (cur < _songs.length && _songs[cur].id != s.id) return player.seek(Duration.zero, index: cur); // it was taken out
-    if (!away && at < const Duration(seconds: 5) && _tryConverted(s)) {
+    final late = _waited > _neverCame;
+    if (!away && !late && at < const Duration(seconds: 5) && _tryConverted(s)) {
       _rearranging = true;
       try {
         await player.removeAudioSourceAt(cur);
@@ -1893,7 +1910,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
     }
     if (!away || _onDevice(s)) {
-      if (++_errors >= 6) {
+      if ((_errors += late ? 3 : 1) >= 6) {
         // it isn't these songs (the server's music drive is gone, say): not through the whole queue
         _errors = 0;
         playerNotices.add("Couldn't play these songs right now");
