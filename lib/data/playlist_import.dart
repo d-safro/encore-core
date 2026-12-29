@@ -281,13 +281,10 @@ Song? bestMatch(ImportEntry e, List<Song> found) {
   return from.where(titled).firstOrNull ?? from.firstOrNull;
 }
 
-/// Look an entry up on your server (its search also finds songs you don't have, through music-lookup).
+/// Look an entry up on your server (its search also finds songs you don't have, through music-lookup). Null: it isn't
+/// there; a question that failed throws.
 Future<Song?> matchEntry(SubsonicClient c, ImportEntry e) async {
-  try {
-    final r = await c.search('${e.artist} ${e.title}'.trim(), artistCount: 0, albumCount: 0, songCount: 15);
-    return bestMatch(e, r.songs) ??
-        (e.artist.isEmpty ? null : bestMatch(e, (await c.search(e.title, artistCount: 0, albumCount: 0, songCount: 25)).songs));
-  } catch (_) {
-    return null;
-  }
+  final r = await c.search('${e.artist} ${e.title}'.trim(), artistCount: 0, albumCount: 0, songCount: 15);
+  return bestMatch(e, r.songs) ??
+      (e.artist.isEmpty ? null : bestMatch(e, (await c.search(e.title, artistCount: 0, albumCount: 0, songCount: 25)).songs));
 }
