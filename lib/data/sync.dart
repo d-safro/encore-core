@@ -36,6 +36,27 @@ Object? _prefJson(String k) {
   }
 }
 
+/// A value as text, to compare it with another: an object's keys in the order of the alphabet, however they came.
+/// (Conductor gives them back in that order, whatever it was sent, and that isn't a change.)
+String syncText(Object? v) => jsonEncode(_inOrder(v));
+
+Object? _inOrder(Object? v) => switch (v) {
+  Map() => {for (final k in v.keys.map((k) => '$k').toList()..sort()) k: _inOrder(v[k])},
+  List() => [for (final e in v) _inOrder(e)],
+  _ => v,
+};
+
+/// A text saved by [SyncNotifierService], as [syncText] writes it (an older Encore saved it in another order).
+String? _savedText(String key) {
+  final raw = prefs.getString(key);
+  if (raw == null || raw.isEmpty) return raw;
+  try {
+    return syncText(jsonDecode(raw));
+  } catch (_) {
+    return raw;
+  }
+}
+
 SyncedValue _pref(String k, {void Function(Ref ref)? after, bool merge = false}) => SyncedValue(
   k,
   (_) => _prefJson(k),
@@ -112,7 +133,7 @@ SyncStep syncStep({
 /// sets (of plain values, or of maps by their 'id'). When both changed the same thing, [preferLocal] says
 /// whose wins.
 Object? mergeSynced(Object? base, Object? local, Object? server, {bool preferLocal = true}) {
-  final enc = jsonEncode;
+  const enc = syncText;
   if (enc(local) == enc(server)) return local;
   if (enc(local) == enc(base)) return server;
   if (enc(server) == enc(base)) return local;
@@ -197,7 +218,7 @@ class SyncNotifierService extends Notifier<DateTime?> {
   /// Something here isn't what was last agreed with the server.
   bool _changedHere() => syncedValues.any((v) {
     final local = v.read(ref);
-    return (prefs.getString(_lastKey(v.key)) ?? '') != (local == null ? '' : jsonEncode(local));
+    return (_savedText(_lastKey(v.key)) ?? '') != (local == null ? '' : syncText(local));
   });
 
   /// When each value last changed here: noticed at each look (every half minute, offline too), so a change
@@ -205,10 +226,10 @@ class SyncNotifierService extends Notifier<DateTime?> {
   void _noteLocalChanges() {
     for (final v in syncedValues) {
       final local = v.read(ref);
-      final text = local == null ? '' : jsonEncode(local);
-      final last = prefs.getString(_lastKey(v.key));
+      final text = local == null ? '' : syncText(local);
+      final last = _savedText(_lastKey(v.key));
       if ((last ?? '') == text) continue; // as agreed with the server: nothing new here
-      if (prefs.getString(_seenKey(v.key)) == text) continue; // noticed already
+      if (_savedText(_seenKey(v.key)) == text) continue; // noticed already
       prefs.setString(_seenKey(v.key), text);
       prefs.setInt(_seenAtKey(v.key), DateTime.now().millisecondsSinceEpoch);
     }
@@ -242,17 +263,17 @@ class SyncNotifierService extends Notifier<DateTime?> {
         if (left()) return;
         final srv = (values[v.key] as Map?)?.cast<String, dynamic>();
         final local = v.read(ref);
-        final localText = local == null ? null : jsonEncode(local);
-        final serverText = srv == null ? null : jsonEncode(srv['value']);
+        final localText = local == null ? null : syncText(local);
+        final serverText = srv == null ? null : syncText(srv['value']);
         final serverAt = (srv?['at'] as num?)?.toInt() ?? 0;
-        final last = prefs.getString(_lastKey(v.key));
+        final last = _savedText(_lastKey(v.key));
         final localAt = prefs.getInt(_seenAtKey(v.key)) ?? 0; // when the change here was made (0: none)
-        Future<void> send(String text) async {
+        Future<void> send(Object? value) async {
           final at = DateTime.now().millisecondsSinceEpoch;
-          final r = await c.call('syncSet', {'key': v.key, 'value': text, 'at': at, 'id': deviceId()});
+          final r = await c.call('syncSet', {'key': v.key, 'value': jsonEncode(value), 'at': at, 'id': deviceId()});
           if (left()) return;
           final kept = ((r['sync'] as Map?)?['value'] as Map?)?['at'];
-          await _agreed(v.key, text, (kept as num?)?.toInt() ?? at);
+          await _agreed(v.key, syncText(value), (kept as num?)?.toInt() ?? at);
         }
         switch (syncStep(
           local: localText,
@@ -264,16 +285,16 @@ class SyncNotifierService extends Notifier<DateTime?> {
           mergeable: v.merge,
         )) {
           case SyncStep.send:
-            await send(localText!);
+            await send(local!);
           case SyncStep.merge:
             final base = last == null ? null : jsonDecode(last);
             final both = mergeSynced(base, local, srv!['value'], preferLocal: localAt >= serverAt);
-            final text = jsonEncode(both);
+            final text = syncText(both);
             if (text != localText) v.write(ref, both);
             if (text == serverText) {
               await _agreed(v.key, text, serverAt);
             } else {
-              await send(text);
+              await send(both);
             }
           case SyncStep.take:
             v.write(ref, srv!['value']);

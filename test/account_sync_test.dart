@@ -210,4 +210,28 @@ void main() {
     await to(c, ann);
     expect(has('ann', 'homeSections'), ['starred']);
   });
+
+  test("what another device changed is taken, not sent back: the server gives an object's keys in its own order", () async {
+    put('ann', 'playerSkip', {'back': 5, 'for': 'everything', 'forward': 5}); // (Conductor: by the alphabet)
+    put('ann', 'lyricsPicks', {'s1': {'a': 1, 'b': 2}});
+    await prefs.setString('lyricsPicks', jsonEncode({'s1': {'b': 2, 'a': 1}}));
+    final c = await device();
+    await settle();
+    final sent = clock;
+    final sync = c.read(syncServiceProvider.notifier);
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(clock, sent, reason: 'nobody changed anything: nothing is sent');
+    // changed here: sent once
+    c.read(settingsProvider.notifier).update({'skipBack': 30});
+    await sync.syncNow();
+    expect((has('ann', 'playerSkip') as Map)['back'], 30);
+    expect(clock, sent + 1);
+    // the server gives it back in its order, and later as another device changed it
+    put('ann', 'playerSkip', {'back': 60, 'for': 'everything', 'forward': 5});
+    await sync.syncNow();
+    await sync.syncNow();
+    expect(c.read(settingsProvider).skipBack, 60);
+    expect(clock, sent + 2, reason: 'only the change made elsewhere');
+  });
 }
