@@ -200,6 +200,9 @@ class Repo {
     } on http.ClientException {
       onNetworkError?.call();
       return local();
+    } on ServerAway {
+      onNetworkError?.call();
+      return local(); // the proxy in front of it says it's away
     }
   }
 

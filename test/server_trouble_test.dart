@@ -1,16 +1,30 @@
-// The server is there but can't do it just now: what the app makes of it.
+// The server is there but can't do it, or a proxy in front of it says it isn't there: what the app makes of it.
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/account.dart';
+import 'package:encore_core/data/db.dart';
+import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/saved_lyrics.dart';
 import 'package:encore_core/data/song_lyrics.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/state.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Db implements LibraryDb {
+  @override
+  Future<List<Artist>> artists() async => [Artist.fromJson({'id': 'a', 'name': 'On the device'})];
+  @override
+  dynamic noSuchMethod(Invocation i) => throw UnimplementedError('$i');
+}
 
 const _creds = Credentials('https://music.test', 'me', 'pw');
 SubsonicClient _client(Future<http.Response> Function(http.Request) answer) =>
@@ -25,6 +39,35 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
+  });
+
+  test('the server stopped behind a proxy (502): the copy on the device at once, and the app knows it is away', () {
+    fakeAsync((t) {
+      var up = true;
+      final c = ProviderContainer(overrides: [
+        clientProvider.overrideWithValue(_client((req) async {
+          if (!up) return http.Response('', 502);
+          return http.Response(
+            jsonEncode({'subsonic-response': {'status': 'ok', 'artists': {'index': [{'artist': [{'id': 'b', 'name': 'From the server'}]}]}}}),
+            200,
+          );
+        })),
+        dbProvider.overrideWithValue(_Db()),
+        connectivityProvider.overrideWith((ref) => Stream.value([ConnectivityResult.wifi])),
+      ]);
+      c.listen(offlineProvider, (_, _) {});
+      t.elapse(const Duration(seconds: 10));
+      up = false;
+      c.listen(artistsProvider, (_, _) {});
+      t.elapse(const Duration(seconds: 1));
+      expect(c.read(artistsProvider).value?.first.name, 'On the device');
+      t.elapse(const Duration(seconds: 5));
+      expect(c.read(offlineProvider), isTrue, reason: 'looked at now, not at the next ping');
+      up = true;
+      t.elapse(const Duration(seconds: 21));
+      expect(c.read(artistsProvider).value?.first.name, 'From the server');
+      c.dispose();
+    });
   });
 
   test("the server's own reason comes through, whatever the HTTP status", () async {
