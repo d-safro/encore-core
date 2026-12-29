@@ -15,6 +15,7 @@ import '../data/share_links.dart';
 import '../data/song_details.dart';
 import '../data/song_removal.dart';
 import '../data/subsonic.dart' show SubsonicException, friendlyError;
+import '../data/updates.dart' show openUrl;
 import '../data/device_playlists.dart';
 import '../data/local_files.dart' show isLocalFileId;
 import 'device_playlists_ui.dart';
@@ -32,6 +33,16 @@ void toast(BuildContext context, String text) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
+}
+
+/// Opens a web page, and says so when it can't be.
+Future<void> openLink(BuildContext context, String url) async {
+  try {
+    await openUrl(url);
+  } catch (_) {
+    if (!context.mounted) return;
+    toast(context, isWeb ? 'Your browser didn\'t open the page: allow pop-ups for Encore' : 'Couldn\'t open the page');
+  }
 }
 
 /// Make a song.link-style page for something and open Android's share sheet with it.

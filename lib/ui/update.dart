@@ -306,7 +306,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
                     ),
                   if (_failed || _manual || _command != null)
                     TextButton(
-                      onPressed: () => openUrl(widget.u.pageUrl).catchError((_) {}),
+                      onPressed: () => openLink(context, widget.u.pageUrl),
                       child: const Text('Open the release page'),
                     ),
                   if (!_installing)

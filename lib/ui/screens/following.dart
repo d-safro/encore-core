@@ -8,9 +8,8 @@ import '../../core/settings.dart';
 import '../../data/follows.dart';
 import '../../data/models.dart' show LookupState;
 import '../../data/shows.dart';
-import '../../data/updates.dart' show openUrl;
 import '../../data/episode_alerts.dart' show askNotificationPermission, releaseAlertsOn;
-import '../actions.dart' show askText, toast;
+import '../actions.dart' show askText, openLink, toast;
 import '../widgets.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -309,9 +308,9 @@ class ShowTile extends StatelessWidget {
           : IconButton(
               tooltip: s.source == 'Ticketmaster' ? 'Tickets' : 'Details',
               icon: Icon(s.source == 'Ticketmaster' ? Icons.confirmation_number_outlined : Icons.open_in_new_rounded),
-              onPressed: () => openUrl(s.url).catchError((_) {}),
+              onPressed: () => openLink(context, s.url),
             ),
-      onTap: s.url.isEmpty ? null : () => openUrl(s.url).catchError((_) {}),
+      onTap: s.url.isEmpty ? null : () => openLink(context, s.url),
     );
   }
 }

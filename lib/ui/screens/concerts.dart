@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/appearance.dart';
 import '../../data/concerts.dart';
 import '../../data/shows.dart';
-import '../../data/updates.dart' show openUrl;
-import '../actions.dart' show toast;
+import '../actions.dart' show openLink, toast;
 import '../widgets.dart';
 import '../sheets.dart';
 
@@ -111,7 +110,7 @@ Future<void> showConcertSheet(BuildContext context, Show s) => showAppSheet(
               subtitle: Text(s.source),
               onTap: () {
                 Navigator.pop(ctx);
-                openUrl(s.url);
+                openLink(context, s.url);
               },
             ),
           ListTile(

@@ -14,7 +14,6 @@ import '../../data/shows.dart';
 import '../../data/library_pins.dart';
 import '../../data/models.dart';
 import '../../data/my_library.dart';
-import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
 import '../../data/subsonic.dart' show SubsonicException;
 import '../../data/radio_browser.dart';
@@ -596,7 +595,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                               style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                               icon: const Icon(Icons.open_in_new_rounded, size: 16),
                               label: const Text('From Wikipedia: read the whole article'),
-                              onPressed: () => openUrl(wikiUrl).catchError((_) {}),
+                              onPressed: () => openLink(context, wikiUrl),
                             )
                           else
                             Text(

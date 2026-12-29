@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../core/host.dart';
+import '../core/open_page_none.dart' if (dart.library.js_interop) '../core/open_page_web.dart' as web;
 
 /// Updates come from the app's GitHub releases (EncoreHost.updateRepo: d-safro/encore for the phone,
 /// d-safro/encore-desktop for the desktop). Only GitHub is asked (no account, nothing about you is sent).
@@ -321,9 +322,14 @@ Future<void> allowInstalls() => encoreHost.updates.allowInstalls();
 /// version in place of this one; the app then restarts (see EncoreHost.updates).
 Future<void> installUpdate(File f) => encoreHost.updates.install(f);
 
-/// Opens a web page in the browser.
+/// Opens a web page in the browser (from a browser: in a new tab). Throws when it can't be opened.
 Future<void> openUrl(String url) async {
-  if (isDesktop && Platform.isWindows) {
+  if (isWeb) {
+    // (only a page: a "javascript:" address from a feed would run as part of Encore)
+    if (!const {'https', 'http'}.contains(Uri.tryParse(url)?.scheme) || !web.openPage(url)) {
+      throw StateError('The browser didn\'t open $url');
+    }
+  } else if (isDesktop && Platform.isWindows) {
     await Process.start('rundll32', ['url.dll,FileProtocolHandler', url], mode: ProcessStartMode.detached);
   } else if (isDesktop) {
     await Process.start('xdg-open', [url], mode: ProcessStartMode.detached);

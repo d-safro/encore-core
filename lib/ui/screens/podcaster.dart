@@ -10,8 +10,8 @@ import '../../data/cover_cache.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
 import '../../data/podcaster.dart';
-import '../../data/updates.dart' show openUrl;
 import '../../playback/handler.dart';
+import '../actions.dart' show openLink;
 import '../widgets.dart';
 import 'podcasts.dart';
 
@@ -168,7 +168,7 @@ class _PodcasterScreenState extends ConsumerState<PodcasterScreen> {
                             ActionChip(
                               avatar: Icon(icon, size: 18),
                               label: Text(label),
-                              onPressed: () => openUrl(url).catchError((_) {}),
+                              onPressed: () => openLink(context, url),
                             ),
                         ],
                       ),
@@ -298,7 +298,7 @@ class _PodcasterScreenState extends ConsumerState<PodcasterScreen> {
                 });
               },
             ),
-      onTap: s.appleUrl.isEmpty ? null : () => openUrl(s.appleUrl).catchError((_) {}),
+      onTap: s.appleUrl.isEmpty ? null : () => openLink(context, s.appleUrl),
     );
   }
 }
