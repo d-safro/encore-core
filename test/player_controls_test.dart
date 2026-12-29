@@ -575,6 +575,36 @@ void main() {
     });
   });
 
+  group('the server is there, but its songs don\'t come (its music drive hangs)', () {
+    test('a queue you start says so after two of them, none asked for once more as MP3', () async {
+      final a = await _App.start(audio, realReach: true);
+      audio.loadsFailAfter = sec(30);
+      final from = a._time.elapsed.inSeconds;
+      await a.now(() => a.player.playSongs(songs(12)));
+      await a.wait(200, step: 0.5);
+      expect(a.said.map((e) => e.$2), ["Couldn't play these songs right now"]);
+      expect(a.said.single.$1 - from, lessThan(70));
+      expect(audio.addresses.where((u) => u.queryParameters.containsKey('format')), isEmpty);
+      await a.close();
+    });
+
+    test('and so does the queue that\'s playing', () async {
+      final a = await _App.start(audio, realReach: true);
+      await a.play(songs(12));
+      audio.loadsFailAfter = sec(30);
+      await a.now(() => audio.main.next());
+      await a.now(() => audio.main.buffering(true));
+      await a.wait(30, step: 0.5);
+      expect(a.showing, 's2');
+      await a.now(() => audio.main.fail());
+      await a.wait(35, step: 0.5);
+      expect(a.said.map((e) => e.$2), ['Couldn\'t play "Song 2", skipped it', "Couldn't play these songs right now"]);
+      expect(a.player.player.playing, isFalse);
+      expect(audio.addresses.where((u) => u.queryParameters.containsKey('format')), isEmpty);
+      await a.close();
+    });
+  });
+
   group('an episode is opened at your place', () {
     const episode = PodcastEpisode(id: 'pe-1', title: 'Episode', duration: 3600, position: 600000);
     setUp(() => audio.songLength = const Duration(hours: 1));

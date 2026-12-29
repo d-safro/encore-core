@@ -16,6 +16,7 @@ import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/local_files.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/playback/episode_places.dart';
 import 'package:encore_core/playback/handler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,13 @@ String silence() {
 /// A song the page has itself (no server is needed to play it).
 Song song(int i) => Song(id: '$localPrefix$i', title: 'Song $i', coverArt: 'al-$i', duration: 30, path: silence());
 
+/// A music server whose episodes are here.
+class _Server extends SubsonicClient {
+  _Server() : super(const Credentials('http://localhost:9', 'me', 'pw'), httpClient: MockClient((_) async => http.Response(jsonEncode({'subsonic-response': {'status': 'ok'}}), 200)));
+  @override
+  Uri streamUrl(String id, {int? maxBitRate, String? format, bool hold = false, bool instant = false}) => Uri.parse(silence());
+}
+
 Future<void> real(num seconds) => Future<void>.delayed(Duration(milliseconds: (seconds * 1000).round()));
 
 void main() {
@@ -70,10 +78,7 @@ void main() {
     prefs = await SharedPreferences.getInstance();
     JustAudioPlatform.instance = JustAudioPlugin();
     final container = ProviderContainer(overrides: [
-      clientProvider.overrideWith((ref) => SubsonicClient(
-        const Credentials('http://localhost:9', 'me', 'pw'),
-        httpClient: MockClient((_) async => http.Response(jsonEncode({'subsonic-response': {'status': 'ok'}}), 200)),
-      )),
+      clientProvider.overrideWith((ref) => _Server()),
       offlineProvider.overrideWithValue(false),
       onWifiProvider.overrideWithValue(true),
     ]);
@@ -106,6 +111,16 @@ void main() {
         expect(player.currentSong!.id, '${localPrefix}1');
       });
     }
+  });
+
+  test('an episode in the queue: its turn comes, and it goes on where you stopped', () async {
+    episodePlaceSeen('pe-1', 15000);
+    await player.playSongs([song(1), const Song(id: 'pe-1', title: 'Episode', duration: 30)]);
+    await real(0.3);
+    await player.seek(const Duration(seconds: 29));
+    await real(3);
+    expect(player.currentSong!.id, 'pe-1');
+    expect(player.player.position.inSeconds, inInclusiveRange(15, 18));
   });
 
   // audio_service fetches the picture of every item it's given, and a new address (each has a new login in it) is a

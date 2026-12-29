@@ -173,6 +173,22 @@ void main() {
       expect(place('pe-1'), 80);
     });
 
+    for (final seen in [false, true]) {
+      test('its turn comes in a browser, which takes no place while it loads: the same${seen ? ', as its page showed it' : ''}', () async {
+        server['pe-1'] = (_min.inMilliseconds * 80, false);
+        await open();
+        if (seen) episodePlaceSeen('pe-1', _min.inMilliseconds * 80);
+        await now(() => player.playSongs([song('s1'), song('pe-1')]));
+        await now(() => (main()..state = ProcessingStateMessage.loading).next());
+        await wait(3);
+        await now(() => main().buffering(false)); // loaded
+        await wait(1);
+        expect((main().song, main().position.inMinutes), ('pe-1', 80));
+        await now(() => player.pause());
+        expect(place('pe-1'), 80);
+      });
+    }
+
     test('picked there while the server is away: from the place its page showed', () async {
       server['pe-1'] = (_min.inMilliseconds * 80, false);
       await open();
@@ -303,6 +319,24 @@ void main() {
       await wait(1);
       expect(main().position.inMinutes, 5);
       expect(bookAt ~/ 60, 5);
+    });
+
+    test('a book you went on with here without a network: its place is kept once another one is opened', () async {
+      bookAt = 60.0 * 17;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 17);
+      await now(() => player.play());
+      await wait(1);
+      await now(() => player.pause());
+      await wait(70);
+      absHangs = true; // on the train
+      await now(() => player.play());
+      await now(() => main().at(_min * 57));
+      await wait(40);
+      await now(() => player.playSongs([song('s1'), song('s2')]));
+      absHangs = false;
+      expect(bookAt ~/ 60, 17);
+      await stopListening(); // what opening a book does first, this one again too
+      expect(bookAt ~/ 60, 57);
     });
 
     test('a book, and another one is opened here: the further place stays', () async {
