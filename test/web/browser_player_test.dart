@@ -56,7 +56,7 @@ String silence() {
 }
 
 /// A song the page has itself (no server is needed to play it).
-Song song(int i) => Song(id: '$localPrefix$i', title: 'Song $i', duration: 30, path: silence());
+Song song(int i) => Song(id: '$localPrefix$i', title: 'Song $i', coverArt: 'al-$i', duration: 30, path: silence());
 
 Future<void> real(num seconds) => Future<void>.delayed(Duration(milliseconds: (seconds * 1000).round()));
 
@@ -106,5 +106,24 @@ void main() {
         expect(player.currentSong!.id, '${localPrefix}1');
       });
     }
+  });
+
+  // audio_service fetches the picture of every item it's given, and a new address (each has a new login in it) is a
+  // new picture to the browser
+  test('a like, or another change to the queue, fetches no pictures again', () async {
+    final pictures = <Uri>{};
+    player.queue.listen((q) => pictures.addAll([for (final i in q) ?i.artUri]));
+    player.mediaItem.listen((i) => pictures.addAll([?i?.artUri]));
+    await player.playSongs([for (var i = 1; i <= 4; i++) song(i)]);
+    await real(0.3);
+    expect(pictures.map((u) => u.queryParameters['id']), ['al-1'], reason: 'the playing song\'s');
+    player.updateSong(player.currentSong!.copyWith(starred: true));
+    await player.addLast([song(5)]);
+    await real(0.3);
+    expect(player.queue.value.length, 5);
+    expect(pictures.length, 1);
+    await player.skipToNext();
+    await real(0.3);
+    expect(pictures.map((u) => u.queryParameters['id']), ['al-1', 'al-5']);
   });
 }

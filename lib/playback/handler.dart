@@ -1107,11 +1107,19 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (coverArt.startsWith('file:')) return Uri.file(coverArt.substring(5)); // a file on this device: its picture
     if (c == null || coverArt.isEmpty) return null;
     // A browser keeps no pictures, and there the address stays inside the page: the browser fetches the picture
-    // itself and hands the system's media controls the picture, never the address.
-    if (isWeb) return c.coverUrl(coverArt, size: 512);
+    // itself and hands the system's media controls the picture, never the address. Always the same address for a
+    // cover: each one made has a new login in it, and the browser would fetch the picture again.
+    if (isWeb) {
+      if (!identical(c, _webArtFrom)) _webArt.clear();
+      _webArtFrom = c;
+      return _webArt[coverArt] ??= c.coverUrl(coverArt, size: 512);
+    }
     final kept = savedCovers?.file(c.creds.base, coverArt, SavedCovers.large);
     return kept != null ? Uri.file(kept.path) : null;
   }
+
+  static final _webArt = <String, Uri>{};
+  static SubsonicClient? _webArtFrom;
 
   final _artTried = <String>{}; // server|cover the server had no picture for (not asked again)
 
@@ -1147,7 +1155,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     return kept != null ? sharedCoverUri(kept.$1) : c.coverUrl(coverArt, size: 300);
   }
 
-  MediaItem _mediaItem(Song s) {
+  MediaItem _mediaItem(Song s, {bool picture = true}) {
     final c = container.read(clientProvider);
     return MediaItem(
       id: s.id,
@@ -1156,7 +1164,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       artist: s.artist,
       genre: s.genre,
       duration: s.duration != null ? Duration(seconds: s.duration!) : null,
-      artUri: _artUri(c, s.coverArt),
+      artUri: picture ? _artUri(c, s.coverArt) : null,
       rating: Rating.newHeartRating(s.starred),
       extras: {'albumId': s.albumId, 'artistId': s.artistId},
     );
@@ -2997,7 +3005,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   // ── Broadcasting to the notification / UI ──
   void _broadcastQueue() {
-    queue.add(_songs.map(_mediaItem).toList());
+    // (audio_service gets the picture of every song it's given here. In a browser that's a download each, and only
+    // the playing song's is ever shown: mediaItem has it)
+    queue.add([for (final s in _songs) _mediaItem(s, picture: !isWeb)]);
     _fetchAll(); // songs you don't have that just came into the queue: start getting them
   }
 
