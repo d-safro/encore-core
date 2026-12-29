@@ -656,4 +656,43 @@ void main() {
     expect(a.sound.heard, isTrue);
     await a.close();
   });
+
+  group('a song in a format this device can\'t play', () {
+    test('picked: it plays, converted by the server', () async {
+      final a = await _App.start(audio);
+      audio.needConverting.add('s2');
+      await a.play(songs(3), index: 1);
+      await a.wait(1);
+      expect((audio.heard, a.showing), ('main:s2', 's2'));
+      expect(audio.addresses[1].queryParameters, allOf(containsPair('format', 'mp3'), containsPair('maxBitRate', '320')));
+      expect(audio.addresses[0].queryParameters, isNot(contains('format')), reason: 'the others as they are');
+      expect(a.said, isEmpty);
+      await a.close();
+    });
+
+    test('reached by the queue: the same', () async {
+      final a = await _App.start(audio);
+      audio.needConverting.addAll(['s2', 's3']);
+      await a.play(songs(4));
+      for (final id in ['s2', 's3', 's4']) {
+        await a.now(() => audio.main.next());
+        await a.wait(1);
+        expect((audio.heard, a.showing), ('main:$id', id));
+      }
+      expect(a.said, isEmpty);
+      await a.close();
+    });
+
+    test('that can\'t be played converted either: skipped, and it\'s said', () async {
+      final a = await _App.start(audio);
+      audio.needConverting.add('s2');
+      audio.broken.add('s2');
+      await a.play(songs(4));
+      await a.now(() => audio.main.next());
+      await a.wait(1);
+      expect((audio.heard, a.showing), ('main:s3', 's3'));
+      expect(a.said.map((e) => e.$2), ['Couldn\'t play "Song 2", skipped it']);
+      await a.close();
+    });
+  });
 }

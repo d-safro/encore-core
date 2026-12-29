@@ -1082,12 +1082,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (s.isLookup) return AudioSource.uri(c.streamUrl(s.id, hold: autoGet, instant: autoGet), tag: item);
     final set = _settings;
     final wifi = container.read(onWifiProvider);
-    final fmt = wifi ? set.wifiFormat : set.mobileFormat;
-    final rate = wifi ? set.wifiBitrate : set.mobileBitrate;
+    var fmt = wifi ? set.wifiFormat : set.mobileFormat;
+    var rate = wifi ? set.wifiBitrate : set.mobileBitrate;
+    if (_converted.contains(s.id)) (fmt, rate) = ('mp3', fmt == 'raw' ? 320 : rate);
     return AudioSource.uri(
       c.streamUrl(s.id, format: fmt, maxBitRate: fmt == 'raw' ? null : rate),
       tag: item,
     );
+  }
+
+  final Set<String> _converted = {}; // songs that didn't play as they are, asked of the server as MP3 (see below)
+
+  /// The server is there but [s] wouldn't start: its format may be one this device can't play (Apple Lossless or AIFF in
+  /// most browsers). True: it's to be tried once more, as MP3 now.
+  bool _tryConverted(Song s) {
+    if (_converted.remove(s.id)) return false; // that didn't play either: it isn't the format
+    if (_onDevice(s) || s.isLookup || isPodcastId(s.id)) return false;
+    if ((container.read(onWifiProvider) ? _settings.wifiFormat : _settings.mobileFormat) == 'mp3') return false;
+    return _converted.add(s.id);
   }
 
   /// Puts songs into the player's queue at [at] (null: at its end). In a browser that makes the player forget where a
@@ -1317,6 +1329,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           // the server gone, or only this song? The next one would take as long to fail (half a minute on the phone)
           offline = container.read(offlineProvider) || !await _serverAnswers();
           if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
+          if (!offline && edits == _heldEdits && _tryConverted(list[i])) {
+            i--; // the same song once more
+            tries--;
+            continue;
+          }
         }
         if (edits != _heldEdits && _songs.isNotEmpty) return await again();
       } on PlayerInterruptedException catch (_) {
@@ -1696,6 +1713,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (dropped()) return;
     cur = player.currentIndex ?? cur; // (the queue may have changed around it)
     if (cur < _songs.length && _songs[cur].id != s.id) return player.seek(Duration.zero, index: cur); // it was taken out
+    if (!away && at < const Duration(seconds: 5) && _tryConverted(s)) {
+      _rearranging = true;
+      try {
+        await player.removeAudioSourceAt(cur);
+        await _put(cur, [_source(s)]);
+        return await player.seek(Duration.zero, index: cur);
+      } finally {
+        _rearranging = false;
+      }
+    }
     if (!away || _onDevice(s)) {
       if (++_errors >= 6) {
         // it isn't these songs (the server's music drive is gone, say): not through the whole queue

@@ -18,6 +18,9 @@ class FakeAudio extends JustAudioPlatform {
   /// Songs (their ids) that can't be played: a player that gets to one fails.
   final broken = <String>{};
 
+  /// Songs whose own format can't be played here: only the converted ones can.
+  final needConverting = <String>{};
+
   /// While set, every load from an address fails after this long (a server that's gone: the phone's player tries for half a minute).
   Duration? loadsFailAfter;
 
@@ -185,9 +188,12 @@ class FakePlayer extends AudioPlayerPlatform {
 
   // ── What just_audio asks of it ──
 
-  static String _id(AudioSourceMessage m) {
+  String _id(AudioSourceMessage m) {
     final u = Uri.parse((m as UriAudioSourceMessage).uri);
-    return u.queryParameters['id'] ?? u.pathSegments.last;
+    final id = u.queryParameters['id'] ?? u.pathSegments.last;
+    if (!_audio.needConverting.contains(id) || u.queryParameters['format'] != null) return id;
+    _audio.broken.add('$id as it is');
+    return '$id as it is';
   }
 
   static String _at(Duration? d) => d == null
