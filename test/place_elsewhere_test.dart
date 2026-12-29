@@ -156,6 +156,14 @@ void main() {
     container.dispose();
   });
 
+  test('a finished book left in the player stays finished when another one is opened', () async {
+    bookAt = _bookLength;
+    bookFinished = true;
+    await open(queue: ['ab-b1-0', 'ab-b1-1'], index: 1, at: _min * 119);
+    await stopListening();
+    expect((bookFinished, bookAt), (true, _bookLength));
+  });
+
   test('music started while Audiobookshelf doesn\'t answer about the book of last time plays on', () async {
     absHangs = true;
     await open(queue: ['ab-b9-0', 'ab-b9-1'], at: _min);

@@ -130,9 +130,8 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
 
     try {
       await allowed();
-      final (session, tracks, at) = await c.play(b.id, download: true);
-      // closed where the session says you are: closing a session saves its time as your place in the book
-      c.close(session, at, b.duration).catchError((_) {});
+      final (session, tracks, _) = await c.play(b.id, download: true);
+      c.close(session, null, b.duration).catchError((_) {}); // nothing was played: your place stays as it is
       final full = await c.book(b.id).catchError((_) => b);
       final d = await dir(b.id);
       final total = tracks.fold<double>(0, (s, t) => s + t.duration);
