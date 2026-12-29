@@ -368,9 +368,11 @@ void main() {
       await t.tap(find.text('Albums'));
       await settle(t);
       expect(tabs().index, 2);
-      router.go('/library'); // the Library of the bar at the bottom: stays where it is
-      await settle(t);
-      expect(tabs().index, 2);
+      if (asPhone) {
+        router.go('/library'); // the Library of the bar at the bottom: stays where it is (a computer has none)
+        await settle(t);
+        expect(tabs().index, 2);
+      }
       openNewEpisodes(router);
       await settle(t);
       expect(tabs().index, 1);
