@@ -162,7 +162,7 @@ class ResyncNotifier extends Notifier<ResyncState> {
                 gone.add(s);
               } else {
                 unsure++;
-                if (e is! SubsonicException) away = true;
+                if (e is! SubsonicException || e is ServerAway) away = true;
               }
             }),
         ]);
