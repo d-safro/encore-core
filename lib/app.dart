@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/appearance.dart';
+import 'core/browser_back.dart';
 import 'core/platform.dart';
 import 'core/settings.dart';
 import 'data/follows.dart';
@@ -68,8 +69,10 @@ final routerProvider = Provider<GoRouter>((ref) {
     (_, next) => signedIn.value = next.isLoading ? null : next.value != null,
     fireImmediately: true,
   );
-  return GoRouter(
+  final back = isWeb ? BrowserBack() : null;
+  final router = GoRouter(
     navigatorKey: _rootKey,
+    observers: [?back],
     // debug builds can start on another page (visual checks: ENCORE_START=/settings)
     initialLocation: kDebugMode && isDesktop ? (Platform.environment['ENCORE_START'] ?? '/home') : '/home',
     refreshListenable: signedIn,
@@ -220,6 +223,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  back?.attach(router);
+  if (back != null) ref.onDispose(back.dispose);
+  return router;
 });
 
 /// Pages inside the window: on the desktop, without a second back arrow (see DesktopPage).
