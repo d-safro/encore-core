@@ -245,6 +245,19 @@ void main() {
     expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
   });
 
+  testWidgets("a smart playlist whose rules can't be read: no songs to change, and no empty rules to save", (t) async {
+    store.lists['pl1']!.readonly = true; // (the pretend server has no /auth/login: reading the rules fails)
+    await _pump(t, const PlaylistScreen(id: 'pl1'));
+    expect(find.byTooltip('Add songs'), findsNothing);
+    await t.tap(find.byTooltip('Edit'));
+    await _settle(t);
+    expect(find.text('Edit playlist'), findsOneWidget);
+    expect(find.textContaining('fills itself from its rules'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Add songs'), findsNothing);
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
+    expect(find.text('Edit rules'), findsNothing);
+  });
+
   group('the playlist page', () {
     testWidgets('Edit and Add songs beside Play; a song taken out from its menu comes back with Undo', (t) async {
       await _pump(t, const PlaylistScreen(id: 'pl1'));

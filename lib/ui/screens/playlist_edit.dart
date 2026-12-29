@@ -395,7 +395,8 @@ class PlaylistEditScreen extends ConsumerStatefulWidget {
   const PlaylistEditScreen({super.key, required this.playlist, this.rules, this.addFirst = false});
   final Playlist playlist;
 
-  /// A smart playlist's rules: then the screen has Edit rules in place of the songs.
+  /// A smart playlist's rules: then the screen has Edit rules in place of the songs. Empty when they couldn't be read:
+  /// then there's no Edit rules either (saving would replace the real ones).
   final Map<String, dynamic>? rules;
   final bool addFirst;
   @override
@@ -473,6 +474,7 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
           songCount: _p.songCount,
           duration: _p.duration,
           public: _public,
+          readonly: _p.readonly,
           songs: _p.songs,
           changed: _p.changed,
         );
@@ -629,14 +631,20 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
         const SizedBox(height: 8),
         Text('This playlist fills itself from its rules.', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.tonalIcon(
-            onPressed: _rules,
-            icon: const Icon(Icons.tune_rounded),
-            label: const Text('Edit rules'),
+        if (widget.rules!.isEmpty)
+          Text(
+            "They couldn't be read from your server just now, so they can't be changed here.",
+            style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+          )
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              onPressed: _rules,
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Edit rules'),
+            ),
           ),
-        ),
       ] else ...[
         const SizedBox(height: 8),
         Row(

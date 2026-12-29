@@ -100,7 +100,7 @@ Future<String> currentDbFile() async {
 /// to another server, and brought back when you switch back.
 const _perServerKeys = {
   'queue', 'downloadPins', 'downloadQueue', 'localAddress', 'libraryPins', 'manualDownloads', 'pendingScrobbles', 'podcastSeen', 'recentSearch',
-  'searchHistory', 'smartShuffle', 'smartShuffleHidden', 'lyricsPicks', 'radioArt', 'jamUrl', 'jamToken', 'podcastDone', 'episodePlaces',
+  'searchHistory', 'smartShuffle', 'smartShuffleHidden', 'lyricsPicks', 'radioArt', 'jamUrl', 'jamToken', 'jamDevice', 'podcastDone', 'episodePlaces',
   'playlistCovers', 'followedArtists', 'releaseCache', 'releaseSeen', 'showsCache', 'showsPrefs',
   'remoteDone', // the last remote command done, as that server numbers them (data/devices.dart)
   'playlistTransitions', // that server's playlists (and synced through it: see data/sync.dart)

@@ -258,15 +258,16 @@ class SubsonicClient {
 
   /// Conductor's live updates (`encore.events`): the event stream, as it comes. The login goes in a form POST,
   /// not in an address that proxies log, and the stream stays open until it's cancelled. [device]: this
-  /// device's id (its commands come here); [lastEventId]: resume after it. Throws when the server won't open one.
+  /// device's id (its commands come here); [lastEventId]: resume after it. That goes in the form too, not in the
+  /// usual Last-Event-ID header: a browser sends a server on another address only the headers it says it takes, and
+  /// Conductor hasn't always named that one. Throws when the server won't open one.
   Future<Stream<List<int>>> openEvents({String? device, String? lastEventId}) async {
     _notRefused('eventStream');
-    final u = url('eventStream', {'id': device});
+    final u = url('eventStream', {'id': device, 'lastEventId': lastEventId});
     final req = http.Request('POST', u.replace(query: ''))
       ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
       ..headers['Accept'] = 'text/event-stream'
       ..body = u.query;
-    if (lastEventId != null) req.headers['Last-Event-ID'] = lastEventId;
     final http.StreamedResponse res;
     try {
       res = await _http.send(req).timeout(const Duration(seconds: 20));

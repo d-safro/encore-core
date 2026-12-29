@@ -100,7 +100,8 @@ Future<PairedLogin?> waitForLogin(String server, PairingCode code, {bool Functio
 Future<String> approvePairing(SubsonicClient c, String code, {String localAddress = ''}) async {
   final digits = code.replaceAll(RegExp(r'\D'), '');
   if (digits.length != 6) throw SubsonicException(10, 'The code has 6 digits');
-  final r = await c.call('pairApprove', {
+  // (your password is in it: in the request's body, not in an address that logs and proxies keep)
+  final r = await c.callPost('pairApprove', {
     'code': digits,
     'login': jsonEncode({
       'server': c.creds.base,

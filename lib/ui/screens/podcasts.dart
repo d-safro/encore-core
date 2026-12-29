@@ -826,7 +826,7 @@ class _AddPodcastScreenState extends ConsumerState<AddPodcastScreen> {
               onChanged: (q) {
                 _debounce?.cancel();
                 _debounce = Timer(const Duration(milliseconds: 450), () {
-                  if (mounted) setState(() => _results = q.trim().length < 2 ? null : _search(q.trim()));
+                  if (mounted) setState(() => _results = q.trim().isEmpty ? null : _search(q.trim()));
                 });
               },
             ),

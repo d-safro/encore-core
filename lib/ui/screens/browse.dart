@@ -713,7 +713,10 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen> with _PollWhile
   Widget build(BuildContext context) {
     final pl = ref.watch(playlistProvider(widget.id));
     final online = ref.watch(repoProvider).online;
-    final rules = ref.watch(playlistRulesProvider(widget.id)).value; // a smart playlist: rules, not songs
+    // a smart playlist: rules, not songs. ({}: they couldn't be read, but the server says the songs of this playlist
+    // of yours can't be changed by hand)
+    final rules = ref.watch(playlistRulesProvider(widget.id)).value ??
+        (pl.hasValue && pl.value!.readonly && ownPlaylist(ref, pl.value!) ? const <String, dynamic>{} : null);
     ref.watch(linkedPlaylistProvider(widget.id)); // did it come from a link? (for the menu)
     final editable = online && pl.hasValue && canEditPlaylist(ref, pl.value!);
     // Desktop: the playlist's menu sits in the row of buttons under the header, where an album's is (alone in the
