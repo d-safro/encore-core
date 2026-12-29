@@ -91,8 +91,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/player',
         parentNavigatorKey: _rootKey,
-        pageBuilder: (_, _) => CustomTransitionPage(
+        pageBuilder: (ctx, _) => CustomTransitionPage(
           child: const PlayerScreen(),
+          // (this page slides by itself, not by the theme's way of opening pages, which "Reduce animations" changes)
+          transitionDuration: motion(ctx, const Duration(milliseconds: 300)),
+          reverseTransitionDuration: motion(ctx, const Duration(milliseconds: 300)),
           transitionsBuilder: (_, anim, _, child) => SlideTransition(
             position: Tween(
               begin: const Offset(0, 1),

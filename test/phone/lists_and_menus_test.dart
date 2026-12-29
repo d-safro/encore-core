@@ -8,6 +8,7 @@ import 'package:encore_core/data/account.dart' show clientProvider;
 import 'package:encore_core/data/library.dart' show DownloadsNotifier, DownloadsState, heartsProvider;
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/ui/screens/player.dart' show PlayerScreen;
 import 'package:encore_core/ui/screens/podcasts.dart' show PodcastScreen;
 import 'package:encore_core/ui/sheets.dart' show MenuTile;
 import 'package:encore_core/ui/state.dart' show albumProvider;
@@ -342,4 +343,16 @@ void main() {
       });
     }
   }
+
+  testWidgets('Reduce animations: the full player is in place at once, and gone at once', (t) async {
+    final router = await pumpPhone(t, '/home', settings: {'reduceMotion': true});
+    router.push('/player');
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 1));
+    expect(t.getTopLeft(find.byType(PlayerScreen)).dy, 0);
+    router.pop();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 1));
+    expect(find.byType(PlayerScreen), findsNothing);
+  });
 }
