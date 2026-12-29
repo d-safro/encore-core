@@ -2850,6 +2850,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       AudioServiceRepeatMode.all || AudioServiceRepeatMode.group => LoopMode.all,
       _ => LoopMode.off,
     });
+    _rebroadcast(); // the buttons show it (the player sends no event for it)
     _keepGoing(); // repeat off: the queue can run out again
   }
 

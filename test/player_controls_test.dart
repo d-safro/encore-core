@@ -213,4 +213,25 @@ void main() {
       await a.close();
     });
   });
+
+  group('Repeat', () {
+    // as the player screen works out what the next press does
+    Future<void> press(_App a) => a.now(() => a.player.setRepeatMode(switch (a.repeat) {
+      AudioServiceRepeatMode.none => AudioServiceRepeatMode.all,
+      AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
+      _ => AudioServiceRepeatMode.none,
+    }));
+
+    test('changes at the first press, and the second one gets to "repeat one"', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      await press(a);
+      expect(a.repeat, AudioServiceRepeatMode.all);
+      await press(a);
+      expect((a.repeat, a.player.player.loopMode), (AudioServiceRepeatMode.one, LoopMode.one));
+      await press(a);
+      expect((a.repeat, a.player.player.loopMode), (AudioServiceRepeatMode.none, LoopMode.off));
+      await a.close();
+    });
+  });
 }
