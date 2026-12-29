@@ -245,8 +245,14 @@ Future<void> showNewPlaylistSheet(BuildContext context, WidgetRef ref) async {
 }
 
 class _Rule {
-  _Rule(this.field, this.op, this.value);
+  _Rule(this.field, this.op, this.value) : _was = null, _shown = '';
+
+  /// A saved rule: sent back exactly as it came unless it's changed here.
+  _Rule.saved(this.field, this.op, this.value, Map<String, dynamic> this._was) : _shown = '$field $op $value';
   String field, op, value;
+  final Map<String, dynamic>? _was;
+  final String _shown;
+  Map<String, dynamic>? get untouched => '$field $op $value' == _shown ? _was : null;
 }
 
 /// Make or change a smart playlist's rules.
@@ -264,9 +270,10 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
   late final _limit = TextEditingController();
   bool _any = false;
   String _sort = 'random';
+  String _setElsewhere = 'random'; // the saved order, which may be one the menu lacks: it's offered as well
   bool _desc = false;
   final _rules = <_Rule>[];
-  final _kept = <Map<String, dynamic>>[]; // rules this screen can't show (groups): kept as they are
+  final _kept = <Object?>[]; // rules this screen can't show (groups): kept as they are
   bool _saving = false;
 
   @override
@@ -277,21 +284,28 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
       _rules.add(_Rule('loved', 'is', 'true'));
       return;
     }
-    _any = r.containsKey('any');
-    for (final x in (r[_any ? 'any' : 'all'] as List? ?? const [])) {
-      final m = (x as Map).cast<String, dynamic>();
-      final op = m.keys.first;
-      final inner = m[op];
-      if (inner is Map && inner.length == 1 && _fields.containsKey(inner.keys.first)) {
-        final v = inner.values.first;
-        _rules.add(_Rule('${inner.keys.first}', op, v is List ? v.join('-') : '$v'));
-      } else {
-        _kept.add(m);
-      }
+    final all = r['all'] as List? ?? const [], any = r['any'] as List? ?? const [];
+    _any = all.isEmpty && r.containsKey('any');
+    for (final x in _any ? any : all) {
+      final rule = x is Map && x.length == 1 ? _read(x.cast<String, dynamic>()) : null;
+      rule == null ? _kept.add(x) : _rules.add(rule);
     }
-    _sort = _sorts.containsKey(r['sort']) ? r['sort'] as String : 'random';
+    // both an "all" and an "any" list: the same thing as "all", with "any" as one more rule
+    if (all.isNotEmpty && any.isNotEmpty) _kept.add({'any': any});
+    final sort = '${r['sort'] ?? ''}';
+    _sort = _setElsewhere = _sorts.containsKey(sort.toLowerCase()) ? sort.toLowerCase() : sort;
     _desc = r['order'] == 'desc';
-    if (r['limit'] is num && r['limit'] > 0) _limit.text = '${r['limit']}';
+    if (r['limit'] case final num n when n > 0) _limit.text = '${n.toInt()}';
+  }
+
+  /// A saved rule as a row of this screen; null when its menus and box can't say it.
+  static _Rule? _read(Map<String, dynamic> m) {
+    final op = m.keys.first;
+    final inner = m[op];
+    if (inner is! Map || inner.length != 1) return null;
+    final field = '${inner.keys.first}', v = inner.values.first;
+    if (!(_ops[_fields[field]?.$2]?.containsKey(op) ?? false) || (v is List) != (op == 'inTheRange')) return null;
+    return _Rule.saved(field, op, v is List ? v.join('-') : '$v', m);
   }
 
   @override
@@ -314,17 +328,27 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
   }
 
   Map<String, dynamic> _json() => {
+    // what this screen doesn't know is sent back as it was
+    for (final e in (widget.rules ?? const <String, dynamic>{}).entries)
+      if (!const {'all', 'any', 'sort', 'order', 'limit'}.contains(e.key)) e.key: e.value,
     _any ? 'any' : 'all': [
       for (final r in _rules)
-        {
-          r.op: {r.field: _typed(r)},
-        },
+        r.untouched ??
+            {
+              r.op: {r.field: _typed(r)},
+            },
       ..._kept,
     ],
-    'sort': _sort,
-    if (_sort != 'random') 'order': _desc ? 'desc' : 'asc',
+    if (_sort.isNotEmpty) 'sort': _sort,
+    if (!_plainSort)
+      'order': ?widget.rules?['order']
+    else if (_sort != 'random')
+      'order': _desc ? 'desc' : 'asc',
     if ((int.tryParse(_limit.text) ?? 0) > 0) 'limit': int.parse(_limit.text),
   };
+
+  /// The order is one name, not several or none (set in another app).
+  bool get _plainSort => _sorts.containsKey(_sort) || _fields.containsKey(_sort.toLowerCase());
 
   Future<void> _save() async {
     final name = _name.text.trim();
@@ -477,11 +501,18 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
             trailing: DropdownButton<String>(
               value: _sort,
               underline: const SizedBox.shrink(),
-              items: [for (final e in _sorts.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+              items: [
+                for (final e in _sorts.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                if (!_sorts.containsKey(_setElsewhere))
+                  DropdownMenuItem(
+                    value: _setElsewhere,
+                    child: Text(_fields[_setElsewhere.toLowerCase()]?.$1 ?? 'As set in another app'),
+                  ),
+              ],
               onChanged: (v) => setState(() => _sort = v!),
             ),
           ),
-          if (_sort != 'random')
+          if (_sort != 'random' && _plainSort)
             SwitchListTile(
               title: const Text('Highest / newest first'),
               value: _desc,
