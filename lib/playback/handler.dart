@@ -1170,6 +1170,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     PlayContext? context,
     String? source,
     bool keepQueued = true,
+    Duration? position, // where the song at [index] starts
   }) async {
     // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
     // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
@@ -1200,6 +1201,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final want = songs[index];
       final at = kept.indexOf(index);
       index = at >= 0 ? at : max(0, list.indexWhere((s) => s.id == want.id));
+      if (list[index].id != want.id) position = null; // that one can't be played
     } else {
       index = 0;
     }
@@ -1209,6 +1211,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _original = list;
       list = [...list]..shuffle();
       index = 0;
+      position = null;
       _shuffleKind = radio == null && smartShufflePreferred ? ShuffleKind.smart : ShuffleKind.on;
     } else {
       _original = null;
@@ -1226,7 +1229,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       ..addAll(list);
     await player.setShuffleModeEnabled(false);
     if (list[start].id == _lastSongId) _lastSongId = null; // played again: a new play
-    final ok = await _load(list, index.clamp(0, list.length - 1));
+    final ok = await _load(list, start, position: position);
     _broadcastQueue();
     _rebroadcast();
     if (ok) player.play();
@@ -1280,11 +1283,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           await loading;
         } else if (!await _loadedOrGone(loading)) {
           if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
-          if (edits != _heldEdits) return again();
+          if (edits != _heldEdits) return await again();
           offline = true;
           continue;
         }
-        if (edits != _heldEdits && _songs.isNotEmpty) return again();
+        if (edits != _heldEdits && _songs.isNotEmpty) return await again();
         if (i != index && !quiet) {
           playerNotices.add("Couldn't play \"${list[index].title}\", skipped it");
           if (!offline) _diagnose(list[index]);
@@ -1299,7 +1302,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           offline = container.read(offlineProvider) || !await _serverAnswers();
           if (run != _loadRun || _songs.isEmpty) return false; // replaced by a newer request
         }
-        if (edits != _heldEdits && _songs.isNotEmpty) return again();
+        if (edits != _heldEdits && _songs.isNotEmpty) return await again();
       } on PlayerInterruptedException catch (_) {
         return false; // replaced by a newer request
       }
@@ -1726,15 +1729,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           ? now
           : PodcastEpisode(id: e.id, duration: e.duration, position: mine.position, played: mine.played);
     }
-    await playSongs([e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())]);
-    // (only this episode: when it won't play, what's after it in the queue does, and that has its own place)
-    if (!place.inProgress || currentSong?.id != e.id) return;
-    final at = Duration(milliseconds: place.position);
-    if (_held) {
-      _restoredPosition = at; // nothing loaded: Play tries again, from there
-    } else {
-      await player.seek(at);
-    }
+    // (loaded at that place: its start isn't heard first, and Play goes there too when it couldn't be loaded)
+    await playSongs(
+      [e.toSong(), ...then.where((x) => x.id != e.id).map((x) => x.toSong())],
+      position: place.inProgress ? Duration(milliseconds: place.position) : null,
+    );
   }
 
   int _episodeRun = 0;

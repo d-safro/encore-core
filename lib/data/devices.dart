@@ -405,8 +405,12 @@ class DevicesNotifier extends Notifier<DevicesState> {
     if (songs.isEmpty) return false;
     final want = index >= 0 && index < ids.length ? ids[index] : null;
     final at = max(0, songs.indexWhere((s) => s.id == want));
-    await audioHandler.playSongs(songs, index: at, keepQueued: false); // the other device's queue as it is
-    if (positionMs > 1000) await audioHandler.seek(Duration(milliseconds: positionMs));
+    await audioHandler.playSongs(
+      songs,
+      index: at,
+      keepQueued: false, // the other device's queue as it is
+      position: positionMs > 1000 && songs[at].id == want ? Duration(milliseconds: positionMs) : null,
+    );
     if (!play) await audioHandler.pause();
     return true;
   }

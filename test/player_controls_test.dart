@@ -574,4 +574,42 @@ void main() {
       await a.close();
     });
   });
+
+  group('an episode is opened at your place', () {
+    const episode = PodcastEpisode(id: 'pe-1', title: 'Episode', duration: 3600, position: 600000);
+    setUp(() => audio.songLength = const Duration(hours: 1));
+
+    test('also while something else plays: never from its start first', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(2));
+      a.sound.asked.clear();
+      await a.now(() => a.player.playEpisode(episode));
+      await a.wait(0.5);
+      expect((a.sound.heard, a.sound.song), (true, 'pe-1'));
+      expect(a.sound.position, const Duration(minutes: 10));
+      expect(a.sound.asked.where((e) => e.startsWith('seek')), isEmpty, reason: 'no jump: it was loaded there');
+      await a.close();
+    });
+
+    test('and it\'s kept when it can\'t be loaded, for the next Play', () async {
+      final a = await _App.start(audio);
+      audio.loadsFailAfter = sec(1);
+      await a.now(() => a.player.playEpisode(episode));
+      await a.wait(3);
+      audio.loadsFailAfter = null;
+      await a.now(() => a.player.play());
+      await a.wait(0.5);
+      expect((a.sound.heard, a.sound.position), (true, const Duration(minutes: 10)));
+      await a.close();
+    });
+
+    test('a place is only for the song it belongs to', () async {
+      final a = await _App.start(audio, settings: {'autoGetSongs': false});
+      const lookup = Song(id: 'ml-1', title: 'Not here', duration: 180, lookup: LookupState.available);
+      await a.now(() => a.player.playSongs([lookup, ...songs(2)], position: const Duration(minutes: 1)));
+      await a.wait(0.5);
+      expect((audio.heard, a.sound.position), ('main:s1', Duration.zero));
+      await a.close();
+    });
+  });
 }

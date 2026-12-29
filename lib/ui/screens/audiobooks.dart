@@ -22,10 +22,7 @@ Future<void> _listen(BuildContext context, WidgetRef ref, Book b, {double? at}) 
       b,
       at: at,
       local: kept?.tracks,
-      play: (songs, index, pos) async {
-        await audioHandler.playSongs(songs, index: index);
-        if (pos > Duration.zero) await audioHandler.seek(pos);
-      },
+      play: (songs, index, pos) => audioHandler.playSongs(songs, index: index, position: pos),
     );
   } catch (e) {
     if (context.mounted) toast(context, 'Couldn\'t play it: $e');
