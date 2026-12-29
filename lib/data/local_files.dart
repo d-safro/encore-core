@@ -244,6 +244,7 @@ class LocalLibraryNotifier extends Notifier<LocalLibrary> {
   StreamSubscription<void>? _sub;
   Timer? _again;
   bool _scanned = false; // a scan finished: the saved list (still loading) mustn't replace what it found
+  bool _askedAgain = false; // something changed while it was looking (a folder added): it looks once more
 
   /// Where the list is kept between runs (a test can point it elsewhere).
   static Future<File> Function() store = () async =>
@@ -295,12 +296,17 @@ class LocalLibraryNotifier extends Notifier<LocalLibrary> {
   /// Look for songs again. [ask]: ask for the permission first if needed (Android).
   Future<void> refresh({bool ask = false}) async {
     final src = localSource;
-    if (src == null || state.scanning) return;
+    if (src == null) return;
+    if (state.scanning) {
+      _askedAgain = true;
+      return;
+    }
     if (!await src.allowed(ask: ask)) {
       state = LocalLibrary(tracks: state.tracks, allowed: false, loaded: true);
       return;
     }
     state = LocalLibrary(tracks: state.tracks, scanning: true, loaded: state.loaded);
+    _askedAgain = false;
     try {
       final found = sortTracks(await src.scan({for (final t in state.tracks) t.uri: t}));
       _scanned = true;
@@ -311,6 +317,7 @@ class LocalLibraryNotifier extends Notifier<LocalLibrary> {
     } catch (_) {
       state = LocalLibrary(tracks: state.tracks, scanning: false, loaded: true);
     }
+    if (_askedAgain) unawaited(refresh());
   }
 }
 
