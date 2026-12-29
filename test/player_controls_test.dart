@@ -640,4 +640,20 @@ void main() {
       await a.close();
     });
   });
+
+  test('Autoplay switched off takes its songs out of the queue, and switched on brings some', () async {
+    final a = await _App.start(audio, settings: {'autoplay': true})..answersAfter = 1;
+    await a.play(songs(1));
+    await a.wait(5);
+    expect(a.queue, startsWith('s1 auto'));
+    await a.now(() => a.container.read(settingsProvider.notifier).update({'autoplay': false}));
+    await a.wait(1);
+    expect(a.queue, 's1');
+    expect(a.sound.songs, ['s1']);
+    await a.now(() => a.container.read(settingsProvider.notifier).update({'autoplay': true}));
+    await a.wait(15);
+    expect(a.queue, startsWith('s1 auto'));
+    expect(a.sound.heard, isTrue);
+    await a.close();
+  });
 }

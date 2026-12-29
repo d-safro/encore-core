@@ -269,6 +269,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _silent.clear();
       _stopWaiting();
     }
+    if (prev != null && prev.autoplay != s.autoplay) s.autoplay ? _keepGoing() : await _dropAutoplay();
     if (_hostSound) {
       if (prev == null) await _quiet(restoreDesktopSound);
       if (prev?.skipSilence != s.skipSilence || prev?.eqEnabled != s.eqEnabled || prev?.eqGains != s.eqGains) {
@@ -292,7 +293,6 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       } catch (_) {}
     }
     if (prev?.replayGain != s.replayGain || prev?.replayGainPreamp != s.replayGainPreamp) _applyReplayGain();
-    if (prev != null && prev.autoplay != s.autoplay) s.autoplay ? _keepGoing() : await _dropAutoplay();
   }
 
   Future<void> _quiet(Future<void> Function() f) async {
