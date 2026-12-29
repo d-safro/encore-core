@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/browser_tab.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../playback/audio_device.dart';
@@ -33,14 +34,16 @@ int devicePollWait({required bool live}) => live ? 0 : 20;
 /// With the stream up, devicePoll is asked at least this often anyway (also the device's sign of life).
 const devicesSafetyNet = Duration(seconds: 60);
 
-/// This install's own id (the same for every server) and name.
+/// This install's own id (the same for every server) and name. In a browser each open tab has its own: the first has
+/// the browser's, so "Play on Web browser" starts the music in one tab, not in all of them.
 String deviceId() {
   var id = prefs.getString('deviceId');
   if (id == null) {
     id = const Uuid().v4().replaceAll('-', '');
     prefs.setString('deviceId', id);
   }
-  return id;
+  final tab = browserTab();
+  return tab > 1 ? '$id-$tab' : id;
 }
 
 String _model = '';
@@ -215,7 +218,10 @@ class DevicesNotifier extends Notifier<DevicesState> {
     _liveSubs.clear();
   }
 
-  Map<String, dynamic> _me() => {'id': deviceId(), 'name': deviceName(), 'kind': deviceKind()};
+  Map<String, dynamic> _me() {
+    final tab = browserTab();
+    return {'id': deviceId(), 'name': '${deviceName()}${tab > 1 ? ' (tab $tab)' : ''}', 'kind': deviceKind()};
+  }
 
   Future<void> _loop(int run) async {
     final c = _client;
