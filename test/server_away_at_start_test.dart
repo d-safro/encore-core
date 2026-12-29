@@ -74,6 +74,27 @@ void main() {
     }),
   ]);
 
+  test("an admin's tools and your picture and name come once the server answers", () {
+    fakeAsync((t) {
+      down.add('home.test');
+      final c = app();
+      c.listen(canFixDetailsProvider, (_, _) {});
+      c.listen(accountExtensionProvider, (_, _) {});
+      t.elapse(const Duration(seconds: 10));
+      expect((c.read(meProvider).value, c.read(accountExtensionProvider).value), (null, false));
+      down.clear();
+      t.elapse(const Duration(seconds: 31));
+      expect(c.read(meProvider).value?.admin, isTrue);
+      expect(c.read(canFixDetailsProvider), isTrue);
+      expect(c.read(accountExtensionProvider).value, isTrue);
+      // and it's not asked over and over
+      asked.clear();
+      t.elapse(const Duration(minutes: 10));
+      expect(asked, isEmpty);
+      c.dispose();
+    });
+  });
+
   test('live updates start once the server answers', () {
     fakeAsync((t) {
       down.add('home.test');

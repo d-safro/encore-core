@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -150,7 +151,12 @@ final currentAccountProvider = Provider<AccountEntry?>((ref) {
 final accountExtensionProvider = FutureProvider<bool>((ref) async {
   final c = ref.watch(clientProvider);
   if (c == null) return false;
-  return c.offers('encore.account');
+  final names = await c.askExtensions();
+  if (names == null) {
+    final again = Timer(const Duration(seconds: 30), ref.invalidateSelf); // no answer: ask again soon
+    ref.onDispose(again.cancel);
+  }
+  return names?.contains('encore.account') ?? false;
 });
 
 /// What a server said when a picture or a name wasn't taken, as a person reads it.

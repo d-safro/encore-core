@@ -211,7 +211,11 @@ final meProvider = FutureProvider<Person?>((ref) async {
   if (c == null) return null;
   try {
     return await c.me();
-  } catch (_) {
+  } catch (e) {
+    if (nothingKnown(e)) {
+      final again = Timer(const Duration(seconds: 30), ref.invalidateSelf); // no answer: ask again soon
+      ref.onDispose(again.cancel);
+    }
     return null;
   }
 });
