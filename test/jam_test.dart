@@ -388,6 +388,25 @@ void main() {
       await a.close();
     });
 
+    test('one saved by another tab of this browser is that tab\'s: left alone here', () async {
+      await prefs.setString('jamToken', 'tok');
+      await prefs.setString('jamUrl', 'https://music.test/jam/tok');
+      await prefs.setString('jamDevice', 'another-tab');
+      server.elsewhere = true; // (what the server says to a device the Ensemble isn't on)
+      final a = await _App.start(audio, server);
+      await a.now(() => a.state);
+      await a.wait(1);
+      expect(a.state.active, isFalse);
+      expect(server.calls.where((c) => c.$1.startsWith('jam')), isEmpty);
+      expect(prefs.getString('jamToken'), 'tok', reason: 'the tab it is on needs it when it is loaded again');
+      server.elsewhere = false;
+      await a.now(() => a.jam.start()); // (started here, it goes on here)
+      await a.wait(1);
+      expect((a.state.active, prefs.getString('jamDevice')), (true, deviceId()));
+      await a.close();
+      expect(prefs.getString('jamDevice'), isNull);
+    });
+
     test('the next song is said when it starts, and songs change without a crossfade meanwhile', () async {
       final a = await _App.start(audio, server);
       await a.play();

@@ -133,7 +133,8 @@ class JamNotifier extends Notifier<JamState> {
     });
     final listen = prefs.getBool('jamListen') ?? true;
     final token = prefs.getString('jamToken'), url = prefs.getString('jamUrl');
-    if (token != null && url != null) {
+    // (in a browser the tabs share what's saved: an Ensemble another tab started is that tab's)
+    if (token != null && url != null && (prefs.getString('jamDevice') ?? deviceId()) == deviceId()) {
       // the app was closed during a Jam: pick it up again (and ask the server whether friends may listen: it
       // may have restarted too)
       Future.microtask(() {
@@ -242,6 +243,7 @@ class JamNotifier extends Notifier<JamState> {
     _said = null;
     prefs.setString('jamToken', token);
     prefs.setString('jamUrl', url);
+    prefs.setString('jamDevice', deviceId());
     state = JamState(active: true, url: url, listen: listen, canListen: canListen);
     final run = ++_run;
     _stopLoops();
@@ -276,6 +278,7 @@ class JamNotifier extends Notifier<JamState> {
     addedBy.clear();
     prefs.remove('jamToken');
     prefs.remove('jamUrl');
+    prefs.remove('jamDevice');
     friendsListening = false;
     _said = null;
     state = JamState(listen: state.listen);
