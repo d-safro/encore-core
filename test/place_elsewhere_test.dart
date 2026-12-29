@@ -173,6 +173,22 @@ void main() {
       expect(place('pe-1'), 80);
     });
 
+    for (final seen in [false, true]) {
+      test('its turn comes in a browser, which takes no place while it loads: the same${seen ? ', as its page showed it' : ''}', () async {
+        server['pe-1'] = (_min.inMilliseconds * 80, false);
+        await open();
+        if (seen) episodePlaceSeen('pe-1', _min.inMilliseconds * 80);
+        await now(() => player.playSongs([song('s1'), song('pe-1')]));
+        await now(() => (main()..state = ProcessingStateMessage.loading).next());
+        await wait(3);
+        await now(() => main().buffering(false)); // loaded
+        await wait(1);
+        expect((main().song, main().position.inMinutes), ('pe-1', 80));
+        await now(() => player.pause());
+        expect(place('pe-1'), 80);
+      });
+    }
+
     test('picked there while the server is away: from the place its page showed', () async {
       server['pe-1'] = (_min.inMilliseconds * 80, false);
       await open();

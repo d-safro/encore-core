@@ -2796,10 +2796,16 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// An episode's (or a book's) turn in the queue, which starts at 0:00: on from where you stopped. (What the server
   /// says is asked right after: [_knowPlace].)
-  void _resume(Song s) {
+  Future<void> _resume(Song s) async {
     _unknowPlace();
-    final at = _keptPlace(s);
-    if (at > player.position) player.seek(at);
+    final at = _keptPlace(s), gen = _queueGen, seeks = _seeks;
+    if (at <= Duration.zero) return;
+    // (a browser loads each song at its turn, and takes no place meanwhile)
+    while (player.processingState == ProcessingState.loading) {
+      await player.processingStateStream.firstWhere((p) => p != ProcessingState.loading);
+      if (gen != _queueGen || seeks != _seeks || currentSong?.id != s.id) return;
+    }
+    if (at > player.position) await player.seek(at);
   }
 
   /// Where you stopped in an episode, as far as it's known here.
@@ -2904,7 +2910,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final s = currentSong;
     if (s != null && isPodcastId(s.id)) {
       // podcasts: keep where you are on the server (every 15 s), and mark the episode played near its end
-      if (_loading) return; // (the player may still be at the place in the song before)
+      // (the player may still be at the place in the song before, and can't be sent to another one: [_resume])
+      if (_loading || player.processingState == ProcessingState.loading) return;
       if (player.playing && _podActive != _placeKey(s.id)) {
         _podActive = _placeKey(s.id);
         _podSince = clock.now();
