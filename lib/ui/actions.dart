@@ -354,14 +354,19 @@ class PlaylistSpot {
   final int index;
 }
 
+/// Whether it's your own playlist (a server that doesn't say whose it is only lists yours).
+bool ownPlaylist(WidgetRef ref, Playlist p) {
+  final me = ref.watch(accountProvider).value?.username ?? '';
+  return me.isNotEmpty && (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase());
+}
+
 /// Whether you can change this playlist, as the server decides (Conductor's and Navidrome's rule): yours, or any
 /// when you're an admin. Someone else's public playlist is only for listening. Friends invited through Chorus add
 /// songs on its web page, not with an account, so they don't come into it. While your account (or whether it's an
 /// admin) is still loading: no, so Edit doesn't flash up on someone else's playlist. Watches: call it from build.
 bool canEditPlaylist(WidgetRef ref, Playlist p) {
-  final me = ref.watch(accountProvider).value?.username ?? '';
-  if (me.isEmpty) return false;
-  if (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase()) return true;
+  if ((ref.watch(accountProvider).value?.username ?? '').isEmpty) return false;
+  if (ownPlaylist(ref, p)) return true;
   return ref.watch(meProvider).value?.admin ?? false;
 }
 

@@ -318,6 +318,9 @@ class FakePlaylist {
   /// ⬇ songs on their way (dz- ids): listed after the entries, not entries themselves.
   final List<String> pending;
 
+  /// Its songs can't be changed by hand (a smart playlist).
+  bool readonly = false;
+
   /// What getPlaylist lists, in order: the entries that aren't missing.
   List<String> get shown => [for (final id in songs) if (!missing.contains(id)) id];
 }
@@ -357,6 +360,7 @@ class FakePlaylists {
     'comment': p.comment,
     'owner': p.owner,
     'public': p.public,
+    'readonly': p.readonly,
     'songCount': p.shown.length + p.pending.length,
     'duration': (p.shown.length + p.pending.length) * 200,
     'coverArt': '',
