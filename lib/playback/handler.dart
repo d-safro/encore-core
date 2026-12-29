@@ -190,6 +190,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
     });
     player.sequenceStream.listen((_) => _onIndex(player.currentIndex)); // same index, different song
+    // (said in the middle of the player's own event, when it can't be told anything: acted on right after it)
+    player.positionDiscontinuityStream.listen((d) => scheduleMicrotask(() => _onAgain(d)));
     player.positionStream.listen(_onPosition);
     player.icyMetadataStream.listen((m) {
       // stations that send song titles: show "Artist - Song" under the station's name
@@ -2400,7 +2402,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     _played(s);
     // the song before ended by itself (not a skip, not a new queue)
-    final ended = was != null && sameQueue && !moved && i > 0 && _songs[i - 1].id == was.id;
+    final before = i > 0 ? i - 1 : (player.loopMode == LoopMode.all ? _songs.length - 1 : null);
+    final ended = was != null && sameQueue && !moved && before != null && _songs[before].id == was.id;
     if (ended) _sinceDj++;
     if (_djFor == s.id) {
       // the DJ's line for this song: said only when the song before ended by itself (not after a skip)
@@ -2412,10 +2415,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _stopDj();
     }
     if (ended && _extras.sleepAfterTrack) {
-      // "sleep after this song": the queue goes on (autoplay), so stop at the start of the next one
-      player.pause();
-      player.seek(Duration.zero);
-      _setExtras(PlayerExtras(speed: _extras.speed));
+      _sleepAtStart(); // the queue goes on (autoplay): stop at the start of the next one
     }
     if (_fadeFrom != null) {
       // on to the song the second player is playing: the main player takes over from it. Anywhere else
@@ -2437,6 +2437,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _scheduleSave();
     _reportSoon();
     _fetchMixInfo(i);
+  }
+
+  /// The song ended and starts again by itself: Repeat one, Repeat all with one song, or the same song twice in a row
+  /// in the queue. ([_onIndex] only notices another song.)
+  void _onAgain(PositionDiscontinuity d) {
+    if (d.reason != PositionDiscontinuityReason.autoAdvance || _rearranging || _loading || _held) return;
+    final from = d.previousEvent.currentIndex, to = d.event.currentIndex;
+    if (from == null || to == null || to >= _songs.length || _songs[to].id != _lastSongId) return;
+    final again = to == from ? player.loopMode != LoopMode.off : to == from + 1 && _songs[from].id == _songs[to].id;
+    if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
+    if (_extras.sleepAfterTrack) _sleepAtStart();
+  }
+
+  /// "End of this song", and the next one (or the same one again) has just started: stop there.
+  void _sleepAtStart() {
+    player.pause();
+    player.seek(Duration.zero);
+    _setExtras(PlayerExtras(speed: _extras.speed));
   }
 
   // ── Playback reports (exact play / pause / position for other apps, e.g. the Discord status) ──

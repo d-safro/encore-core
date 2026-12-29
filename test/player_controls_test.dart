@@ -345,4 +345,60 @@ void main() {
       await a.close();
     });
   });
+
+  group('"End of this song"', () {
+    Future<void> asleep(_App a) async {
+      expect((audio.heard, a.player.player.playing), ('', false));
+      expect(a.player.currentExtras.sleepAfterTrack, isFalse);
+      await a.close();
+    }
+
+    test('with Repeat one: the music stops as the song would start again', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3));
+      await a.now(() => a.player.setRepeatMode(AudioServiceRepeatMode.one));
+      await a.again();
+      expect(audio.heard, 'main:s1', reason: 'only repeating so far');
+      a.player.setSleepTimer(null, afterTrack: true);
+      await a.now(() => a.sound.at(sec(100)));
+      await a.now(() => a.player.seek(Duration.zero));
+      await a.wait(1);
+      expect(audio.heard, 'main:s1', reason: 'you went back to its start yourself');
+      await a.again();
+      await asleep(a);
+    });
+
+    test('with Repeat all and one song', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(1));
+      await a.now(() => a.player.setRepeatMode(AudioServiceRepeatMode.all));
+      a.player.setSleepTimer(null, afterTrack: true);
+      await a.again();
+      await asleep(a);
+    });
+
+    test('with Repeat all, on the last song', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(3), index: 2);
+      await a.now(() => a.player.setRepeatMode(AudioServiceRepeatMode.all));
+      a.player.setSleepTimer(null, afterTrack: true);
+      await a.now(() {
+        a.sound.index = 0;
+        a.sound.at(Duration.zero);
+      });
+      await a.wait(0.5);
+      expect(a.showing, 's1');
+      await asleep(a);
+    });
+
+    test('when the queue has the same song twice in a row', () async {
+      final a = await _App.start(audio);
+      await a.play([songs(1).first, ...songs(2)]);
+      a.player.setSleepTimer(null, afterTrack: true);
+      await a.now(() => a.sound.at(sec(179)));
+      await a.now(() => a.sound.next());
+      await a.wait(0.5);
+      await asleep(a);
+    });
+  });
 }
