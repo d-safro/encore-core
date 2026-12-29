@@ -693,6 +693,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _castSub = s.status.stream.listen(_onCastStatus);
       final it = s;
       s.closed.future.then((_) => failed ? null : _castEnded(it));
+      _castAtSpeed(_extras.speed);
       await _castCurrent();
       if (_cast != s) return;
       castInfo.value = CastInfo(d.name, volume: s.volume);
@@ -737,6 +738,22 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _castSub?.cancel();
     _castSync?.cancel();
     _setMainVolume(_mainVolume);
+    if (player.speed != _extras.speed) _quiet(() => player.setSpeed(_extras.speed));
+  }
+
+  bool _castSpeedSaid = false;
+
+  /// The speaker plays at [speed], if it can. This device plays along at the speed the speaker really has: at another
+  /// one it'd run away from it, and parts of the song would be left out there.
+  void _castAtSpeed(double speed) {
+    _castSpeedSaid = false;
+    _cast?.setSpeed(speed);
+    _castFollowSpeed();
+  }
+
+  void _castFollowSpeed() {
+    final s = _cast;
+    if (s != null && player.speed != s.speed) _quiet(() => player.setSpeed(s.speed));
   }
 
   int _castLoadRun = 0; // goes up with each song sent to the speaker
@@ -822,22 +839,30 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   void _onCastStatus(CastMediaStatus st) {
     _castState = st.state;
     _castPos = (st.position, DateTime.now());
+    _castFollowSpeed();
     // paused or played from the TV remote / Google Home: follow it (not our own commands echoing back)
     if (_castLoading || DateTime.now().difference(_castCommandAt) < const Duration(seconds: 3)) return;
     if (st.state == 'PAUSED' && player.playing) player.pause();
     if (st.state == 'PLAYING' && !player.playing) player.play();
   }
 
-  /// Keep the speaker within a couple of seconds of the phone.
+  /// Keep this device within a couple of seconds of the speaker. The speaker isn't the one moved: it may just take a
+  /// while to start, and what's heard isn't to jump for that. This device is silent.
   void _castDrift() {
     final s = _cast, p = _castPos;
-    if (s == null || p == null || !player.playing || _castState != 'PLAYING') return;
-    if (_castLoading || radioStation != null) return; // (a station has no place to go back to)
-    final there = p.$1 + DateTime.now().difference(p.$2);
-    if ((there - player.position).inMilliseconds.abs() > 2500) {
-      _castCommandAt = DateTime.now();
-      s.seek(player.position);
+    if (s == null || p == null || !player.playing || _castLoading || _castState != 'PLAYING') return;
+    if ((_extras.speed - s.speed).abs() > 0.01 && !_castSpeedSaid) {
+      _castSpeedSaid = true;
+      String x(double speed) => '${'$speed'.replaceFirst(RegExp(r'\.0$'), '')}x';
+      playerNotices.add("${s.device.name} can't play at ${x(_extras.speed)}, so it plays at ${x(s.speed)}");
     }
+    final now = DateTime.now();
+    if (radioStation != null || p.$2.isBefore(_castCommandAt) || now.difference(_castCommandAt) < const Duration(seconds: 3)) {
+      return; // (just told where to go: it may not be there yet)
+    }
+    final there = p.$1 + now.difference(p.$2) * s.speed;
+    if ((there - player.position).inMilliseconds.abs() <= 2500) return;
+    if (there < (player.duration ?? there * 2)) player.seek(there); // (else the song is about to end)
   }
 
   /// You went to another place in the song: the speaker goes there too.
@@ -3005,8 +3030,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   @override
   Future<void> skipToPrevious() async {
     if (player.position > const Duration(seconds: 4)) {
-      if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
-      return player.seek(Duration.zero);
+      return seek(Duration.zero); // (in the middle of its blend: it plays on by itself)
     }
     _userMoved(false);
     return player.seekToPrevious();
@@ -3025,8 +3049,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     index = await _keepQueuedAhead(index);
     // the playing song picked again in the middle of its blend: it starts again and plays on by itself
     // (any other song is a song change, which ends the blend or takes over from it: _onIndex)
-    if (index == player.currentIndex && _fadeFrom != null) _cancelFade();
+    final again = index == player.currentIndex;
+    if (again && _fadeFrom != null) _cancelFade();
     await player.seek(Duration.zero, index: index);
+    if (again) _castSeek(Duration.zero);
     player.play();
   }
 
@@ -3057,7 +3083,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   @override
   Future<void> setSpeed(double speed) async {
-    await player.setSpeed(speed);
+    _cast == null ? await player.setSpeed(speed) : _castAtSpeed(speed);
     _setExtras(PlayerExtras(sleepAt: _extras.sleepAt, sleepAfterTrack: _extras.sleepAfterTrack, speed: speed));
   }
 

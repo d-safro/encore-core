@@ -296,6 +296,43 @@ void main() {
     expect(phone().heard, false, reason: 'only the speaker is heard');
   }
 
+  group('the speaker isn\'t moved around in the song', () {
+    for (final (what, make, speed, plays) in [
+      ('at 1.5x, which Google Cast plays', () => _Cast(), 1.5, 1.5),
+      ('at 1.5x, on a speaker that can\'t', () => _Cast(changesSpeed: false), 1.5, 1.0),
+      ('at 1.5x, on a TV (they play at 1x)', () => _Tv(), 1.5, 1.0),
+      ('when it takes 3 s to start', () => _Cast(startsAfter: const Duration(seconds: 3)), 1.0, 1.0),
+    ]) {
+      test(what, () async {
+        final s = make();
+        await player.setSpeed(speed);
+        await cast(s);
+        await seconds(11); // two of the checks
+        expect(s.count('seek'), 0, reason: '${s.did}');
+        expect(player.player.speed, plays);
+        expect((player.player.position.inMilliseconds / 1000 - s.pos).abs(), lessThan(1.6));
+        expect(notices, plays == speed ? isEmpty : ["${s.device.name} can't play at 1.5x, so it plays at 1x"]);
+        await player.stopCasting();
+        await seconds(0.3);
+        expect(player.player.speed, speed, reason: 'as it was set, on this device');
+      }, timeout: const Timeout(Duration(minutes: 1)));
+    }
+
+    test('but goes where you go, also while it\'s still loading the song', () async {
+      final s = _Tv()..takesSongIn = const Duration(seconds: 1);
+      await cast(s);
+      await player.skipToNext();
+      await seconds(0.3);
+      await player.seek(const Duration(seconds: 90)); // the TV can't be told yet
+      await seconds(6);
+      expect(s.pos, closeTo(95, 3));
+      await player.skipToPrevious(); // back to the song's start
+      await seconds(0.3);
+      expect(s.pos, lessThan(2));
+      expect(player.player.position, lessThan(const Duration(seconds: 2)));
+    });
+  });
+
   for (final s in [_Cast.new, _Tv.new]) {
     final kind = s == _Tv.new ? 'UPnP' : 'Google Cast';
     test('a radio station started while casting plays on the speaker ($kind)', () async {

@@ -149,6 +149,8 @@ class UpnpSession implements RemoteSpeaker {
   final closed = Completer<void>();
   @override
   double volume = 0.5;
+  @override
+  double get speed => 1; // (few can change it, and they don't say which)
   Timer? _poll;
   bool _closing = false;
   int _loads = 0; // goes up with each song: what an older one still has to be told is dropped
@@ -243,6 +245,9 @@ class UpnpSession implements RemoteSpeaker {
   @override
   void seek(Duration to) =>
       _quiet(() => _call(_avTransport, 'Seek', {'InstanceID': '0', 'Unit': 'REL_TIME', 'Target': upnpTime(to)}));
+
+  @override
+  void setSpeed(double speed) {}
 
   @override
   void setVolume(double level) {

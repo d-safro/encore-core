@@ -166,6 +166,7 @@ abstract class RemoteSpeaker {
   StreamController<CastMediaStatus> get status;
   Completer<void> get closed;
   double get volume;
+  double get speed; // how fast it really plays (1: normal)
   bool get isOpen;
   Future<void> load(String url, {
     required String contentType,
@@ -180,6 +181,7 @@ abstract class RemoteSpeaker {
   void pause();
   void seek(Duration to);
   void setVolume(double level);
+  void setSpeed(double speed); // one that can't change it goes on at normal speed: see [speed]
   Future<void> close({bool stopApp = true});
 }
 
@@ -200,7 +202,9 @@ class CastSession implements RemoteSpeaker {
   @override
   final closed = Completer<void>();
   @override
-  double volume = 1;
+  double volume = 1, speed = 1;
+  double _wantSpeed = 1;
+  bool _speedAsked = false; // for the song it has (a speaker may refuse: it isn't asked again)
 
   static Future<CastSession> connect(CastDevice d) async {
     final socket = await SecureSocket.connect(
@@ -301,8 +305,13 @@ class CastSession implements RemoteSpeaker {
       for (final s in (j['status'] as List? ?? const [])) {
         if (s is! Map) continue;
         _mediaSessionId = (s['mediaSessionId'] as num?)?.toInt() ?? _mediaSessionId;
+        final state = '${s['playerState'] ?? 'IDLE'}', rate = s['playbackRate'];
+        if (state == 'PLAYING') {
+          speed = rate is num && rate > 0 ? rate.toDouble() : 1;
+          _askSpeed();
+        }
         status.add(CastMediaStatus(
-          '${s['playerState'] ?? 'IDLE'}',
+          state,
           Duration(milliseconds: (((s['currentTime'] as num?) ?? 0) * 1000).round()),
           idleReason: s['idleReason'] as String?,
         ));
@@ -340,6 +349,7 @@ class CastSession implements RemoteSpeaker {
     final t = _transport;
     if (t == null) return;
     _mediaSessionId = null;
+    _speedAsked = false;
     await _request(t, _nsMedia, {
       'type': 'LOAD',
       'autoplay': play,
@@ -378,6 +388,19 @@ class CastSession implements RemoteSpeaker {
   void setVolume(double level) {
     volume = level.clamp(0, 1).toDouble();
     _send('receiver-0', _nsReceiver, {'type': 'SET_VOLUME', 'volume': {'level': volume}, 'requestId': _reqId++});
+  }
+
+  @override
+  void setSpeed(double speed) {
+    _wantSpeed = speed.clamp(0.5, 2).toDouble(); // what Google Cast takes
+    _speedAsked = false;
+    _askSpeed();
+  }
+
+  void _askSpeed() {
+    if (_mediaSessionId == null || _speedAsked || (speed - _wantSpeed).abs() < 0.01) return;
+    _speedAsked = true;
+    _media({'type': 'SET_PLAYBACK_RATE', 'playbackRate': _wantSpeed});
   }
 
   /// Stops the player on the speaker and disconnects.
