@@ -1216,7 +1216,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final keep = carried.where((s) => s.id != list[start].id).toList();
     if (keep.isNotEmpty) {
       list = [...list]..insertAll(start + 1, keep);
-      _original?.addAll(keep);
+      _original?.insertAll(_original!.indexWhere((s) => s.id == list[start].id) + 1, keep);
       _queued.addAll(keep.map((s) => s.id));
     }
     _songs
@@ -1334,7 +1334,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       for (var k = _songs.length - 1; k > cur; k--) {
         if (ids.contains(_songs[k].id) && (_autoplay.contains(_songs[k].id) || (queued && _queued.contains(_songs[k].id)))) {
-          _songs.removeAt(k);
+          final gone = _songs.removeAt(k);
+          final o = _original?.indexWhere((s) => s.id == gone.id) ?? -1;
+          if (o >= 0) _original!.removeAt(o);
           if (!held) await player.removeAudioSourceAt(k);
           if (k < at) at--;
         }
@@ -1344,12 +1346,24 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
     _autoplay.removeAll(ids);
     if (queued) _queued.addAll(ids);
-    _original?.addAll(add);
+    _addToOriginal(at, add);
     _songs.insertAll(at, add);
     if (held) return _heldChanged(); // after the held song: its place stays
     await player.insertAudioSources(at, add.map(_source).toList());
     _broadcastQueue();
     _scheduleSave();
+  }
+
+  /// Shuffled: songs put into the queue at [at] go into the order to go back to after the same song as there, not at
+  /// its end (shuffle switched off while one of them plays: the album goes on after it).
+  void _addToOriginal(int at, List<Song> add) {
+    final o = _original;
+    if (o == null) return;
+    for (var k = at - 1; k >= 0; k--) {
+      final i = o.indexWhere((s) => s.id == _songs[k].id);
+      if (i >= 0) return o.insertAll(i + 1, add);
+    }
+    o.addAll(add);
   }
 
   /// Add to queue: at the end of Next in queue, so after the songs you added before but ahead of the rest of

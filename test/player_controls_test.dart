@@ -234,4 +234,49 @@ void main() {
       await a.close();
     });
   });
+
+  group('Shuffle off again, with songs you added', () {
+    Future<void> shuffle(_App a, ShuffleKind kind) => a.now(() => a.player.setShuffleKind(kind));
+
+    test('while one of them plays: the album goes on after it', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(8), index: 2);
+      await shuffle(a, ShuffleKind.on);
+      await a.now(() => a.player.playNext([x]));
+      await a.now(() => a.player.playNext([x])); // asked for twice: it's there once
+      await a.now(() => a.sound.next());
+      expect(a.showing, 'x');
+      await shuffle(a, ShuffleKind.off);
+      expect(a.queue, 's1 s2 s3 x s4 s5 s6 s7 s8');
+      expect((a.sound.songs.join(' '), a.sound.song), (a.queue, 'x'));
+      await a.close();
+    });
+
+    test('played already: they stay where they were, not at the end again', () async {
+      final a = await _App.start(audio);
+      await a.play(songs(8), index: 2);
+      await shuffle(a, ShuffleKind.on);
+      await a.now(() => a.player.playNext([x]));
+      await a.now(() => a.sound.next());
+      await a.now(() => a.sound.next());
+      final on = a.showing;
+      await shuffle(a, ShuffleKind.off);
+      expect((a.queue, a.showing), ('s1 s2 s3 x s4 s5 s6 s7 s8', on));
+      await a.close();
+    });
+
+    test('carried over into a shuffled album: it goes on after them too', () async {
+      final a = await _App.start(audio);
+      await a.play([const Song(id: 'z', title: 'Z', duration: 180)]);
+      await a.now(() => a.player.addLast([x]));
+      await a.now(() => a.player.playSongs(songs(8), shuffle: true));
+      await a.wait(0.5);
+      final first = a.showing!;
+      await a.now(() => a.sound.next());
+      expect(a.showing, 'x');
+      await shuffle(a, ShuffleKind.off);
+      expect(a.queue, songs(8).map((s) => s.id == first ? '$first x' : s.id).join(' '));
+      await a.close();
+    });
+  });
 }
