@@ -115,7 +115,7 @@ class NewReleasesShelf extends ConsumerWidget {
     return Shelf(
       title: 'New releases',
       subtitle: 'From artists you follow',
-      textHeight: 76,
+      textHeight: underCard(context, 76, small: 2),
       onMore: () => context.push('/following?tab=1'),
       children: [for (final r in [...soon, ...out].take(12)) ReleaseCard(r)],
     );

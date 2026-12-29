@@ -463,6 +463,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
     c.invalidate(downloadsProvider);
     c.invalidate(libraryPinsProvider);
     c.invalidate(heartsProvider);
+    c.invalidate(ratingsProvider);
     c.invalidate(syncProvider);
     c.invalidate(serverReachableProvider);
     c.invalidate(jamProvider);

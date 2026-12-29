@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../data/account.dart';
+import '../data/audiobooks.dart' show bookIdOf;
 import '../data/library.dart';
 import '../data/library_pins.dart';
+import '../data/mixes.dart';
 import '../data/models.dart';
 import '../data/my_library.dart';
 import '../data/playlist_add.dart';
@@ -30,7 +32,13 @@ import 'sheets.dart';
 
 void toast(BuildContext context, String text) {
   if (!context.mounted) return; // the screen was closed while waiting
-  ScaffoldMessenger.of(context)
+  _say(ScaffoldMessenger.of(context), text);
+}
+
+/// [toast] for a place that may be gone by the time it shows (you went back before the server answered).
+void _say(ScaffoldMessengerState messenger, String text) {
+  if (!messenger.mounted) return;
+  messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
 }
@@ -44,6 +52,11 @@ Future<void> openLink(BuildContext context, String url) async {
     toast(context, isWeb ? 'Your browser didn\'t open the page: allow pop-ups for Encore' : 'Couldn\'t open the page');
   }
 }
+
+/// What still works when the row or page something was started from is gone before the server has answered (its `ref`
+/// doesn't): taken before the wait.
+(ProviderContainer, ScaffoldMessengerState) _stays(BuildContext context) =>
+    (ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.of(context));
 
 /// Make a song.link-style page for something and open Android's share sheet with it.
 Future<void> shareLink(BuildContext context, String label, Future<String?> Function() make) async {
@@ -70,55 +83,58 @@ Future<void> shareLink(BuildContext context, String label, Future<String?> Funct
 
 /// Heart / unheart a song. On a song you don't have yet (⬇), the heart asks the server to download it.
 Future<Song> toggleStarSong(BuildContext context, WidgetRef ref, Song s) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return s;
   if (isLocalFileId(s.id)) {
-    toast(context, 'A file on this device can\'t be liked on your server');
+    _say(messenger, 'A file on this device can\'t be liked on your server');
     return s;
   }
-  final next = !(ref.read(heartsProvider)[s.id] ?? s.starred);
+  final next = !(box.read(heartsProvider)[s.id] ?? s.starred);
   try {
     next ? await c.star(id: s.id) : await c.unstar(id: s.id);
-    ref.read(heartsProvider.notifier).set(s.id, next);
+    box.read(heartsProvider.notifier).set(s.id, next);
     // a hearted song is in your library (an account with its own library)
-    if (next && !s.isLookup && !(ref.read(libraryMarksProvider)[s.id] ?? s.inLibrary)) {
-      ref.read(libraryMarksProvider.notifier).set([s.id], true);
-      ref.invalidate(myLibraryProvider);
+    if (next && !s.isLookup && !(box.read(libraryMarksProvider)[s.id] ?? s.inLibrary)) {
+      box.read(libraryMarksProvider.notifier).set([s.id], true);
+      box.invalidate(myLibraryProvider);
     }
-    final updated = s.copyWith(starred: next);
+    final updated = s.copyWith(starred: next, userRating: box.read(ratingsProvider)[s.id]);
     audioHandler.updateSong(updated);
-    ref.read(dbProvider).updateSong(updated);
-    ref.invalidate(starredProvider);
+    box.read(dbProvider).updateSong(updated);
+    box.invalidate(starredProvider);
     if (s.isLookup && next) {
-      toast(context, 'Keeping "${s.title}": your server downloads it to your library');
+      _say(messenger, 'Keeping "${s.title}": your server downloads it to your library');
     } else if (next && audioHandler.isOnTrial(s.id)) {
       audioHandler.kept(s.id);
-      toast(context, 'Kept "${s.title}" in your library for good');
+      _say(messenger, 'Kept "${s.title}" in your library for good');
     }
     return updated;
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
     return s;
   }
 }
 
 Future<void> toggleStarAlbum(BuildContext context, WidgetRef ref, Album a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return;
   try {
     a.starred ? await c.unstar(albumId: a.id) : await c.star(albumId: a.id);
-    ref.invalidate(albumProvider(a.id));
-    ref.invalidate(starredProvider);
-    if (a.isLookup && !a.starred) toast(context, 'Downloading "${a.name}" to your library');
+    box.invalidate(albumProvider(a.id));
+    box.invalidate(starredProvider);
+    if (a.isLookup && !a.starred) _say(messenger, 'Downloading "${a.name}" to your library');
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
   }
 }
 
 /// "Get" on an album: your server downloads the songs of it you don't have yet (⬇), to keep. Of an album you have part
 /// of, each missing song is hearted, since a heart on your own album downloads nothing. Never takes a heart off.
 Future<void> getMissingSongs(BuildContext context, WidgetRef ref, Album a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   final ids = [for (final s in a.songs) if (s.isLookup) s.id];
   if (c == null) return;
   try {
@@ -127,36 +143,38 @@ Future<void> getMissingSongs(BuildContext context, WidgetRef ref, Album a) async
     } else {
       await c.starSongs(ids);
       for (final id in ids) {
-        ref.read(heartsProvider.notifier).set(id, true);
+        box.read(heartsProvider.notifier).set(id, true);
       }
       for (final s in audioHandler.songs) {
         if (ids.contains(s.id)) audioHandler.updateSong(s.copyWith(starred: true));
       }
     }
-    ref.invalidate(albumProvider(a.id));
-    ref.invalidate(starredProvider);
-    if (context.mounted) toast(context, 'Downloading ${a.isLookup ? '"${a.name}"' : nSongs(ids.length)} to your library');
+    box.invalidate(albumProvider(a.id));
+    box.invalidate(starredProvider);
+    _say(messenger, 'Downloading ${a.isLookup ? '"${a.name}"' : nSongs(ids.length)} to your library');
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t get ${a.isLookup || ids.length == 1 ? 'it' : 'them'}: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t get ${a.isLookup || ids.length == 1 ? 'it' : 'them'}: ${friendlyError(e)}');
   }
 }
 
 Future<void> toggleStarArtist(BuildContext context, WidgetRef ref, Artist a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return;
   try {
     a.starred ? await c.unstar(artistId: a.id) : await c.star(artistId: a.id);
-    ref.invalidate(artistProvider(a.id));
+    box.invalidate(artistProvider(a.id));
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
   }
 }
 
 Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
+  final (box, messenger) = _stays(context);
   final rating = await showDialog<int>(
     context: context,
     builder: (ctx) {
-      var r = s.userRating ?? 0;
+      var r = box.read(ratingsProvider)[s.id] ?? s.userRating ?? 0;
       return StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: const Text('Rating'),
@@ -182,18 +200,33 @@ Future<void> rateSong(BuildContext context, WidgetRef ref, Song s) async {
   );
   if (rating == null) return;
   try {
-    await ref.read(clientProvider)!.setRating(s.id, rating);
-    audioHandler.updateSong(s.copyWith(userRating: rating));
+    await box.read(clientProvider)!.setRating(s.id, rating);
+    box.read(ratingsProvider.notifier).set(s.id, rating); // the list it's in was loaded before
+    final rated = s.copyWith(userRating: rating, starred: box.read(heartsProvider)[s.id]);
+    audioHandler.updateSong(rated);
+    box.read(dbProvider).updateSong(rated);
   } catch (e) {
-    toast(context, 'Couldn\'t save the rating: $e');
+    _say(messenger, 'Couldn\'t save the rating: $e');
   }
+}
+
+/// The playlists you can add songs to: yours, or anyone's when you're an admin. Not the smart ones (their rules pick the
+/// songs) or your mixes (made anew every so often, without what you added).
+Future<List<Playlist>> _takeSongs(ProviderContainer box) async {
+  Future<T?> soon<T>(Future<T> f) => f.then<T?>((v) => v).timeout(const Duration(seconds: 3)).catchError((_) => null);
+  final mixes = soon(box.read(mixesProvider.future));
+  final lists = await box.read(repoProvider).playlists();
+  final made = {for (final m in (await mixes)?.mixes ?? const <Mix>[]) m.playlistId};
+  final me = box.read(accountProvider).value?.username ?? '';
+  final all = lists.every((p) => _isOwn(me, p)) || ((await soon(box.read(meProvider.future)))?.admin ?? false);
+  return [for (final p in lists) if (!p.readonly && !made.contains(p.id) && (all || _isOwn(me, p))) p];
 }
 
 Future<void> addToPlaylist(BuildContext context, WidgetRef ref, List<Song> songs) async {
   final c = ref.read(clientProvider);
   if (c == null || songs.isEmpty) return;
-  final container = ProviderScope.containerOf(context); // (the row or page this came from may be gone by Undo)
-  final lists = await ref.read(repoProvider).playlists();
+  final container = ProviderScope.containerOf(context, listen: false); // (the row or page this came from may be gone by Undo)
+  final lists = await _takeSongs(container);
   if (!context.mounted) return;
   final choice = isDesktop
       // the desktop: a second menu where the first was, as "Add to playlist ›" leads you to expect
@@ -340,6 +373,7 @@ void undoSnack(ScaffoldMessengerState messenger, String text, Future<void> Funct
         content: Text(text),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 6),
+        persist: MediaQuery.accessibleNavigationOf(messenger.context), // (a screen reader takes longer to get there)
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () async {
@@ -367,10 +401,9 @@ class PlaylistSpot {
 }
 
 /// Whether it's your own playlist (a server that doesn't say whose it is only lists yours).
-bool ownPlaylist(WidgetRef ref, Playlist p) {
-  final me = ref.watch(accountProvider).value?.username ?? '';
-  return me.isNotEmpty && (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase());
-}
+bool ownPlaylist(WidgetRef ref, Playlist p) => _isOwn(ref.watch(accountProvider).value?.username ?? '', p);
+
+bool _isOwn(String me, Playlist p) => me.isNotEmpty && (p.owner.isEmpty || p.owner.toLowerCase() == me.toLowerCase());
 
 /// Whether you can change this playlist, as the server decides (Conductor's and Navidrome's rule): yours, or any
 /// when you're an admin. Someone else's public playlist is only for listening. Friends invited through Chorus add
@@ -547,6 +580,9 @@ Future<void> showSongMenu(
   bool nowPlaying = false,
 }) async {
   if (isLocalFileId(song.id)) return showLocalSongMenu(context, ref, song, queueIndex: queueIndex);
+  // an episode or an audiobook's file (the queue has them too): no heart, rating or playlists, and no songs like it
+  final spoken = isPodcastId(song.id);
+  final book = bookIdOf(song.id);
   final downloads = ref.read(downloadsProvider);
   final have = downloads.files.containsKey(song.id);
   final online = ref.read(repoProvider).online;
@@ -564,6 +600,7 @@ Future<void> showSongMenu(
     builder: (ctx) {
       void close() => Navigator.pop(ctx);
       final liked = ref.read(heartsProvider)[song.id] ?? song.starred;
+      final stars = ref.read(ratingsProvider)[song.id] ?? song.userRating ?? 0;
       return SafeArea(
         child: SingleChildScrollView(
           child: Column(
@@ -658,7 +695,7 @@ Future<void> showSongMenu(
                   },
                 ),
               ] else ...[
-                if (online)
+                if (online && !spoken)
                   MenuTile(
                     leading: const Icon(Icons.radio_rounded),
                     title: const Text('Song radio'),
@@ -688,7 +725,7 @@ Future<void> showSongMenu(
                     toast(context, 'Added to queue: ${song.title}');
                   },
                 ),
-                if (online)
+                if (online && !spoken)
                   MenuTile(
                     leading: const Icon(Icons.timeline),
                     title: const Text('Mix to another song…'),
@@ -700,7 +737,7 @@ Future<void> showSongMenu(
                   ),
               ],
               if (online || !song.isLookup || queueIndex != null) const MenuDivider(),
-              if (online)
+              if (online && !spoken)
                 MenuTile(
                   leading: Icon(liked ? Icons.favorite : Icons.favorite_border),
                   title: Text(liked ? 'Unlike' : 'Like'),
@@ -709,7 +746,7 @@ Future<void> showSongMenu(
                     toggleStarSong(context, ref, song);
                   },
                 ),
-              if (online && !song.isLookup && !isPodcastId(song.id) && !mine)
+              if (online && !song.isLookup && !spoken && !mine)
                 MenuTile(
                   leading: const Icon(Icons.library_add_outlined),
                   title: const Text('Add to my library'),
@@ -719,7 +756,7 @@ Future<void> showSongMenu(
                     addToMyLibrary(context, ref, [song.id], '"${song.title}"');
                   },
                 ),
-              if (online && !song.isLookup && !isPodcastId(song.id) && mine && ownLibrary)
+              if (online && !song.isLookup && !spoken && mine && ownLibrary)
                 MenuTile(
                   leading: const Icon(Icons.library_add_check_outlined),
                   title: const Text('Remove from my library'),
@@ -729,12 +766,10 @@ Future<void> showSongMenu(
                     removeFromMyLibrary(context, ref, [song.id], '"${song.title}"');
                   },
                 ),
-              if (online && !song.isLookup) ...[
+              if (online && !song.isLookup && !spoken) ...[
                 MenuTile(
                   leading: const Icon(Icons.star_outline_rounded),
-                  title: Text(
-                    song.userRating != null && song.userRating! > 0 ? 'Rating: ${song.userRating}/5' : 'Rate',
-                  ),
+                  title: Text(stars > 0 ? 'Rating: $stars/5' : 'Rate'),
                   onTap: () {
                     close();
                     rateSong(context, ref, song);
@@ -760,7 +795,7 @@ Future<void> showSongMenu(
                     },
                   ),
               ],
-              if (!song.isLookup && can.downloads)
+              if (!song.isLookup && can.downloads && book == null)
                 MenuTile(
                   leading: Icon(have ? Icons.delete_outline : Icons.offline_pin_outlined),
                   title: Text(have ? 'Remove download' : 'Download for offline'),
@@ -790,7 +825,16 @@ Future<void> showSongMenu(
                   },
                 ),
               if (song.albumId.isNotEmpty || song.artistId.isNotEmpty || online) const MenuDivider(),
-              if (song.albumId.isNotEmpty)
+              if (spoken && (book != null || song.albumId.isNotEmpty))
+                MenuTile(
+                  leading: Icon(book != null ? Icons.menu_book_rounded : Icons.podcasts_rounded),
+                  title: Text(book != null ? 'Go to book' : 'Go to show'),
+                  onTap: () {
+                    close();
+                    context.push(book != null ? '/audiobook/$book' : '/podcast/${song.albumId}');
+                  },
+                ),
+              if (song.albumId.isNotEmpty && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.album_outlined),
                   title: const Text('Go to album'),
@@ -808,7 +852,7 @@ Future<void> showSongMenu(
                     context.push('/artist/${song.artistId}');
                   },
                 ),
-              if (online)
+              if (online && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.share_outlined),
                   title: const Text('Share'),
@@ -818,8 +862,8 @@ Future<void> showSongMenu(
                     shareLink(context, '${song.title} · ${song.artist}', () => songLink(song));
                   },
                 ),
-              if (!song.isLookup && !isPodcastId(song.id)) const MenuDivider(),
-              if (!song.isLookup && !isPodcastId(song.id)) ...[
+              if (!song.isLookup && !spoken) const MenuDivider(),
+              if (!song.isLookup && !spoken) ...[
                 MenuTile(
                   leading: const Icon(Icons.do_not_disturb_on_outlined),
                   title: const Text('Don\'t suggest this song'),
@@ -854,7 +898,7 @@ Future<void> showSongMenu(
                   showSongInfo(context, song);
                 },
               ),
-              if (online && fixable && !song.isLookup && !isPodcastId(song.id))
+              if (online && fixable && !song.isLookup && !spoken)
                 MenuTile(
                   leading: const Icon(Icons.auto_fix_high_outlined),
                   title: const Text('Fix details…'),
@@ -864,7 +908,7 @@ Future<void> showSongMenu(
                     fixSongDetails(context, song.id);
                   },
                 ),
-              if (online && removable && !song.isLookup && !isPodcastId(song.id))
+              if (online && removable && !song.isLookup && !spoken)
                 MenuTile(
                   leading: Icon(Icons.delete_forever_outlined, color: Theme.of(ctx).colorScheme.error),
                   title: Text('Remove from library…', style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
@@ -885,47 +929,47 @@ Future<void> showSongMenu(
 /// Put songs in your library (an account with its own library, or a song fetched for someone else's): [ids] are
 /// songs, or an album's or artist's id for all their songs; [songIds] the songs on screen to mark as yours now.
 Future<void> addToMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null || ids.isEmpty) return;
   try {
     await c.addToLibrary(ids);
-    ref.read(libraryMarksProvider.notifier).set(songIds ?? ids, true);
-    ref.invalidate(myLibraryProvider);
-    if (context.mounted) toast(context, 'Added $what to your library');
+    box.read(libraryMarksProvider.notifier).set(songIds ?? ids, true);
+    box.invalidate(myLibraryProvider);
+    _say(messenger, 'Added $what to your library');
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t add it: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t add it: ${friendlyError(e)}');
   }
 }
 
 /// Take songs out of your library. They stay on the server (and in your playlists); nobody else's library changes.
 Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null || ids.isEmpty) return;
   try {
     final (removed, shared) = await c.removeFromLibrary(ids);
-    if (!context.mounted) return;
     if (removed == 0) {
-      toast(context, shared > 0 ? 'It\'s part of the library everyone shares, so it stays in yours' : 'It wasn\'t in your library');
+      _say(messenger, shared > 0 ? 'It\'s part of the library everyone shares, so it stays in yours' : 'It wasn\'t in your library');
       return;
     }
     final marked = songIds ?? ids;
-    ref.read(libraryMarksProvider.notifier).set(marked, false);
+    box.read(libraryMarksProvider.notifier).set(marked, false);
     for (final id in marked) {
-      if (ref.read(heartsProvider)[id] ?? false) ref.read(heartsProvider.notifier).set(id, false); // its heart goes with it
+      if (box.read(heartsProvider)[id] ?? false) box.read(heartsProvider.notifier).set(id, false); // its heart goes with it
     }
     for (final s in audioHandler.songs) {
       if (s.starred && marked.contains(s.id)) audioHandler.updateSong(s); // in the player and the notification too
     }
-    ref.invalidate(myLibraryProvider);
-    ref.invalidate(starredProvider);
-    final container = ProviderScope.containerOf(context); // (this row or page may be gone by Undo)
-    undoToast(context, 'Took $what out of your library', () async {
+    box.invalidate(myLibraryProvider);
+    box.invalidate(starredProvider);
+    undoSnack(messenger, 'Took $what out of your library', () async {
       await c.addToLibrary(ids);
-      container.read(libraryMarksProvider.notifier).set(marked, true);
-      container.invalidate(myLibraryProvider);
+      box.read(libraryMarksProvider.notifier).set(marked, true);
+      box.invalidate(myLibraryProvider);
     });
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t take it out: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t take it out: ${friendlyError(e)}');
   }
 }
 

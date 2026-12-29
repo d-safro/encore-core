@@ -1357,21 +1357,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     bool keepQueued = true,
     Duration? position, // where the song at [index] starts
   }) async {
-    // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
-    // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
-    final carried = _songs.isEmpty || !keepQueued ? const <Song>[] : _songs.sublist((_at ?? -1) + 1, _queuedEnd);
-    radioSeed = radio;
-    radioStation = null;
-    _newQueue();
-    playContext = context;
-    playSource = source ?? context?.key;
     final kept = [
       for (var k = 0; k < songs.length; k++)
         if ((allowLookup || !songs[k].isLookup || autoGet) && canPlay(songs[k])) k,
     ];
     var list = [for (final k in kept) _hearted(songs[k])];
     if (list.isEmpty) {
-      _queued.addAll(carried.map((s) => s.id)); // nothing new plays: the queue stays as it was
+      // nothing new plays: the queue stays as it was, and whose it is
       if (songs.isNotEmpty) {
         playerNotices.add(
           !container.read(offlineProvider)
@@ -1381,6 +1373,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       }
       return;
     }
+    // Next in queue (the songs you added yourself) carries over to what you play now, after its first song,
+    // like Spotify's. [keepQueued] false: a whole queue taken over from another device, which has its own.
+    final carried = _songs.isEmpty || !keepQueued ? const <Song>[] : _songs.sublist((_at ?? -1) + 1, _queuedEnd);
+    radioSeed = radio;
+    radioStation = null;
+    _newQueue();
+    playContext = context;
+    playSource = source ?? context?.key;
     if (index >= 0 && index < songs.length) {
       // the copy tapped (a song in the list twice plays from where you tapped it)
       final want = songs[index];

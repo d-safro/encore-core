@@ -223,6 +223,10 @@ Future<GoRouter> pumpPhone(
   List<Override> overrides = const [],
   Set<String> queued = const {},
   PlayContext? playContext,
+  SubsonicClient? client, // a pretend server of the test's own
+  DownloadsNotifier Function()? downloads,
+  List<Song>? queue, // what's playing (first) and next
+  ArtistExtra extra = const ArtistExtra(),
 }) async {
   phoneKeyring
     ..clear()
@@ -250,14 +254,14 @@ Future<GoRouter> pumpPhone(
   final container = ProviderContainer(
     overrides: [
       accountProvider.overrideWith(signedIn ? _Account.new : _SignedOut.new),
-      clientProvider.overrideWithValue(signedIn ? SubsonicClient(_creds, httpClient: fakeServer()) : null),
+      clientProvider.overrideWithValue(client ?? (signedIn ? SubsonicClient(_creds, httpClient: fakeServer()) : null)),
       offlineProvider.overrideWithValue(false),
-      downloadsProvider.overrideWith(_Downloads.new),
+      downloadsProvider.overrideWith(downloads ?? _Downloads.new),
       releasesProvider.overrideWith(_Releases.new),
       localLibraryProvider.overrideWith(_Local.new),
       onlineArtProvider.overrideWith((ref, k) async => null),
       artSchemeProvider.overrideWith((ref, k) async => null),
-      artistExtraProvider.overrideWith((ref, k) async => const ArtistExtra()),
+      artistExtraProvider.overrideWith((ref, k) async => extra),
       artistWikiProvider.overrideWith((ref, k) async => ('', '')),
       artistShowsProvider.overrideWith((ref, k) async => const <Show>[]),
       followedShowsProvider.overrideWith((ref) => Stream.value((const <Show>[], true))),
@@ -267,7 +271,7 @@ Future<GoRouter> pumpPhone(
   addTearDown(container.dispose);
   final h = _Handler(
     container,
-    playing ? [for (var k = 0; k < 6; k++) Song.fromJson(songJson(k, k % 4))] : const [],
+    queue ?? (playing ? [for (var k = 0; k < 6; k++) Song.fromJson(songJson(k, k % 4))] : const []),
     queued: queued,
   )..playContext = playContext;
   audioHandler = h;

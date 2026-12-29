@@ -20,7 +20,7 @@ class ConcertsShelf extends ConsumerWidget {
     return Shelf(
       title: 'Marquee',
       subtitle: c.city.isEmpty ? 'Concerts near you · set your town under Following › Shows' : 'Concerts in ${c.city}, from artists you play',
-      textHeight: 76,
+      textHeight: underCard(context, 76, small: 2),
       onMore: () => context.push('/concerts'),
       children: [for (final (s, _) in c.shows.take(12)) ConcertCard(s)],
     );

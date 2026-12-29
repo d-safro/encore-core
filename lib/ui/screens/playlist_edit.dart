@@ -539,6 +539,8 @@ class _PlaylistEditScreenState extends ConsumerState<PlaylistEditScreen> {
         SnackBar(
           content: Text('Took out "${s.title}". Save to keep it that way.'),
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          persist: MediaQuery.accessibleNavigationOf(context),
           action: SnackBarAction(
             label: 'Undo',
             onPressed: () {

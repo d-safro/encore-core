@@ -32,6 +32,7 @@ import '../../playback/handler.dart';
 import '../../playback/not_for_me.dart';
 import '../../playback/private_session.dart';
 import '../actions.dart';
+import '../state.dart' show albumProvider, playlistProvider;
 import '../update.dart';
 import '../download_quality.dart';
 import '../../core/host.dart';
@@ -1014,7 +1015,11 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     ref.listen(downloadsProvider, (a, b) {
-      if (a?.files.length != b.files.length) _safeSetState(() => _future = ref.read(dbProvider).downloads());
+      if (a?.files.length != b.files.length) {
+        _safeSetState(() {
+          _future = ref.read(dbProvider).downloads();
+        });
+      }
     });
     final dl = ref.watch(downloadsProvider);
     // files added, removed or swapped for smaller copies: read the list (and sizes) again
@@ -1148,38 +1153,34 @@ class _PinnedRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isAlbum = pinKey.startsWith('album:');
     final id = pinKey.substring(isAlbum ? 6 : 9);
-    final repo = ref.watch(repoProvider);
-    return FutureBuilder<(String, String, String, List<Song>)>(
-      future: isAlbum
-          ? repo.album(id).then((a) => (a.name, a.coverArt, a.artist, a.songs))
-          : repo.playlist(id).then((p) => (p.name, p.coverArt, '', p.songs)),
-      builder: (ctx, snap) {
-        final (name, cover, artist, songs) = snap.data ?? ('…', '', '', const <Song>[]);
-        final files = ref.watch(downloadsProvider).files;
-        final have = songs.where((x) => files.containsKey(x.id)).length;
-        return ListTile(
-          // an album the server has no picture for: the one found for it online, like its page and its songs
-          leading: Cover(
-            cover,
-            size: 48,
-            icon: isAlbum ? Icons.album_outlined : Icons.queue_music_rounded,
-            artist: artist,
-            album: isAlbum ? name : '',
-          ),
-          title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            songs.isEmpty
-                ? (isAlbum ? 'Album' : 'Playlist')
-                : '$have of ${songs.where((x) => !x.isLookup).length} songs downloaded',
-          ),
-          onTap: () => context.push(isAlbum ? '/album/$id' : '/playlist/$id'),
-          trailing: IconButton(
-            tooltip: 'Stop keeping it downloaded',
-            icon: const Icon(Icons.close_rounded),
-            onPressed: () => ref.read(downloadsProvider.notifier).unpin(pinKey, songs),
-          ),
-        );
-      },
+    // (the album's or playlist's own page's copy, not a request of its own: this is built at every step of a download)
+    final album = isAlbum ? ref.watch(albumProvider(id)).value : null;
+    final list = isAlbum ? null : ref.watch(playlistProvider(id)).value;
+    final name = album?.name ?? list?.name ?? '…', cover = album?.coverArt ?? list?.coverArt ?? '';
+    final songs = album?.songs ?? list?.songs ?? const <Song>[];
+    final files = ref.watch(downloadsProvider.select((d) => d.files));
+    final have = songs.where((x) => files.containsKey(x.id)).length;
+    return ListTile(
+      // an album the server has no picture for: the one found for it online, like its page and its songs
+      leading: Cover(
+        cover,
+        size: 48,
+        icon: isAlbum ? Icons.album_outlined : Icons.queue_music_rounded,
+        artist: album?.artist ?? '',
+        album: album?.name ?? '',
+      ),
+      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        songs.isEmpty
+            ? (isAlbum ? 'Album' : 'Playlist')
+            : '$have of ${songs.where((x) => !x.isLookup).length} songs downloaded',
+      ),
+      onTap: () => context.push(isAlbum ? '/album/$id' : '/playlist/$id'),
+      trailing: IconButton(
+        tooltip: 'Stop keeping it downloaded',
+        icon: const Icon(Icons.close_rounded),
+        onPressed: () => ref.read(downloadsProvider.notifier).unpin(pinKey, songs),
+      ),
     );
   }
 }

@@ -186,6 +186,33 @@ class HeartsNotifier extends Notifier<Map<String, bool>> {
 
 final heartsProvider = NotifierProvider<HeartsNotifier, Map<String, bool>>(HeartsNotifier.new);
 
+/// Ratings given in this session, by song id (0: taken off), for the lists loaded earlier; as [HeartsNotifier].
+class RatingsNotifier extends Notifier<Map<String, int>> {
+  final _since = <String, int>{};
+
+  @override
+  Map<String, int> build() {
+    _since.clear();
+    return const {};
+  }
+
+  void set(String id, int stars) {
+    _since[id] = ++HeartsNotifier._moment;
+    state = {...state, id: stars};
+  }
+
+  void heard(Iterable<Song> songs, int asked) {
+    if (state.isEmpty) return;
+    final now = {
+      for (final s in songs)
+        if (state.containsKey(s.id) && _since[s.id]! < asked) s.id: s.userRating ?? 0,
+    }..removeWhere((id, stars) => state[id] == stars);
+    if (now.isNotEmpty) state = {...state, ...now};
+  }
+}
+
+final ratingsProvider = NotifierProvider<RatingsNotifier, Map<String, int>>(RatingsNotifier.new);
+
 final serverReachableProvider = NotifierProvider<ServerReachNotifier, bool>(ServerReachNotifier.new);
 
 /// Offline = switched to offline mode in settings, no network at all, or the server can't be reached or refuses the login.
@@ -204,13 +231,14 @@ final offlineProvider = Provider<bool>((ref) {
 /// Everything the screens read goes through here: the server when online, the local copy otherwise
 /// (and as a fallback when the server can't be reached).
 class Repo {
-  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts});
+  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts, this.ratings});
   final SubsonicClient? client;
   final LibraryDb db;
   final bool offline;
   final Settings settings;
   final void Function()? onNetworkError; // tells the reachability check to look again
   final HeartsNotifier? Function()? hearts; // hears what the server says is liked (null: this repo was replaced)
+  final RatingsNotifier? Function()? ratings; // and how it's rated
 
   bool get online => client != null && !offline;
 
@@ -219,7 +247,10 @@ class Repo {
     try {
       final asked = hearts?.call()?.asking();
       final got = await remote(client!);
-      if (asked != null) hearts?.call()?.heard(_songsIn(got), asked);
+      if (asked != null) {
+        hearts?.call()?.heard(_songsIn(got), asked);
+        ratings?.call()?.heard(_songsIn(got), asked);
+      }
       return got;
     } on IOException {
       onNetworkError?.call();
@@ -390,10 +421,14 @@ class Repo {
     for (final a in albums) {
       if (a.genre.isNotEmpty) m[a.genre] = (m[a.genre] ?? 0) + 1;
     }
-    return m.entries.map((e) => Genre(e.key, 0, e.value)).toList()..sort((a, b) => a.name.compareTo(b.name));
+    final songs = await db.genreSongCounts();
+    return m.entries.map((e) => Genre(e.key, songs[e.key] ?? 0, e.value)).toList()..sort((a, b) => a.name.compareTo(b.name));
   });
 
-  Future<List<Song>> songsByGenre(String g) => _either((c) => c.songsByGenre(g), () => db.songsByGenre(g));
+  Future<List<Song>> songsByGenre(String g, {int size = 200, int offset = 0}) => _either(
+    (c) => c.songsByGenre(g, count: size, offset: offset),
+    () => db.songsByGenre(g, limit: size, offset: offset),
+  );
 
   Future<List<Song>> randomSongs({int size = 50, String? genre}) =>
       _either((c) => c.randomSongs(size: size, genre: genre), () async {
@@ -444,16 +479,19 @@ SearchResult mergeSearch(SearchResult first, SearchResult more) {
   );
 }
 
-final repoProvider = Provider<Repo>(
-  (ref) => Repo(
+final repoProvider = Provider<Repo>((ref) {
+  // the one setting it goes by: any other (the speed, autoplay…) would have the page on screen asked for again
+  ref.watch(settingsProvider.select((s) => s.showLookup));
+  return Repo(
     ref.watch(clientProvider),
     ref.watch(dbProvider),
     ref.watch(offlineProvider),
-    ref.watch(settingsProvider),
+    ref.read(settingsProvider),
     onNetworkError: () => ref.read(serverReachableProvider.notifier).suspect(),
     hearts: () => ref.mounted ? ref.read(heartsProvider.notifier) : null,
-  ),
-);
+    ratings: () => ref.mounted ? ref.read(ratingsProvider.notifier) : null,
+  );
+});
 
 // ── Library sync (local copy for offline browsing / search) ──
 class SyncState {
