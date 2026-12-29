@@ -495,6 +495,8 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
   Future<void> _checkEpisodes() async {
     if (!ref.read(repoProvider).online) return;
     final n = await checkNewEpisodes(p: prefs);
+    // the first time there's something to tell, ask Android for permission to notify
+    if (worthNotifying(prefs)) await askNotificationPermission(prefs);
     announceYearReview(p: prefs);
     ref.read(releasesProvider.notifier).refresh(); // once a day at most; it skips artists checked lately
     final c = ref.read(clientProvider);
@@ -503,8 +505,6 @@ class _EncoreAppState extends ConsumerState<EncoreApp> with WidgetsBindingObserv
       ref.invalidate(podcastsProvider);
       ref.invalidate(newestEpisodesProvider);
     }
-    // the first time someone follows podcasts, ask Android for permission to notify
-    if (prefs.getStringList('podcastSeen')?.isNotEmpty == true) await askNotificationPermission(prefs);
   }
 
   void _openFromNotification(String payload) {
