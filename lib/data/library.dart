@@ -151,11 +151,37 @@ extension CacheFor on Ref {
   }
 }
 
-/// Hearts changed in this session, by song id: lists that were loaded earlier show the new state.
+/// Hearts changed in this session, by song id: lists that were loaded earlier show the new state. What the server
+/// says in answer to something asked since then is newer still (the heart was changed on another device): [heard].
 class HeartsNotifier extends Notifier<Map<String, bool>> {
+  static int _moment = 0;
+  final _since = <String, int>{}; // the moment each was set
+
   @override
-  Map<String, bool> build() => const {};
-  void set(String id, bool on) => state = {...state, id: on};
+  Map<String, bool> build() {
+    _since.clear();
+    return const {};
+  }
+
+  void set(String id, bool on) {
+    _since[id] = ++_moment;
+    state = {...state, id: on};
+  }
+
+  /// To be noted when something is asked of the server, for [heard].
+  int asking() => ++_moment;
+
+  /// [songs] came in answer to what was asked at [asked] (see [asking]). [allLiked]: they're every song you like.
+  /// (Songs still to come, "dz-", aside: their hearts ask for them, and lists don't say it.)
+  void heard(Iterable<Song> songs, int asked, {bool allLiked = false}) {
+    if (state.isEmpty) return;
+    bool older(String id) => state.containsKey(id) && _since[id]! < asked && !id.startsWith('dz-');
+    final now = {
+      if (allLiked) for (final id in state.keys) if (older(id)) id: false,
+      for (final s in songs) if (older(s.id)) s.id: allLiked || s.starred,
+    }..removeWhere((id, on) => state[id] == on);
+    if (now.isNotEmpty) state = {...state, ...now};
+  }
 }
 
 final heartsProvider = NotifierProvider<HeartsNotifier, Map<String, bool>>(HeartsNotifier.new);
@@ -178,19 +204,23 @@ final offlineProvider = Provider<bool>((ref) {
 /// Everything the screens read goes through here: the server when online, the local copy otherwise
 /// (and as a fallback when the server can't be reached).
 class Repo {
-  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError});
+  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts});
   final SubsonicClient? client;
   final LibraryDb db;
   final bool offline;
   final Settings settings;
   final void Function()? onNetworkError; // tells the reachability check to look again
+  final HeartsNotifier? Function()? hearts; // hears what the server says is liked (null: this repo was replaced)
 
   bool get online => client != null && !offline;
 
   Future<T> _either<T>(Future<T> Function(SubsonicClient c) remote, Future<T> Function() local) async {
     if (!online) return local();
     try {
-      return await remote(client!);
+      final asked = hearts?.call()?.asking();
+      final got = await remote(client!);
+      if (asked != null) hearts?.call()?.heard(_songsIn(got), asked);
+      return got;
     } on IOException {
       onNetworkError?.call();
       return local(); // no network, connection refused, TLS problems...
@@ -205,6 +235,14 @@ class Repo {
       return local(); // the proxy in front of it says it's away
     }
   }
+
+  static Iterable<Song> _songsIn(Object? answer) => switch (answer) {
+    Album a => a.songs,
+    Playlist p => p.songs,
+    SearchResult r => r.songs,
+    List<Song> l => l,
+    _ => const [],
+  };
 
   String _orderFor(String type) => switch (type) {
     'newest' => 'created DESC',
@@ -336,7 +374,12 @@ class Repo {
   }
 
   Future<SearchResult> starred() => _either(
-    (c) => c.starred(),
+    (c) async {
+      final asked = hearts?.call()?.asking();
+      final got = await c.starred();
+      if (asked != null) hearts?.call()?.heard(got.songs, asked, allLiked: true);
+      return got;
+    },
     () async =>
         SearchResult(songs: await db.starredSongs(), albums: await db.starredAlbums()),
   );
@@ -408,6 +451,7 @@ final repoProvider = Provider<Repo>(
     ref.watch(offlineProvider),
     ref.watch(settingsProvider),
     onNetworkError: () => ref.read(serverReachableProvider.notifier).suspect(),
+    hearts: () => ref.mounted ? ref.read(heartsProvider.notifier) : null,
   ),
 );
 
@@ -510,6 +554,7 @@ class SyncNotifier extends Notifier<SyncState> {
     }
 
     final db = ref.read(dbProvider);
+    final hearts = ref.read(heartsProvider.notifier);
     set(const SyncState(running: true, message: 'Artists…'));
     try {
       final artists = once((await c.artists()).where((a) => !a.isLookup).toList(), (a) => a.id);
@@ -535,7 +580,9 @@ class SyncNotifier extends Notifier<SyncState> {
       // what you liked, newest first as the server lists it (a server that won't say: by each one's own heart)
       List<String>? likedSongs, likedAlbums;
       try {
+        final asked = hearts.asking();
         final liked = await c.starred();
+        if (ref.mounted && gen == _gen) hearts.heard(liked.songs, asked, allLiked: true);
         likedSongs = [for (final s in liked.songs) s.id];
         likedAlbums = [for (final a in liked.albums) a.id];
       } catch (_) {
