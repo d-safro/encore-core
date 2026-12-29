@@ -38,6 +38,9 @@ class _Server {
   /// Said by the app with each devicePoll.
   final acks = <int>[];
 
+  /// What the app last said it's playing.
+  RemoteState said = const RemoteState();
+
   void restart({int from = 0}) {
     _cmds = null;
     seq = from;
@@ -53,6 +56,7 @@ class _Server {
 
   late final client = MockClient((req) async {
     final q = {...req.url.queryParameters, if (req.method == 'POST') ...req.bodyFields};
+    if (q['state'] != null) said = RemoteState.fromJson(jsonDecode(q['state']!));
     switch (req.url.pathSegments.last) {
       case 'deviceHello':
         _cmds ??= [];
@@ -162,6 +166,18 @@ void main() {
       expect(app.now, (1, false));
     });
   }
+
+  test('a queue of more than 500 songs is told as the 500 around the playing one, for "Play here"', () async {
+    final app = _App(time);
+    await app.open(server);
+    time.run((_) => app.player.playSongs([for (var i = 0; i < 1200; i++) Song(id: 'l$i', title: 'Song $i', duration: 180)], index: 700));
+    await app.wait(2);
+    expect(server.said.songId, 'l700');
+    expect(server.said.queue.length, 500);
+    expect(server.said.queue[server.said.index], 'l700');
+    expect(server.said.queue.last, 'l1149');
+    await app.kill();
+  });
 
   group('opened again, the app does not repeat what it did', () {
     for (final (name, from) in [('numbered from 1', 0), ('numbered from the clock', 1_790_000_000_000)]) {
