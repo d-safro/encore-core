@@ -12,6 +12,7 @@ import '../data/events.dart' show playlistChangesProvider;
 import '../data/library.dart';
 import '../data/models.dart';
 import '../data/resync.dart' show resyncsProvider;
+import '../data/song_details.dart' show detailsChangedProvider;
 import '../data/song_lyrics.dart';
 import '../playback/handler.dart';
 
@@ -52,14 +53,19 @@ extension HeartOf on WidgetRef {
 const _short = Duration(minutes: 3), _long = Duration(minutes: 15);
 
 // ── Data for screens (re-fetched when the server / offline state changes) ──
+/// Songs' details were fixed, here or elsewhere: asked for again, with what's on screen left up meanwhile.
+void _followFixes(Ref ref) => ref.listen(detailsChangedProvider, (_, _) => ref.invalidateSelf());
+
 final albumProvider = FutureProvider.autoDispose.family<Album, String>((ref, id) {
   ref.cacheFor(_short);
+  _followFixes(ref);
   ref.watch(resyncsProvider); // "Resync with the server" (resync.dart): every list here is asked for again
   return ref.watch(repoProvider).album(id);
 });
 final artistProvider = FutureProvider.autoDispose.family<Artist, String>(
   (ref, id) {
     ref.cacheFor(_short);
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).artist(id);
   },
@@ -88,6 +94,7 @@ final playlistProvider = FutureProvider.autoDispose.family<Playlist, String>(
   (ref, id) {
     ref.cacheFor(_short);
     ref.watch(playlistChangesProvider.select((c) => c.of(id))); // changed on the server (live updates): again
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).playlist(id);
   },
@@ -144,6 +151,7 @@ final playlistsProvider = StreamProvider.autoDispose<List<Playlist>>((ref) {
 });
 final artistsProvider = FutureProvider.autoDispose<List<Artist>>((ref) {
   ref.cacheFor(_long);
+  _followFixes(ref);
   ref.watch(resyncsProvider);
   return ref.watch(repoProvider).artists();
 });
@@ -155,11 +163,13 @@ final genresProvider = FutureProvider.autoDispose<List<Genre>>((ref) {
 final starredProvider = FutureProvider.autoDispose<SearchResult>((ref) {
   ref.cacheFor(_short);
   ref.watch(heartsProvider); // a heart changed anywhere (player, notification, car): fetch the list again
+  _followFixes(ref);
   ref.watch(resyncsProvider);
   return ref.watch(repoProvider).starred();
 });
 final albumListProvider = StreamProvider.autoDispose.family<List<Album>, String>(
   (ref, type) {
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return _remembered(ref, 'albums:$type', (r) => r.albums(type, size: 30), (a) => a.toJson(), Album.fromJson);
   },
@@ -167,6 +177,7 @@ final albumListProvider = StreamProvider.autoDispose.family<List<Album>, String>
 final genreSongsProvider = FutureProvider.autoDispose.family<List<Song>, String>(
   (ref, g) {
     ref.cacheFor(_long);
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).songsByGenre(g);
   },
@@ -174,6 +185,7 @@ final genreSongsProvider = FutureProvider.autoDispose.family<List<Song>, String>
 final genreAlbumsProvider = FutureProvider.autoDispose.family<List<Album>, String>(
   (ref, g) {
     ref.cacheFor(_long);
+    _followFixes(ref);
     ref.watch(resyncsProvider);
     return ref.watch(repoProvider).albums('byGenre', size: 200, genre: g);
   },

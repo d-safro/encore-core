@@ -16,6 +16,7 @@ import '../../data/models.dart';
 import '../../data/my_library.dart';
 import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
+import '../../data/subsonic.dart' show SubsonicException;
 import '../../data/radio_browser.dart';
 import '../../core/appearance.dart';
 import '../../core/settings.dart';
@@ -181,6 +182,11 @@ class CollectionHeader extends StatelessWidget {
 }
 
 // ── Album ──
+/// An album or an artist that went while its page was open ("Fix details" put its songs under another name): what was
+/// there stays up, not "not found".
+AsyncValue<T> _stillShown<T>(AsyncValue<T> v) =>
+    v.hasValue && v.error is SubsonicException && (v.error as SubsonicException).code == 70 ? AsyncData(v.requireValue) : v;
+
 class AlbumScreen extends ConsumerStatefulWidget {
   const AlbumScreen({super.key, required this.id});
   final String id;
@@ -193,7 +199,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> with _PollWhileDownlo
   bool _whole = false; // every song of it the server has, not only the ones in your library
   @override
   Widget build(BuildContext context) {
-    final album = _whole ? ref.watch(wholeAlbumProvider(widget.id)) : ref.watch(albumProvider(widget.id));
+    final album = _stillShown(_whole ? ref.watch(wholeAlbumProvider(widget.id)) : ref.watch(albumProvider(widget.id)));
     // an account with its own library (Conductor's encore.library): the album is the songs of it you have
     final ownLibrary = ref.watch(myLibraryProvider).value?.own ?? false;
     final marks = ref.watch(libraryMarksProvider);
@@ -466,7 +472,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
 
   @override
   Widget build(BuildContext context) {
-    final artist = ref.watch(artistProvider(widget.id));
+    final artist = _stillShown(ref.watch(artistProvider(widget.id)));
     final info = ref.watch(artistInfoProvider(widget.id));
     return Scaffold(
       extendBodyBehindAppBar: true,
