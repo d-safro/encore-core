@@ -381,6 +381,7 @@ class _SmartPlaylistScreenState extends ConsumerState<SmartPlaylistScreen> {
     final kind = _fields[r.field]!.$2;
     final ops = _ops[kind]!;
     return Card(
+      key: ObjectKey(r), // its box keeps its own text when a rule above is taken out
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 4, 8),

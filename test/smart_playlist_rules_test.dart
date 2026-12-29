@@ -109,4 +109,15 @@ void main() {
     await t.pumpAndSettle();
     expect(await _save(t), {'all': [loved], 'sort': 'title', 'order': 'asc'});
   });
+
+  testWidgets('a rule taken out: the ones below keep their own text', (t) async {
+    await _open(t, {
+      'all': [rule('contains', 'artist', 'Queen'), rule('contains', 'album', 'Jazz'), rule('is', 'year', 1978)],
+      'sort': 'random',
+    });
+    await t.tap(find.byTooltip('Remove').first);
+    await t.pump();
+    expect(_boxes(t), ['Jazz', '1978']);
+    expect((await _save(t))!['all'], [rule('contains', 'album', 'Jazz'), rule('is', 'year', 1978)]);
+  });
 }
