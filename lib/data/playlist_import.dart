@@ -213,7 +213,7 @@ final _recordings = {
     ('acoustic', r'acoustic|unplugged|акусти'),
     ('instrumental', r'\binstrumental|инструментал'),
     ('karaoke', r'karaoke|караоке'),
-    ('demo', r'\bdemos?\b|(?<!\p{L})демо'),
+    ('demo', r'\bdemos?\b|(^|[^\p{L}])демо'),
     ('alternate', r'\balt(ernat(e|ive))?\b|\bouttakes?\b|\btake \d'),
     ('rehearsal', r'\brehearsal|репетиц'),
     ('reprise', r'\breprise\b'),
