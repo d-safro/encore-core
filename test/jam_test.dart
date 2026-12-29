@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart';
 import 'package:encore_core/data/db.dart';
+import 'package:encore_core/data/devices.dart' show deviceId;
 import 'package:encore_core/data/events.dart';
 import 'package:encore_core/data/jam.dart';
 import 'package:encore_core/data/library.dart';
@@ -45,6 +46,9 @@ class _Server {
 
   /// It doesn't answer (it's restarting).
   bool down = false;
+
+  /// The Ensemble went on on another device: what this one says about it is refused.
+  bool elsewhere = false;
   List<Map<String, dynamic>> people = [];
   int peopleRev = 0;
 
@@ -73,6 +77,9 @@ class _Server {
     final q = {...req.url.queryParameters, if (req.method == 'POST') ...req.bodyFields};
     if (down) throw http.ClientException('Connection refused');
     calls.add((name, q));
+    if (elsewhere && (name != 'jamStart' || q['token'] != null)) {
+      return http.Response(jsonEncode({'subsonic-response': {'status': 'failed', 'error': {'code': 70, 'message': 'This Jam has ended'}}}), 200);
+    }
     switch (name) {
       case 'jamStart':
         return _ok({'token': 'tok', 'url': 'https://music.test/jam/tok', if (!old) 'listen': q['listen'] == 'true', if (!old) 'now': _serverNow()});
@@ -359,6 +366,25 @@ void main() {
       await a.wait(5); // (nothing changes here meanwhile, and the next one was due only 30 s after the start)
       expect(server.states.length, greaterThan(n));
       expect(server.heads.last['playing'], isTrue);
+      await a.close();
+    });
+
+    test('says which device it is on, and is over here once it goes on on another', () async {
+      final a = await _App.start(audio, server);
+      await a.play();
+      await a.now(() => a.jam.start());
+      await a.wait(3);
+      for (final call in ['jamStart', 'jamState', 'jamPoll']) {
+        expect(server.asked(call).map((q) => q['id']).toSet(), {deviceId()}, reason: call);
+      }
+      expect(server.asked('jamStart').single['token'], isNull, reason: 'a start takes it over');
+      server.elsewhere = true;
+      // the switch, before it has heard: this asks about its own Ensemble, and must not take it back
+      await a.now(() => a.jam.setListen(false));
+      await a.wait(1);
+      expect(server.asked('jamStart').last['token'], 'tok');
+      expect((a.state.active, a.state.url), (false, null));
+      expect(prefs.getString('jamToken'), isNull);
       await a.close();
     });
 
