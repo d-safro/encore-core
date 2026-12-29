@@ -142,7 +142,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Matches from the phone's copy of the library, shown at once while the server's answer comes.
   Future<void> _runQuick(String q) async {
     q = q.trim();
-    if (q.length < 2 || ref.read(offlineProvider)) return;
+    if (q.isEmpty || ref.read(offlineProvider)) return;
     try {
       final r = await ref.read(dbProvider).search(q);
       if (!mounted || q != _ctl.text.trim() || _serverShown == q || r.isEmpty) return;
@@ -159,7 +159,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       _query = q;
       _error = null;
     });
-    if (q.length < 2) {
+    if (q.isEmpty) {
       _seq++;
       _safeSetState(() {
         _result = null;
@@ -207,7 +207,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   void _remember(String q) {
-    if (q.length < 2) return;
+    if (q.isEmpty) return;
     addRecent(RecentItem('query', q, q));
   }
 

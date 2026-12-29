@@ -1203,7 +1203,7 @@ Future<Song?> pickSong(BuildContext context, WidgetRef ref, String title) {
                       decoration: InputDecoration(labelText: title, prefixIcon: const Icon(Icons.search)),
                       onChanged: (q) async {
                         final my = ++seq;
-                        if (q.trim().length < 2) return set(() => results = []);
+                        if (q.trim().isEmpty) return set(() => results = []);
                         final r = await ref.read(repoProvider).search(q.trim());
                         if (my == seq) set(() => results = r.songs.where((s) => !s.isLookup).toList());
                       },

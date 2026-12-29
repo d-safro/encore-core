@@ -514,6 +514,17 @@ void main() {
       expect(find.text('Genres'), findsNothing);
       // the names were asked for without the lyrics (they have their own list)
       expect(asked.singleWhere((u) => u.path.contains('search3')).queryParameters['lyrics'], 'false');
+
+      // a name of one character is searched for too
+      asked.clear();
+      await t.runAsync(() async {
+        await t.enterText(find.byType(TextField), '恋');
+        for (var i = 0; i < 40 && asked.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          await t.pump();
+        }
+      });
+      expect(asked.where((u) => u.path.contains('search3')), isNotEmpty);
     });
   });
 }
