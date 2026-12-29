@@ -277,6 +277,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the editor: another suggestion takes back what the first filled in, not what you typed', (tester) async {
+    final s = FakeConductor();
+    await tester.pumpWidget(_app(s, const FixDetailsScreen('tr-1')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Genre'), 'Pop');
+    await tester.tap(find.text('Deezer · 90% sure'));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect((_field(tester, 'Album'), _field(tester, 'Year')), ('Past Masters', '1988'));
+    await tester.enterText(find.widgetWithText(TextField, 'Track'), '9');
+    await tester.tap(find.text('Tidied up · 70% sure'));
+    await tester.pump();
+    expect((_field(tester, 'Album'), _field(tester, 'Year')), ('Singles', ''));
+    expect((_field(tester, 'Title'), _field(tester, 'Track'), _field(tester, 'Genre')), ('Hey Jude', '7', 'Pop'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    final q = s.calls('setSongTags').single.queryParameters;
+    expect((q['title'], q['genre'], q['album'], q['year']), ('Hey Jude', 'Pop', null, null));
+  });
+
   testWidgets('the editor: looked up by other words; what the server refuses is said', (tester) async {
     final s = FakeConductor();
     await tester.pumpWidget(_app(s, const FixDetailsScreen('tr-1')));
