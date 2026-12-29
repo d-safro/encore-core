@@ -149,6 +149,8 @@ class _StoryState extends ConsumerState<_Story> with SingleTickerProviderStateMi
     final topArtist = s.artists.isEmpty ? null : s.artists.first;
     final topSong = s.songs.isEmpty ? null : s.songs.first;
     final topAlbum = s.albums.isEmpty ? null : s.albums.first;
+    // plays are counted only since some time inside this period: then everything looks new (as on the statistics page)
+    final allNew = s.since != null && s.from != null && s.since!.isAfter(s.from!);
     return [
       _Card(topAlbum?.$1.coverArt ?? '', (c) => _Big(
         kicker: 'Curtain Call · Your ${widget.title}',
@@ -204,7 +206,7 @@ class _StoryState extends ConsumerState<_Story> with SingleTickerProviderStateMi
           line: 'is when you listened most',
           bars: s.hours,
         )),
-      if (r.discoveries.isNotEmpty || (s.newArtists ?? 0) > 0)
+      if (!allNew && (r.discoveries.isNotEmpty || (s.newArtists ?? 0) > 0))
         _Card(r.discoveries.isEmpty ? '' : r.discoveries.first.$1.coverArt, (c) => _Top(
           kicker: 'Found and kept',
           cover: r.discoveries.isEmpty ? '' : r.discoveries.first.$1.coverArt,

@@ -51,12 +51,12 @@ void main() {
     expect(reviewTitle('month', 1, DateTime(2026, 1, 15)), 'December 2025');
   });
 
-  Future<void> pumpStory(WidgetTester tester, Size size) async {
+  Future<void> pumpStory(WidgetTester tester, Size size, [Map<String, Object> more = const {}]) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
-      overrides: [reviewProvider.overrideWith((ref, k) async => ListeningReview.fromJson(_json))],
+      overrides: [reviewProvider.overrideWith((ref, k) async => ListeningReview.fromJson({..._json, ...more}))],
       child: MaterialApp(
         theme: ThemeData(extensions: [AppLook.from(const Settings())]),
         home: MediaQuery(
@@ -68,6 +68,26 @@ void main() {
     await tester.pump();
     await tester.pump();
   }
+
+  testWidgets('nothing is "new to you" when counting began inside the year', (tester) async {
+    Future<bool> found(DateTime since) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpStory(tester, const Size(390, 844), {
+        'from': DateTime(2026).millisecondsSinceEpoch,
+        'to': DateTime(2027).millisecondsSinceEpoch,
+        'since': since.millisecondsSinceEpoch,
+      });
+      for (var i = 0; i < 12; i++) {
+        if (find.textContaining('new to you').evaluate().isNotEmpty) return true;
+        await tester.tapAt(const Offset(350, 400));
+        await tester.pump();
+      }
+      return false;
+    }
+
+    expect(await found(DateTime(2026, 6)), isFalse);
+    expect(await found(DateTime(2024, 6)), isTrue);
+  });
 
   testWidgets('every card draws on a phone, and taps move through them', (tester) async {
     await pumpStory(tester, const Size(390, 844));
