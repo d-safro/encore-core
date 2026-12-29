@@ -98,6 +98,8 @@ Future<void> _choose(WidgetTester t, String song, String item) async {
   await t.tap(find.text(item));
 }
 
+String _title(String id) => FakePlaylists.song(id)['title'] as String;
+
 ProviderContainer _box(WidgetTester t) => ProviderScope.containerOf(t.element(find.byType(Scaffold).first));
 
 void main() {
@@ -172,5 +174,21 @@ void main() {
       await settle(t);
       expect(server.asked, contains('getAlbum al5'));
     });
+  });
+
+  testWidgets('a message with Undo goes away by itself', (t) async {
+    if (!asPhone) return;
+    playlistStore = FakePlaylists([FakePlaylist('pl1', 'Trip', ['s0-0'])]);
+    addTearDown(() => playlistStore = null);
+    await pumpPhone(t, '/album/al1');
+    await _choose(t, _title('s1-1'), 'Add to playlist');
+    await settle(t);
+    await t.tap(find.text('Trip'));
+    await settle(t);
+    expect(find.text('Undo'), findsOneWidget);
+    await t.pump(const Duration(seconds: 6));
+    await settle(t);
+    expect(find.text('Undo'), findsNothing);
+    expect(playlistStore!.lists['pl1']!.songs, ['s0-0', 's1-1']);
   });
 }

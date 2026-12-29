@@ -328,6 +328,7 @@ void undoSnack(ScaffoldMessengerState messenger, String text, Future<void> Funct
         content: Text(text),
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 6),
+        persist: MediaQuery.accessibleNavigationOf(messenger.context), // (a screen reader takes longer to get there)
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () async {
