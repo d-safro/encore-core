@@ -52,7 +52,7 @@ Future<Lyrics> songLyrics(Song s, LyricsAsk a, {void Function()? changed, DateTi
   final at = now ?? DateTime.now();
   final store = a._store;
   final pick = pickedLyrics(s.id) ?? '';
-  final saved = a.keep && store != null ? await store.read(a.server, s.id) : null;
+  final saved = a.keep && store != null ? await _saved(store, a.server, s.id) : null;
   if (saved != null && (!a.online || saved.matches(pick, a._sources))) {
     if (a.online && saved.staleAt(at)) {
       unawaited(
@@ -75,7 +75,7 @@ Future<bool?> keepLyrics(Song s, LyricsAsk a, {DateTime? now}) async {
   if (store == null) return false;
   final at = now ?? DateTime.now();
   final pick = pickedLyrics(s.id) ?? '';
-  final saved = await store.read(a.server, s.id);
+  final saved = await _saved(store, a.server, s.id);
   if (saved != null && saved.matches(pick, a._sources) && (!a.online || !saved.staleAt(at))) return false;
   final shown = saved == null ? _shown.remove('${a.server}|${s.id}') : null;
   if (shown != null && shown.matches(pick, a._sources) && !shown.staleAt(at)) {
@@ -84,6 +84,11 @@ Future<bool?> keepLyrics(Song s, LyricsAsk a, {DateTime? now}) async {
   }
   if (!a.online && a.localUri == null) return false;
   return await _lookUpAndKeep(s, a.keep ? a : _withKeep(a), saved, pick, at) == null ? null : true;
+}
+
+Future<SavedLyric?> _saved(SavedLyrics store, String server, String id) async {
+  final l = await store.read(server, id);
+  return l == null || saysInstrumental(l.lyrics) ? null : l;
 }
 
 LyricsAsk _withKeep(LyricsAsk a) => LyricsAsk(

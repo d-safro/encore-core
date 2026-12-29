@@ -58,6 +58,7 @@ Future<Lyrics> onlineLyrics(Song s, List<String> sources, {bool strict = false, 
   Lyrics? plain;
   for (final f in asked) {
     final l = await f;
+    if (identical(l, _instrumental)) return plain ?? const Lyrics(); // no words to look for further on
     if (l.isEmpty) continue;
     if (l.synced) return l;
     plain ??= l;
@@ -176,6 +177,9 @@ Future<Lyrics> _lrclibGet(Song s) async {
   );
 }
 
+/// LRCLIB knows the song, and that it has no words.
+const _instrumental = Lyrics(source: 'instrumental');
+
 Lyrics _fromLrclib(Map<String, dynamic>? j) {
   if (j == null) return const Lyrics();
   final synced = '${j['syncedLyrics'] ?? ''}';
@@ -184,7 +188,8 @@ Lyrics _fromLrclib(Map<String, dynamic>? j) {
     if (!l.isEmpty) return l.withSource('LRCLIB');
   }
   final plain = '${j['plainLyrics'] ?? ''}';
-  return plain.trim().isEmpty ? const Lyrics() : Lyrics.plain(plain).withSource('LRCLIB');
+  if (plain.trim().isNotEmpty) return Lyrics.plain(plain).withSource('LRCLIB');
+  return j['instrumental'] == true ? _instrumental : const Lyrics();
 }
 
 Future<List<LyricsCandidate>> _lrclibSearch(String title, String artist) async {
@@ -260,15 +265,40 @@ String _norm(String s) => s
     .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
     .trim();
 
+// what may come after a title and leave it the same song: " - Live at Home", " Remastered 2011"
+final _edition = RegExp(
+  r'\s[-–—]\s.*\b(remaster(ed)?|version|edit|mix|mono|stereo|live|acoustic|single|deluxe|bonus|from)\b.*$|'
+  r'(\s(remaster(ed)?|version|edit|mix|mono|stereo|live|acoustic|radio|single|album|original|deluxe|\d{4}))+$',
+  caseSensitive: false,
+);
+String _title(String s) {
+  final t = _norm(s), short = _norm(t.isEmpty ? s : s.replaceFirst(_edition, ''));
+  return short.isEmpty ? t : short;
+}
+
+/// The names in "The Kinks", "A & B feat. C" or "周杰伦 Jay Chou": the whole, each artist, and a name in each alphabet.
+Set<String> _names(String artists) {
+  final parts = artists.split(RegExp(r'[,;/&+()\[\]]|\b(?:feat|ft|featuring|with|and|vs|x)\b\.?', caseSensitive: false));
+  final latin = RegExp(r'^[\p{Script=Latin}\p{N}]+$', unicode: true);
+  final out = <String>{};
+  for (final x in [artists, ...parts]) {
+    final n = _norm(x).replaceFirst(RegExp('^the '), '');
+    final words = n.split(' ');
+    out
+      ..add(n)
+      ..add(words.where(latin.hasMatch).join(' '))
+      ..add(words.where((w) => !latin.hasMatch(w)).join(' '));
+  }
+  return out..remove('');
+}
+
 /// The candidate whose title and artist match and whose length is close (within 10 s when both are known).
 LyricsCandidate? _bestMatch(List<LyricsCandidate> hits, Song s) {
-  final t = _norm(s.title), a = _norm(s.artist);
+  final t = _title(s.title), a = _names(s.artist);
   if (t.isEmpty) return null;
   for (final h in hits) {
-    final ht = _norm(h.title), ha = _norm(h.artist);
-    if (ht.isEmpty) continue;
-    final titleOk = ht == t || ht.startsWith(t) || t.startsWith(ht);
-    final artistOk = a.isEmpty || ha.contains(a) || (ha.isNotEmpty && a.contains(ha.split(' ').first));
+    final titleOk = _title(h.title) == t;
+    final artistOk = a.isEmpty || _names(h.artist).any(a.contains);
     final lengthOk = s.duration == null || h.seconds == null || (s.duration! - h.seconds!).abs() <= 10;
     if (titleOk && artistOk && lengthOk) return h;
   }
@@ -280,6 +310,12 @@ final _credit = RegExp(
   caseSensitive: false,
 );
 
+/// NetEase's own words for a song without any: "纯音乐，请欣赏" ("instrumental, please enjoy").
+final _noWords = RegExp(r'纯音乐.{0,4}请.{0,3}欣赏|没有填词的纯音乐');
+
+/// Whether [l] is nothing but that (kept by an older Encore).
+bool saysInstrumental(Lyrics l) => !l.isEmpty && l.lines.every((x) => x.text.isEmpty || _noWords.hasMatch(x.text));
+
 /// "[01:23.45] line" → timed lines. [dropCredits] leaves out "作词 : …"-style credit lines (NetEase).
 Lyrics parseLrc(String text, {bool dropCredits = false}) {
   final re = RegExp(r'\[(\d+):(\d+)(?:[.:](\d+))?\]');
@@ -288,7 +324,7 @@ Lyrics parseLrc(String text, {bool dropCredits = false}) {
     final stamps = re.allMatches(raw).toList();
     if (stamps.isEmpty) continue;
     final words = raw.substring(stamps.last.end).trim();
-    if (dropCredits && _credit.hasMatch(words)) continue;
+    if (dropCredits && (_credit.hasMatch(words) || _noWords.hasMatch(words))) continue;
     for (final m in stamps) {
       final frac = m.group(3) ?? '0';
       final ms = int.parse(frac.padRight(3, '0').substring(0, 3));
