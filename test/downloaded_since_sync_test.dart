@@ -142,6 +142,20 @@ void main() {
     expect([for (final a in await repo.albums('recent', size: 60)) a.name], containsAll(['Fresh', 'Old']));
   });
 
+  test('"Recently played" offline: every album with downloads once, a page at a time', () async {
+    srv.albums = [for (var i = 0; i < 70; i++) if (i != 5) {'id': 'al-A$i', 'name': 'A$i', 'artist': 'Someone'}];
+    await c.read(syncProvider.notifier).sync();
+    await libraryDb.db.delete('downloads');
+    for (var i = 0; i < 70; i++) {
+      final s = Song.fromJson(song('t$i', 'T$i', album: 'A$i'));
+      await libraryDb.db.insert('downloads', {'song_id': s.id, 'path': '/x$i', 'size': 1, 'added': 1000 - i, 'json': jsonEncode(s.toJson())});
+    }
+    final repo = offline();
+    final pages = [for (final at in [0, 60, 69]) [for (final a in await repo.albums('recent', size: 60, offset: at)) a.name]];
+    // (A5 isn't in the copy of the library: left out, and the page isn't cut short for it)
+    expect(pages, [[for (var i = 0; i < 61; i++) if (i != 5) 'A$i'], [for (var i = 61; i < 70; i++) 'A$i'], isEmpty]);
+  });
+
   test('a kept playlist that changed: the next look at it brings the copy along, and what left it is noted', () async {
     await dl().pin('playlist:Chill', (await online().playlist('Chill')).songs);
     srv.songs.add(song('s8', 'Borrowed', mine: false)); // someone else's, on a server with a library for each account

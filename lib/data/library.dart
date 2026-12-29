@@ -222,23 +222,21 @@ class Repo {
     () => type == 'starred'
         ? db.starredAlbums()
         : type == 'recent' && genre == null
-        ? _downloadedAlbums(offset > 0 ? 0 : size)
+        ? _downloadedAlbums(size, offset)
         : db.albums(orderBy: _orderFor(type), limit: size, offset: offset, genre: genre),
   );
 
   /// Offline stand-in for "recently played": albums you have songs downloaded from, newest download first.
-  Future<List<Album>> _downloadedAlbums(int size) async {
-    final ids = <String>[];
-    for (final (song, _, _) in await db.downloads()) {
-      if (song.albumId.isNotEmpty && !ids.contains(song.albumId)) ids.add(song.albumId);
-      if (ids.length >= size) break;
-    }
+  Future<List<Album>> _downloadedAlbums(int size, int offset) async {
+    final ids = {for (final (s, _, _) in await db.downloads()) if (s.albumId.isNotEmpty) s.albumId}.toList();
     final out = <Album>[];
-    for (final id in ids) {
-      final a = await db.album(id);
-      if (a != null) out.add(a);
+    // (one that isn't in the copy of the library doesn't count: a page that isn't full is the last one)
+    for (var i = 0; i < ids.length && out.length < offset + size; i += 100) {
+      final some = ids.skip(i).take(100).toList();
+      final byId = {for (final a in await db.albumsByIds(some)) a.id: a};
+      out.addAll([for (final id in some) ?byId[id]]);
     }
-    return out;
+    return out.skip(offset).take(size).toList();
   }
 
   /// [keep]: it's kept downloaded, so the copy of the library takes it as the server has it now (the next sync may
