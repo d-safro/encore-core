@@ -423,12 +423,11 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
     if (extra.albums.isEmpty) {
       return [if (own.isNotEmpty) shelf('Albums', own), if (missing.isNotEmpty) shelf('Not in your library', missing)];
     }
-    final byName = {for (final al in own) normName(al.name): al};
+    final copies = ownCopies(own, [for (final (al, _) in extra.albums) al]);
     final used = <String>{};
     final groups = <String, List<Album>>{'album': [], 'single': [], 'compile': []};
-    for (final (al, type) in extra.albums) {
-      final k = normName(al.name);
-      final mine = byName[k];
+    for (final (i, (al, type)) in extra.albums.indexed) {
+      final mine = copies[i];
       if (mine != null) used.add(mine.id);
       final g = type == 'ep' || type == 'single' ? 'single' : (type == 'compile' ? 'compile' : 'album');
       groups[g]!.add(mine ?? al);
