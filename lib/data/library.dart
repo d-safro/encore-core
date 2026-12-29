@@ -637,8 +637,8 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
 
   // No duplicate files: the same recording that's in your library twice (album + compilation, a single and its
   // album...) is stored once, and every copy of it points at that file.
-  final _copies = <String, List<(int?, String)>>{}; // artist|title -> (length, file) of what's on the phone
-  final _inFlight = <String, List<(int?, String)>>{}; // artist|title -> (length, song id) downloading now
+  final _copies = <String, List<(Song, String)>>{}; // artist|title -> (song, file) of what's on the phone
+  final _inFlight = <String, List<Song>>{}; // artist|title -> downloading now
   final _waiting = <String, List<Song>>{}; // song id downloading -> other copies waiting for its file
 
   // "(2011 Remaster)" is the same recording; "(Radio Edit)", "(Live)", "(Acoustic Version)", "(… Mix)" aren't
@@ -654,25 +654,47 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   // an unknown length isn't the same length: two songs only share a file when both lengths agree
   static bool _sameLength(int? a, int? b) => a != null && b != null && (a - b).abs() <= 2;
 
+  // Titles many different songs have, often by one artist: an Intro on every album, "Track 1", an Allegro.
+  static final _commonTitle = RegExp(
+    r'^((intro(duction)?|outro|interludes?|interludio|skits?|prelude|postlude|overture|segue|intermission|silence|'
+    r'reprise|untitled|unknown|instrumental|bonus|hidden|track|title|song|part|pt|no|movement|opening|ending|closing|'
+    r'main|end|titles?|theme|credits|the|finale|fugue|fuga|toccata|aria|recitativo?|recitative|chorus|sonata|trio|rondo|'
+    r'scherzo|minuet|menuett?o?|sarabande|gigue|courante|allemande|gavotte|bourree|allegro|allegretto|adagio|andante|'
+    r'andantino|largo|larghetto|lento|grave|moderato|presto|prestissimo|vivace|con|brio|ma|non|troppo|molto|assai|poco|'
+    r'\d{1,2}|[ivx]+)( |$))*$',
+  );
+  // "(Live)", "- Demo": another evening's recording has the same name
+  static final _oneOfMany = RegExp(r'(\(|\[|\s-\s).*\b(live|demo|take|outtake|alternate|rehearsal|sessions?)\b');
+  static const _noArtist = {'', 'unknown', 'unknown artist', 'various', 'various artists', 'va'};
+
   /// Whether [a] and [b] are taken for the same recording (stored once, see above).
   @visibleForTesting
-  static bool sameRecording(Song a, Song b) => _recording(a) == _recording(b) && _sameLength(a.duration, b.duration);
+  static bool sameRecording(Song a, Song b) {
+    if (_recording(a) != _recording(b) || !_sameLength(a.duration, b.duration)) return false;
+    if (a.isrc.isNotEmpty && a.isrc == b.isrc) return true; // the recording's own code
+    // two places on one album are two songs
+    if (a.albumId.isNotEmpty && a.albumId == b.albumId && (a.disc, a.track) != (b.disc, b.track)) return false;
+    // where the names say little, only that code tells
+    return !_commonTitle.hasMatch(_norm(a.title)) &&
+        !_oneOfMany.hasMatch(a.title.toLowerCase()) &&
+        !_noArtist.contains(_norm(a.artist));
+  }
 
   String? _copyOf(Song s) {
-    for (final (len, path) in _copies[_recording(s)] ?? const <(int?, String)>[]) {
-      if (_sameLength(len, s.duration)) return path;
+    for (final (song, path) in _copies[_recording(s)] ?? const <(Song, String)>[]) {
+      if (sameRecording(song, s)) return path;
     }
     return null;
   }
 
   String? _downloadingCopyOf(Song s) {
-    for (final (len, id) in _inFlight[_recording(s)] ?? const <(int?, String)>[]) {
-      if (_sameLength(len, s.duration)) return id;
+    for (final song in _inFlight[_recording(s)] ?? const <Song>[]) {
+      if (sameRecording(song, s)) return song.id;
     }
     return null;
   }
 
-  void _addCopy(Song s, String path) => (_copies[_recording(s)] ??= []).add((s.duration, path));
+  void _addCopy(Song s, String path) => (_copies[_recording(s)] ??= []).add((s, path));
 
   /// Another song becomes downloaded by pointing at a file we already have (takes no space).
   Future<void> _alias(Song s, String path) async {
@@ -696,6 +718,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     _copies.clear();
     _inFlight.clear();
     _waiting.clear();
+    _notTheirs.clear();
     _lyricsChecked.clear();
     ref.onDispose(() {
       _disposed = true; // switched to another server: stop, keeping what has arrived
@@ -749,9 +772,18 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         if (!(ok[e.value] ??= await _isAudio(e.value))) bad.add(e.key);
       }
       if (stale()) return;
+      final shared = <String, List<Song>>{};
       for (final (song, path, _) in rows) {
-        if (ok[path] == true) _addCopy(song, path);
+        if (ok[path] == true) (shared[path] ??= []).add(song);
       }
+      shared.forEach((path, songs) {
+        // the song the file was downloaded for; another that an older Encore wrongly took for the same one gets a
+        // file of its own (see _loadQueue), and plays this one's until then
+        final own = songs.where((s) => _downloadedFor(s, path)).firstOrNull;
+        for (final s in songs) {
+          own == null || identical(s, own) || sameRecording(own, s) ? _addCopy(s, path) : _notTheirs.add(s);
+        }
+      });
       for (final id in bad) {
         try {
           await File(m.remove(id)!).delete();
@@ -763,6 +795,14 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       state = state.copy(files: {...m, ...state.files});
     } catch (_) {}
   }
+
+  /// Whether [path] was downloaded for [s]: it's named after it (the id, and the kbps of a smaller copy).
+  static bool _downloadedFor(Song s, String path) {
+    final name = p.basenameWithoutExtension(path);
+    return name == s.id || name.startsWith('${s.id}-') && int.tryParse(name.substring(s.id.length + 1)) != null;
+  }
+
+  final _notTheirs = <Song>[]; // songs whose file is another song's
 
   /// A real song file: exists, isn't tiny, and doesn't start like a JSON / HTML / XML error reply.
   /// One quick look at the size for most files (this runs for every download at start-up); only
@@ -827,8 +867,15 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         if (!has(q.song.id)) _queue[q.song.id] = q;
       }
     } catch (_) {}
+    if (_notTheirs.isNotEmpty && !_disposed) {
+      final set = ref.read(settingsProvider);
+      for (final s in _notTheirs) {
+        _queue[s.id] ??= _Queued(s, set.downloadFormat, set.downloadBitrate);
+      }
+      _notTheirs.clear();
+    }
     for (final q in _queue.values) {
-      (_inFlight[_recording(q.song)] ??= []).add((q.song.duration, q.song.id));
+      (_inFlight[_recording(q.song)] ??= []).add(q.song);
     }
     if (_queue.isNotEmpty) {
       state = state.copy(progress: {...state.progress, for (final id in _queue.keys) id: state.progress[id] ?? 0});
@@ -865,7 +912,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         continue;
       }
       _queue[song.id] = _Queued(song, s.downloadFormat, s.downloadBitrate);
-      (_inFlight[_recording(song)] ??= []).add((song.duration, song.id));
+      (_inFlight[_recording(song)] ??= []).add(song);
       added.add(song.id);
     }
     state = state.copy(progress: {...state.progress, for (final id in added) if (_queue.containsKey(id)) id: state.progress[id] ?? 0});
@@ -1150,10 +1197,14 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     }
     _saveQueue();
     final kept = ref.read(dbProvider).addDownload(q.song, path, size);
+    final before = state.files[id]; // it played another song's file until now
     _addCopy(q.song, path);
-    _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
+    _inFlight[_recording(q.song)]?.removeWhere((s) => s.id == id);
     state = state.copy(files: {...state.files, id: path}, progress: {...state.progress}..remove(id));
     await kept;
+    if (before != null && before != path && !state.files.containsValue(before)) {
+      await prefs.setStringList('deleteLater', [...?prefs.getStringList('deleteLater'), before]);
+    }
     for (final twin in _waiting.remove(id) ?? const <Song>[]) {
       await _alias(twin, path);
     }
@@ -1166,7 +1217,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final id = q.song.id;
     _queue.remove(id);
     _saveQueue();
-    _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
+    _inFlight[_recording(q.song)]?.removeWhere((s) => s.id == id);
     state = state.copy(progress: {...state.progress}..remove(id));
     await _deleteParts({id});
     final twins = _waiting.remove(id);
@@ -1413,7 +1464,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       if (q != null) {
         dequeued = true;
         progress.remove(id);
-        _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
+        _inFlight[_recording(q.song)]?.removeWhere((s) => s.id == id);
         twins.addAll(_waiting.remove(id) ?? const []);
         if (_running.contains(id)) {
           _cancel.add(id);

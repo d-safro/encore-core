@@ -145,6 +145,31 @@ void main() {
     expect(await until(() => n.queued == 0), isTrue);
   });
 
+  test("two songs with the same name each have their own file; one an older Encore gave another's gets its own", () async {
+    Song intro(int n) => Song(
+      id: 'i$n', title: 'Intro', artist: 'A', album: 'Album $n', albumId: 'al$n', track: 1, duration: 60, suffix: 'mp3',
+    );
+    Song hit(int n) => Song(id: 'h$n', title: 'Hit', artist: 'A', album: 'Album $n', albumId: 'al$n', duration: 200);
+    rig.answer = (r) => DownloadRig.song(r, byte: int.tryParse((r.uri.queryParameters['id'] ?? 'x0').substring(1)) ?? 0);
+    // as an older Encore left them: i2 playing i1's file, and one recording on two albums
+    final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
+    final first = File('${dir.path}/i1-160.opus')..writeAsBytesSync(List.filled(600 * 1024, 1));
+    final shared = File('${dir.path}/h1.opus')..writeAsBytesSync(List.filled(600 * 1024, 1));
+    for (final (s, f) in [(intro(1), first), (intro(2), first), (hit(1), shared), (hit(2), shared)]) {
+      await libraryDb.addDownload(s, f.path, 600 * 1024);
+    }
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    int plays(String id) => File(c.read(downloadsProvider).files[id]!).readAsBytesSync().first;
+    expect(plays('i2'), 1); // (still there until its own arrives)
+    await n.download([intro(3)]);
+    expect(await until(() => n.queued == 0), isTrue);
+    expect([for (var i = 1; i <= 3; i++) plays('i$i')], [1, 2, 3]);
+    expect(rig.asked.toSet(), {'i2', 'i3'});
+    expect(c.read(downloadsProvider).files['h2'], shared.path);
+    expect({for (final (s, path, _) in await libraryDb.downloads()) s.id: path}, c.read(downloadsProvider).files);
+  });
+
   test('a song that arrives while others are being removed is there', () async {
     final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
     final old = DownloadRig.songs(300, id: 'old');
