@@ -1498,8 +1498,10 @@ class PlayButtons extends ConsumerWidget {
     this.source,
     this.extra = const [],
     this.leading = const [],
+    this.busy = false,
   });
   final VoidCallback onPlay, onShuffle;
+  final bool busy; // the songs are on their way: play turns, and another tap does nothing
   final String? source;
   final List<Widget> extra, leading;
   @override
@@ -1524,24 +1526,41 @@ class PlayButtons extends ConsumerWidget {
               ),
             ),
           ),
-          IconButton(iconSize: 26, tooltip: 'Shuffle', icon: const Icon(Icons.shuffle_rounded), onPressed: onShuffle),
+          IconButton(
+            iconSize: 26,
+            tooltip: 'Shuffle',
+            icon: const Icon(Icons.shuffle_rounded),
+            onPressed: busy ? () {} : onShuffle,
+          ),
           const SizedBox(width: 8),
           SizedBox(
             width: 56,
             height: 56,
             child: FilledButton(
               style: FilledButton.styleFrom(shape: const CircleBorder(), padding: EdgeInsets.zero),
-              onPressed: !ours
+              onPressed: busy
+                  ? () {}
+                  : !ours
                   ? onPlay
                   : playing
                   ? audioHandler.pause
                   : audioHandler.play,
-              // named for a screen reader, which otherwise says only "button"
-              child: Icon(
-                ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 32,
-                semanticLabel: ours && playing ? 'Pause' : 'Play',
-              ),
+              child: busy
+                  ? SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: Theme.of(context).colorScheme.onPrimary,
+                        semanticsLabel: 'Getting the songs',
+                      ),
+                    )
+                  // named for a screen reader, which otherwise says only "button"
+                  : Icon(
+                      ours && playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 32,
+                      semanticLabel: ours && playing ? 'Pause' : 'Play',
+                    ),
             ),
           ),
         ],

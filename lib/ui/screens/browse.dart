@@ -16,7 +16,7 @@ import '../../data/models.dart';
 import '../../data/my_library.dart';
 import '../../data/updates.dart' show openUrl;
 import '../../data/share_links.dart';
-import '../../data/subsonic.dart' show SubsonicException;
+import '../../data/subsonic.dart' show SubsonicException, friendlyError;
 import '../../data/radio_browser.dart';
 import '../../core/appearance.dart';
 import '../../core/settings.dart';
@@ -443,6 +443,37 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
     ];
   }
 
+  bool _gathering = false; // Play or Shuffle was pressed and the songs are on their way
+
+  /// Every song of [albums], a few albums at a time, for [play]. One that can't be had is left out; none at all, and a
+  /// message says why.
+  Future<void> _playAll(List<Album> albums, Future<void> Function(List<Song> songs) play) async {
+    if (_gathering) return;
+    final repo = ref.read(repoProvider);
+    setState(() => _gathering = true);
+    try {
+      final songs = <Song>[];
+      Object? why;
+      for (var i = 0; i < albums.length; i += 6) {
+        final some = await Future.wait([
+          for (final al in albums.skip(i).take(6))
+            repo.album(al.id).then((a) => a.songs, onError: (Object e) {
+              why = e;
+              return const <Song>[];
+            }),
+        ]);
+        songs.addAll(some.expand((l) => l).where((s) => !s.isLookup));
+      }
+      if (songs.isEmpty) {
+        if (mounted) toast(context, why == null ? 'Nothing here can be played' : 'Couldn\'t get the songs: ${friendlyError(why!)}');
+        return;
+      }
+      unawaited(play(songs));
+    } finally {
+      if (mounted) setState(() => _gathering = false);
+    }
+  }
+
   bool _allShows = false;
 
   /// Their next concerts (Ticketmaster with a key, else MusicBrainz). Nothing at all when none are known.
@@ -503,14 +534,9 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
         final bioText = bio.isNotEmpty ? bio : wiki;
         final fans = extra.fans;
         final t = Theme.of(context).textTheme;
-        Future<List<Song>> allSongs() async {
-          final repo = ref.read(repoProvider);
-          final out = <Song>[];
-          for (final al in own) {
-            out.addAll((await repo.album(al.id)).songs.where((s) => !s.isLookup));
-          }
-          return out;
-        }
+        final source = 'artist:${a.id}';
+        void play({bool shuffle = false}) =>
+            _playAll(own, (songs) => audioHandler.playSongs(songs, shuffle: shuffle, source: source));
 
         return ListView(
           // from the very top: the header's art runs under the see-through bar (it leaves the bar's room itself)
@@ -533,9 +559,10 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               ],
             ),
             PlayButtons(
-              source: 'artist:${a.id}',
-              onPlay: () async => audioHandler.playSongs(await allSongs(), source: 'artist:${a.id}'),
-              onShuffle: () async => audioHandler.playSongs(await allSongs(), shuffle: true, source: 'artist:${a.id}'),
+              source: source,
+              busy: _gathering,
+              onPlay: play,
+              onShuffle: () => play(shuffle: true),
               leading: [
                 if (!a.isLookup) _FollowButton(a, mbid: info.value?.mbid ?? ''),
                 IconButton(
@@ -555,10 +582,12 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
                 IconButton(
                   tooltip: 'Artist radio',
                   icon: const Icon(Icons.radio_rounded),
-                  onPressed: () async {
-                    final songs = topOwn.isNotEmpty ? topOwn : (await allSongs());
-                    if (songs.isNotEmpty && context.mounted) openSongRadio(context, songs.first);
-                  },
+                  // (from their newest album: only its songs are asked for)
+                  onPressed: () => topOwn.isNotEmpty
+                      ? openSongRadio(context, topOwn.first)
+                      : _playAll(own.take(1).toList(), (songs) async {
+                          if (context.mounted) openSongRadio(context, songs.first);
+                        }),
                 ),
               ],
             ),
