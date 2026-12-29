@@ -1,4 +1,5 @@
 // The songs kept on this device: the queue, taking songs off again, and what happens while both go on.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:encore_core/core/settings.dart';
@@ -142,5 +143,96 @@ void main() {
     final n = (await rig.app()).read(downloadsProvider.notifier);
     await n.download(DownloadRig.songs(2));
     expect(await until(() => n.queued == 0), isTrue);
+  });
+
+  test('a song that arrives while others are being removed is there', () async {
+    final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
+    final old = DownloadRig.songs(300, id: 'old');
+    for (final s in old) {
+      final f = File('${dir.path}/${s.id}.opus')..writeAsBytesSync(List.filled(20000, 1));
+      await libraryDb.addDownload(s, f.path, 20000);
+    }
+    final go = Completer<void>();
+    rig.answer = (r) async {
+      await go.future;
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.download(DownloadRig.songs(1, id: 'new'));
+    expect(await until(() => rig.asked.isNotEmpty), isTrue);
+    final removed = n.remove([for (final s in old) s.id]);
+    go.complete();
+    await removed;
+    expect(await until(() => n.queued == 0), isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final now = c.read(downloadsProvider);
+    expect(now.files.keys, ['new0']);
+    expect(now.progress, isEmpty);
+    expect([for (final (s, _, _) in await libraryDb.downloads()) s.id], ['new0']);
+    expect(dir.listSync().map((f) => f.uri.pathSegments.last), ['new0.opus']);
+  });
+
+  test('a song removed at the moment it arrives stays off the device', () async {
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    for (var ms = 0; ms < 40; ms += 2) {
+      await n.download(DownloadRig.songs(1));
+      final had = rig.asked.length;
+      await until(() => rig.asked.length > had);
+      await Future<void>.delayed(Duration(milliseconds: ms ~/ 2));
+      await n.remove(['q0']);
+      expect(await until(() => n.queued == 0), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(c.read(downloadsProvider).files, isEmpty, reason: 'removed ${ms ~/ 2} ms after it was asked for');
+      expect(await libraryDb.downloads(), isEmpty);
+    }
+  });
+
+  test("taking off a song that's still on its way leaves its copy on another album waiting", () async {
+    final go = Completer<void>();
+    rig.answer = (r) async {
+      await go.future;
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.download(const [
+      Song(id: 'a', title: 'Hit', artist: 'A', album: 'Album', duration: 200),
+      Song(id: 'b', title: 'Hit', artist: 'A', album: 'Greatest Hits', duration: 200),
+    ]);
+    await n.remove(['a']);
+    go.complete();
+    expect(await until(() => n.has('b')), isTrue);
+    expect(n.has('a'), isFalse);
+  });
+
+  test('switching off a big collection calls its waiting songs off at once', () async {
+    final hold = Completer<void>();
+    rig.answer = (r) async {
+      await hold.future;
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    final songs = DownloadRig.songs(3000);
+    final dir = Directory('${rig.tmp.path}/music/a')..createSync(recursive: true);
+    for (var i = 0; i < 500; i++) {
+      File('${dir.path}/other$i.opus').writeAsBytesSync([1]);
+    }
+    final part = File('${dir.path}/q7.opus.part')..writeAsBytesSync([1]);
+    await n.pin('library', songs);
+    expect(await until(() => rig.asked.length == 3), isTrue);
+    final t = Stopwatch()..start();
+    final off = n.unpin('library', songs);
+    await Future<void>.delayed(Duration.zero);
+    // (closed now, the next start has nothing to carry on with)
+    expect((n.queued, c.read(downloadsProvider).progress.length, rig.savedQueue.length), (0, 0, 0));
+    await off;
+    expect(t.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(part.existsSync(), isFalse);
+    hold.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(rig.asked, hasLength(3)); // nothing asked for just to throw it away
   });
 }

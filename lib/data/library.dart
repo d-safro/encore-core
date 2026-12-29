@@ -851,7 +851,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     await loaded; // what's on the phone and what was still on its way
     await Repo._kept(() => ref.read(dbProvider).keepSongs(songs)); // found offline too, when they came after the last sync
     final s = ref.read(settingsProvider);
-    final progress = {...state.progress};
+    final added = <String>[];
     for (final song in songs.where((x) => !x.isLookup && !has(x.id))) {
       if (_queue.containsKey(song.id)) continue; // already on its way
       final copy = _copyOf(song);
@@ -866,9 +866,9 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       }
       _queue[song.id] = _Queued(song, s.downloadFormat, s.downloadBitrate);
       (_inFlight[_recording(song)] ??= []).add((song.duration, song.id));
-      progress[song.id] = 0;
+      added.add(song.id);
     }
-    state = state.copy(progress: progress);
+    state = state.copy(progress: {...state.progress, for (final id in added) if (_queue.containsKey(id)) id: state.progress[id] ?? 0});
     _saveQueue();
     _pump();
   }
@@ -1082,7 +1082,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       if (!gone()) await _done(q, f.path);
     } on DownloadCancelled {
       // removed: its partial file goes too; otherwise it carries on later from where it stopped
-      if (!gone() && !_queue.containsKey(id)) await _deletePart(id);
+      if (!gone() && !_queue.containsKey(id)) await _deleteParts({id});
     } on DownloadFailed catch (e) {
       if (gone()) return;
       if (e.permanent) {
@@ -1142,12 +1142,18 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       await _drop(q);
       return;
     }
-    _queue.remove(id);
+    final size = await File(path).length();
+    if (_queue.remove(id) == null) {
+      // taken off the device just as it arrived: it doesn't come back
+      if (state.files[id] != path) await File(path).delete();
+      return;
+    }
     _saveQueue();
-    await ref.read(dbProvider).addDownload(q.song, path, await File(path).length());
+    final kept = ref.read(dbProvider).addDownload(q.song, path, size);
     _addCopy(q.song, path);
     _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
     state = state.copy(files: {...state.files, id: path}, progress: {...state.progress}..remove(id));
+    await kept;
     for (final twin in _waiting.remove(id) ?? const <Song>[]) {
       await _alias(twin, path);
     }
@@ -1162,18 +1168,21 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     _saveQueue();
     _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
     state = state.copy(progress: {...state.progress}..remove(id));
-    await _deletePart(id);
+    await _deleteParts({id});
     final twins = _waiting.remove(id);
     if (twins != null && twins.isNotEmpty) await download(twins); // that copy failed: try the others
   }
 
-  Future<void> _deletePart(String id) async {
+  /// The partial files of songs that are called off.
+  Future<void> _deleteParts(Set<String> ids) async {
     // (and one left in the shared folder from before, which nothing will carry on with now)
     for (final dir in [await _ownDir(), await musicDir()]) {
       try {
         await for (final f in dir.list()) {
-          final name = p.basename(f.path);
-          if (name.startsWith('$id.') && name.endsWith('.part')) await f.delete();
+          // <song>.<format>.part
+          if (!f.path.endsWith('.part')) continue;
+          final id = p.basenameWithoutExtension(p.basenameWithoutExtension(f.path));
+          if (ids.contains(id) && !_queue.containsKey(id)) await f.delete();
         }
       } catch (_) {}
     }
@@ -1339,19 +1348,23 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final (songs, oldPath) = job;
     final size = await File(newPath).length();
     final db = ref.read(dbProvider);
-    final files = {...state.files};
-    for (final e in state.files.entries.where((e) => e.value == oldPath).toList()) {
-      final song = songs.where((x) => x.id == e.key).firstOrNull ?? songs.first;
-      await db.addDownload(song, newPath, e.key == songs.first.id ? size : 0);
-      files[e.key] = newPath;
+    final uses = [for (final e in state.files.entries) if (e.value == oldPath) e.key];
+    if (uses.isEmpty) {
+      if (!state.files.containsValue(newPath)) await File(newPath).delete(); // the song was taken off the device meanwhile
+      return;
     }
+    final kept = [
+      for (final id in uses)
+        db.addDownload(songs.where((x) => x.id == id).firstOrNull ?? songs.first, newPath, id == songs.first.id ? size : 0),
+    ];
     for (final l in _copies.values) {
       for (var i = 0; i < l.length; i++) {
         if (l[i].$2 == oldPath) l[i] = (l[i].$1, newPath);
       }
     }
-    state = state.copy(files: files);
-    final busy = files.entries.any((e) => e.value == newPath && (fileInUse?.call(e.key) ?? false));
+    state = state.copy(files: {...state.files, for (final id in uses) id: newPath});
+    await Future.wait(kept);
+    final busy = state.files.entries.any((e) => e.value == newPath && (fileInUse?.call(e.key) ?? false));
     if (await _sharedFile(oldPath)) {
       // another account's download too: it keeps the old file
     } else if (busy) {
@@ -1385,45 +1398,56 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   }
 
   Future<void> remove(Iterable<String> ids) async {
-    final files = {...state.files};
-    final gone = <String>{};
-    final progress = {...state.progress};
+    final all = ids.toSet();
+    // First everything that says what's here and what's on its way, with nothing waited for in between: songs arrive
+    // and are asked for while the files go, and the app may be closed before they have.
+    final files = {...state.files}, progress = {...state.progress};
+    final gone = <String>{}, parts = <String>{};
+    final twins = <Song>[]; // they waited for the file of a song that's called off
     var dequeued = false;
     for (final l in _waiting.values) {
-      l.removeWhere((s) => ids.contains(s.id));
+      l.removeWhere((s) => all.contains(s.id));
     }
-    for (final id in ids) {
+    for (final id in all) {
       final q = _queue.remove(id); // still on its way: called off, and its partial file goes
       if (q != null) {
         dequeued = true;
         progress.remove(id);
         _inFlight[_recording(q.song)]?.removeWhere((e) => e.$2 == id);
+        twins.addAll(_waiting.remove(id) ?? const []);
         if (_running.contains(id)) {
           _cancel.add(id);
         } else {
-          await _deletePart(id);
+          parts.add(id);
         }
       }
       final path = files.remove(id);
-      await ref.read(dbProvider).removeDownload(id);
-      if (path != null && !files.containsValue(path)) gone.add(path); // no other copy uses the file
+      if (path != null) gone.add(path);
     }
-    for (final path in gone) {
-      try {
-        if (!await _sharedFile(path)) await File(path).delete();
-      } catch (_) {}
-      for (final l in _copies.values) {
-        l.removeWhere((e) => e.$2 == path);
-      }
+    gone.removeAll(files.values.toSet()); // another copy uses the file
+    for (final l in _copies.values) {
+      l.removeWhere((e) => gone.contains(e.$2));
     }
-    final manual = (prefs.getStringList('manualDownloads') ?? const <String>[]).toSet()..removeAll(ids);
+    final manual = (prefs.getStringList('manualDownloads') ?? const <String>[]).toSet()..removeAll(all);
     prefs.setStringList('manualDownloads', manual.toList());
     if (dequeued) _saveQueue();
+    final gen = _gen;
+    final rows = ref.read(dbProvider).removeDownloads(all);
     state = state.copy(files: files, progress: progress);
+    await rows;
+    if (parts.isNotEmpty) await _deleteParts(parts);
+    for (final path in gone) {
+      try {
+        // (unless it was downloaded again meanwhile)
+        if (!await _sharedFile(path) && !state.files.containsValue(path)) await File(path).delete();
+      } catch (_) {}
+    }
+    if (_disposed || gen != _gen) return; // switched to another server meanwhile
+    if (twins.isNotEmpty) await download(twins);
     saveCovers(); // their pictures go too (unless other downloads use them)
     final c = ref.read(clientProvider);
-    if (c != null) await savedLyrics?.remove(c.creds.base, ids.where((id) => !files.containsKey(id)));
-    _lyricsChecked.removeAll(ids);
+    if (c != null) await savedLyrics?.remove(c.creds.base, all.where((id) => !has(id)));
+    _lyricsChecked.removeAll(all);
   }
 
   // ── Collections kept downloaded (like Spotify's download switch) ──

@@ -562,6 +562,13 @@ class LibraryDb {
   }, conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<void> removeDownload(String songId) => db.delete('downloads', where: 'song_id = ?', whereArgs: [songId]);
+  Future<void> removeDownloads(Iterable<String> songIds) async {
+    final b = db.batch();
+    for (final id in songIds) {
+      b.delete('downloads', where: 'song_id = ?', whereArgs: [id]);
+    }
+    await b.commit(noResult: true);
+  }
 
   /// Whether the library file [file] lists any downloads. (Can't tell, e.g. a damaged file: true.)
   static Future<bool> hasDownloads(String file) async {
