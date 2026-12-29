@@ -542,8 +542,10 @@ class SongTile extends ConsumerWidget {
     this.trailing,
     this.playContext,
     this.inPlaylist,
+    this.onOpen,
   });
   final Song song;
+  final VoidCallback? onOpen; // told when the row, or its title's link, is opened (search remembers it)
   final PlayContext? playContext; // the album / playlist this list is, for smart shuffle
   /// The playlist this row is in and where, when it's yours: its menu then has "Remove from this playlist".
   final PlaylistSpot? inPlaylist;
@@ -571,6 +573,7 @@ class SongTile extends ConsumerWidget {
     final VoidCallback? play = !(available || song.isLookup)
         ? null
         : () {
+            onOpen?.call();
             if (queueIndex != null) {
               audioHandler.skipToQueueItem(queueIndex!);
             } else if (song.isLookup && !audioHandler.autoGet) {
@@ -595,7 +598,7 @@ class SongTile extends ConsumerWidget {
       child: LayoutBuilder(
         builder: (context, box) => isDesktop && queueIndex == null && trailing == null && box.maxWidth + 2 * edge >= 760
             ? _WideSongRow(song: song, current: current, dim: dim, showTrack: showTrack, showCover: showCover,
-                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex, mine: mine)
+                hearted: hearted, progress: progress, onPhone: onPhone, queueIndex: queueIndex, mine: mine, onOpen: onOpen)
             : Padding(
         padding: EdgeInsets.fromLTRB(16 - edge, compact ? 2 : 6, isDesktop ? 0 : 4, compact ? 2 : 6),
         child: Row(
@@ -643,6 +646,7 @@ class SongTile extends ConsumerWidget {
                         child: NameLink(
                           song.title,
                           to: showTrack ? null : NameLink.albumOf(song), // the album page lists it already
+                          onOpen: onOpen,
                           style: t.bodyLarge?.copyWith(
                             fontWeight: FontWeight.w500,
                             color: current ? cs.primary : (dim ? cs.onSurfaceVariant : cs.onSurface),
@@ -872,8 +876,9 @@ class ArtistCircleCard extends StatelessWidget {
 }
 
 class AlbumCard extends ConsumerWidget {
-  const AlbumCard(this.album, {super.key, this.width, this.showArtist = true, this.showYear = false});
+  const AlbumCard(this.album, {super.key, this.width, this.showArtist = true, this.showYear = false, this.onOpen});
   final Album album;
+  final VoidCallback? onOpen; // told when it's opened or played (search remembers it)
   final double? width; // default: the card size picked in Settings → Appearance
   final bool showArtist, showYear;
 
@@ -896,7 +901,10 @@ class AlbumCard extends ConsumerWidget {
     return SizedBox(
       width: width ?? AppLook.of(context).cardWidth,
       child: Tappable(
-        onTap: () => context.push('/album/${album.id}'),
+        onTap: () {
+          onOpen?.call();
+          context.push('/album/${album.id}');
+        },
         onSecondaryTap: menu,
         onLongPress: menu,
         child: Column(
@@ -919,6 +927,7 @@ class AlbumCard extends ConsumerWidget {
                   Positioned.fill(
                     child: HoverPlay(
                       onPlay: () async {
+                        onOpen?.call();
                         final songs = (await ref.read(repoProvider).album(album.id)).songs;
                         await audioHandler.playSongs(
                           songs,
@@ -935,7 +944,7 @@ class AlbumCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: 8),
-            NameLink(album.name, to: album.isLookup ? null : '/album/${album.id}', style: t.titleSmall),
+            NameLink(album.name, to: album.isLookup ? null : '/album/${album.id}', onOpen: onOpen, style: t.titleSmall),
             if (showArtist && isDesktop && album.artistId.isNotEmpty)
               // desktop: the artist is a link of its own
               Row(
@@ -1798,12 +1807,14 @@ class _WideSongRow extends ConsumerStatefulWidget {
     required this.onPhone,
     required this.queueIndex,
     this.mine = true,
+    this.onOpen,
   });
   final Song song;
   final bool mine; // false: on the server, not in your library
   final bool current, dim, showTrack, showCover, hearted, onPhone;
   final double? progress;
   final int? queueIndex;
+  final VoidCallback? onOpen;
 
   @override
   ConsumerState<_WideSongRow> createState() => _WideSongRowState();
@@ -1849,6 +1860,7 @@ class _WideSongRowState extends ConsumerState<_WideSongRow> {
                   NameLink(
                     s.title,
                     to: widget.showTrack ? null : NameLink.albumOf(s), // on its album's page already
+                    onOpen: widget.onOpen,
                     style: t.bodyLarge?.copyWith(
                       fontWeight: FontWeight.w500,
                       color: widget.current ? cs.primary : (widget.dim ? cs.onSurfaceVariant : cs.onSurface),
@@ -2007,6 +2019,7 @@ class NameLink extends StatefulWidget {
     super.key,
     this.to,
     this.onTap,
+    this.onOpen,
     this.style,
     this.maxLines = 1,
     this.textAlign,
@@ -2015,6 +2028,7 @@ class NameLink extends StatefulWidget {
   final String text;
   final String? to; // a route, e.g. /artist/<id>
   final VoidCallback? onTap; // instead of [to]
+  final VoidCallback? onOpen; // told as well when [to] opens
   final TextStyle? style;
   final int maxLines;
   final TextAlign? textAlign;
@@ -2039,7 +2053,12 @@ class _NameLinkState extends State<NameLink> {
   @override
   Widget build(BuildContext context) {
     final to = widget.to;
-    final go = widget.onTap ?? (to == null ? null : () => context.push(to));
+    final go = widget.onTap ?? (to == null
+        ? null
+        : () {
+            widget.onOpen?.call();
+            context.push(to);
+          });
     final active = go != null && (isDesktop || widget.phoneToo);
     final text = Text(
       widget.text,
