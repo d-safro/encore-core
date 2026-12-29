@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/settings.dart';
 import 'account.dart';
 import 'db.dart';
+import 'keep_awake.dart';
 import 'models.dart';
 import 'saved_covers.dart';
 import 'saved_lyrics.dart';
@@ -23,7 +24,6 @@ import 'song_download.dart';
 import 'local_link.dart';
 import 'usb_link.dart';
 import 'subsonic.dart';
-import '../core/host.dart';
 
 late LibraryDb libraryDb; // opened in main() before runApp
 
@@ -727,7 +727,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       _lyricsSoon?.cancel();
       _net?.close(force: true);
       _net = null; // closed: the next server's downloads get a new one
-      encoreHost.downloading(0);
+      keepAwake.tell('songs', 0);
     });
     // carry on when downloading becomes possible again, and stop (keeping what has arrived) when it isn't
     ref.listen(offlineProvider, (a, b) => b ? _pump() : resume());
@@ -1092,12 +1092,13 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     _keepAwake();
   }
 
-  /// Keeps Encore running while songs download with the app in the background (a "Downloading" notification),
-  /// like Spotify. Without it Android pauses the app soon after you leave it.
-  void _keepAwake() {
-    final n = _running.isNotEmpty ? _queue.length : 0;
-    encoreHost.downloading(n);
-  }
+  /// With the app in the background too (keep_awake.dart). Not while they wait for you: offline mode, a new password.
+  void _keepAwake() => keepAwake.tell(
+    'songs',
+    _queue.length,
+    now: _allowed && _running.isNotEmpty,
+    soon: !ref.read(settingsProvider).offlineMode && !ref.read(loginRefusedProvider) && ref.read(clientProvider) != null,
+  );
 
   Future<void> _run(_Queued q) async {
     final id = q.song.id;
@@ -1121,7 +1122,9 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         url,
         File(p.join(dir.path, '$id.$ext')),
         onProgress: (got, total) {
-          if (!gone()) _progress(id, got, total ?? guess);
+          if (gone()) return;
+          keepAwake.arrived('songs');
+          _progress(id, got, total ?? guess);
         },
         cancelled: () => gone() || _cancel.contains(id),
       );
@@ -1485,6 +1488,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final gen = _gen;
     final rows = ref.read(dbProvider).removeDownloads(all);
     state = state.copy(files: files, progress: progress);
+    if (dequeued) _keepAwake();
     await rows;
     if (parts.isNotEmpty) await _deleteParts(parts);
     for (final path in gone) {

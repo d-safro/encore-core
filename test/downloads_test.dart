@@ -2,7 +2,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:encore_core/core/settings.dart';
+import 'package:encore_core/data/audiobooks.dart';
+import 'package:encore_core/data/book_downloads.dart';
+import 'package:encore_core/data/keep_awake.dart';
 import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -259,5 +263,102 @@ void main() {
     hold.complete();
     await Future<void>.delayed(const Duration(milliseconds: 500));
     expect(rig.asked, hasLength(3)); // nothing asked for just to throw it away
+  });
+
+  group('Encore keeps running in the background', () {
+    void slowly(HttpRequest r) async {
+      if (r.uri.path.contains('ping')) return DownloadRig.song(r);
+      r.response.bufferOutput = false;
+      try {
+        for (var i = 0; i < 6; i++) {
+          r.response.add(List.filled(100 * 1024, 1));
+          await r.response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        await r.response.close();
+      } catch (_) {}
+    }
+
+    tearDown(() => KeepAwake.patience = const Duration(minutes: 10));
+
+    test('while the server is gone for a moment, until every song is here', () async {
+      var gone = false;
+      rig.answer = (r) => gone ? r.response.detachSocket(writeHeaders: false).then((s) => s.destroy()) : slowly(r);
+      final c = await rig.app();
+      final n = c.read(downloadsProvider.notifier);
+      await n.download(DownloadRig.songs(6));
+      expect(await until(() => n.queued <= 4), isTrue);
+      gone = true;
+      final had = rig.asked.length;
+      expect(await until(() => rig.asked.length >= had + n.queued), isTrue); // each of them failed once
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(n.queued, greaterThan(0));
+      expect(rig.toGo.last, n.queued);
+      gone = false;
+      n.resume();
+      expect(await until(() => n.queued == 0), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(rig.toGo.last, 0);
+      expect(rig.toGo.skipWhile((n) => n < 6).skipWhile((n) => n > 0), everyElement(0)); // and not once before
+    });
+
+    test('off Wi-Fi only for a while, and not in offline mode', () async {
+      rig.answer = slowly;
+      KeepAwake.patience = const Duration(seconds: 1);
+      final c = await rig.app();
+      final n = c.read(downloadsProvider.notifier);
+      Future<void> settle(int ms) => Future.delayed(Duration(milliseconds: ms));
+      await n.download(DownloadRig.songs(30));
+      await settle(300);
+      rig.net.add([ConnectivityResult.mobile]);
+      await settle(500);
+      expect(rig.toGo.last, n.queued);
+      await settle(1500);
+      expect(rig.toGo.last, 0);
+      expect(n.queued, greaterThan(0));
+      rig.net.add([ConnectivityResult.wifi]);
+      await settle(300);
+      expect(rig.toGo.last, n.queued);
+      c.read(settingsProvider.notifier).update({'offlineMode': true});
+      await settle(100);
+      expect(rig.toGo.last, 0);
+    });
+
+    test('for a book and songs together: neither ends it for the other', () async {
+      final book = Completer<void>(), song = Completer<void>();
+      BookDownloadsNotifier.dir = (id) async => Directory('${rig.tmp.path}/$id');
+      rig.answer = (r) async {
+        if (!r.uri.path.endsWith('.mp3') && !r.uri.path.contains('stream')) {
+          r.response.write(
+            r.uri.path.endsWith('/play')
+                ? '{"id":"x","audioTracks":[{"startOffset":0,"duration":600,"contentUrl":"/f.mp3","mimeType":"audio/mpeg"}]}'
+                : '{"id":"b1","media":{"duration":600,"metadata":{"title":"Dune"}}}',
+          );
+          return r.response.close().ignore();
+        }
+        await (r.uri.path.endsWith('.mp3') ? book : song).future;
+        DownloadRig.song(r);
+      };
+      final c = await rig.app();
+      final songs = c.read(downloadsProvider.notifier);
+      Future<void> settle() => Future.delayed(const Duration(milliseconds: 300));
+      final done = c
+          .read(bookDownloadsProvider.notifier)
+          .download(AbsAccount(rig.base, 'tok'), const Book(id: 'b1', title: 'Dune', duration: 600));
+      await settle();
+      expect(rig.toGo.last, 1);
+      songs.resume(); // as when Encore is opened again
+      expect(rig.toGo.last, 1);
+      await songs.download(DownloadRig.songs(2));
+      expect(rig.toGo.last, 3);
+      book.complete();
+      await done;
+      expect(c.read(bookDownloadsProvider).kept, contains('b1'));
+      expect(rig.toGo.last, 2);
+      song.complete();
+      expect(await until(() => songs.queued == 0), isTrue);
+      await settle();
+      expect(rig.toGo.last, 0);
+    });
   });
 }

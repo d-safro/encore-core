@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/settings.dart';
 import 'audiobooks.dart';
+import 'keep_awake.dart';
 import 'library.dart' show onWifiProvider;
 import 'song_download.dart';
 
@@ -16,8 +16,6 @@ import 'song_download.dart';
 /// `<support>/audiobooks/<book>/`, downloaded with [resumableDownload] (a broken download carries on from where
 /// it stopped). What's kept is listed in the pref `bookDownloads`, with what's needed to play it without the
 /// server: the title, author, chapters and where each file begins in the book.
-
-const _system = MethodChannel('encore/system');
 
 class KeptBook {
   const KeptBook(this.book, this.tracks);
@@ -114,13 +112,13 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
     if (state.kept.containsKey(b.id) || state.progress.containsKey(b.id)) return;
     _stop.remove(b.id);
     state = BookDownloads(kept: state.kept, progress: {...state.progress, b.id: 0}, failed: {...state.failed}..remove(b.id));
-    _system.invokeMethod('downloading', {'count': 1}).catchError((_) => null); // the phone keeps Encore running
     final c = client ?? AbsClient(a);
     final h = http ?? HttpClient();
     var waits = false; // for Wi-Fi
     // (through the container: it goes on while no screen shows the book)
     final wifi = ref.container.listen(booksWaitForWifiProvider, (_, w) {
       waits = w;
+      keepAwake.tell('book ${b.id}', 1, now: !w);
       _tell();
     }, fireImmediately: true);
     Future<void> allowed() async {
@@ -143,6 +141,7 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
       for (final (i, t) in tracks.indexed) {
         final f = File(p.join(d.path, '${i.toString().padLeft(3, '0')}.${_ext(t.mime, t.url)}'));
         Future<void> get() => resumableDownload(h, c.withToken(t.url), f, cancelled: () => waits || _stop.contains(b.id), onProgress: (got, all) {
+          keepAwake.arrived('book ${b.id}');
           final part = all == null || all == 0 ? 0.0 : got / all;
           _progress(b.id, total == 0 ? 0 : (done + part * t.duration) / total);
         });
@@ -183,7 +182,7 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
       wifi.close();
       c.dispose();
       if (http == null) h.close();
-      if (state.progress.isEmpty) _system.invokeMethod('downloading', {'count': 0}).catchError((_) => null);
+      keepAwake.tell('book ${b.id}', 0);
     }
   }
 
