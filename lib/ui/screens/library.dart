@@ -156,6 +156,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
   final _albums = <Album>[];
   int _from = 0; // where the next page starts
   bool _loading = false, _done = false;
+  bool _bare = false; // there are no albums at all (not only none in this order)
   String? _error;
   final _scroll = ScrollController();
 
@@ -165,6 +166,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     super.dispose();
   }
 
+  bool get _playedOnly => _type == 'recent' || _type == 'frequent';
   String get _type => widget.fixedType ?? _sortTypes[ref.read(settingsProvider).albumSort]!.$1;
 
   @override
@@ -210,9 +212,12 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
       final page = _type == 'starred'
           ? (await repo.starred()).albums
           : await repo.albums(_type, size: 60, offset: _from);
+      // nothing played: or is there nothing to play?
+      final bare = page.isEmpty && _from == 0 && _playedOnly && (await repo.albums('alphabeticalByName', size: 1)).isEmpty;
       if (asked != _asked) return;
       _safeSetState(() {
         _error = null;
+        _bare = bare;
         _from += page.length;
         _albums.addAll(page.where((a) => !a.isLookup));
         _done = page.length < 60 || _type == 'starred' || _type == 'random' && _albums.length >= 240;
@@ -331,7 +336,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
                   hint: 'Like an album and it shows up here.',
                 ),
                 // these two have only what this account has played (offline, the downloaded ones stand in for them)
-                'recent' || 'frequent' when ref.watch(repoProvider).online => EmptyState(
+                'recent' || 'frequent' when !_bare && ref.watch(repoProvider).online => EmptyState(
                   Icons.album_outlined,
                   'Nothing played yet',
                   hint: 'Albums show up here once you\'ve played something from them.',
@@ -342,7 +347,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
                           child: const Text('Show all albums'),
                         ),
                 ),
-                'recent' => EmptyState(
+                'recent' when !ref.watch(repoProvider).online => EmptyState(
                   Icons.album_outlined,
                   'No downloaded albums yet',
                   hint: 'You\'re offline. The albums you have songs downloaded from show up here.',

@@ -29,8 +29,8 @@ class _NoDownloads extends DownloadsNotifier {
 
 /// 300 albums, [played] of them played by this account, and a genre of 340 albums and 4,100 songs.
 class _Server {
-  _Server({this.played = 300, this.offsets = true, this.genreCounts = true});
-  final int played;
+  _Server({this.played = 300, this.albums = 300, this.offsets = true, this.genreCounts = true});
+  final int played, albums;
   final bool offsets, genreCounts; // whether it knows where a page starts, and counts what's in a genre
   Duration delay = Duration.zero;
   bool failing = false;
@@ -48,7 +48,7 @@ class _Server {
       final (kind, total) = switch (type) {
         'recent' => ('Recent', played),
         'byGenre' => ('Rock', 340),
-        _ => ('Name', 300),
+        _ => ('Name', albums),
       };
       body = {
         'albumList2': {
@@ -205,6 +205,14 @@ void main() {
     await _settle(t);
     expect(_first(t), 'Name 0000');
     expect(find.widgetWithText(TextButton, 'Name'), findsOneWidget, reason: 'the sort button says so too');
+  });
+
+  testWidgets('a server without any albums says it is not scanned yet, not that nothing has been played', (t) async {
+    await _pump(t, _Server(played: 0, albums: 0), const LibraryScreen(initialTab: 2));
+    await _settle(t);
+    expect(find.text('No albums yet'), findsOneWidget);
+    expect(find.textContaining('scanned your music'), findsOneWidget);
+    expect(find.text('Nothing played yet'), findsNothing);
   });
 
   group('a genre of 340 albums and 4,100 songs', () {
