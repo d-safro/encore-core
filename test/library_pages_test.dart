@@ -127,4 +127,31 @@ void main() {
       expect(_listed(t), 120);
     });
   }
+
+  testWidgets('a window that all the first albums fit in gets more', (t) async {
+    final server = _Server();
+    await _pump(t, server, const LibraryScreen(initialTab: 2), size: const Size(3840, 2081));
+    await _settle(t);
+    final scroll = t.state<ScrollableState>(
+      find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+    );
+    expect(server.asked.take(2), ['recent@0', 'recent@60']);
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    final some = _listed(t);
+    expect(some, lessThan(300), reason: 'only what fills the window');
+    // a bigger window
+    t.view.physicalSize = const Size(7680, 4000);
+    await _settle(t);
+    expect(_listed(t), greaterThan(some));
+  });
+
+  testWidgets("a page that can't be had isn't asked for over and over", (t) async {
+    final server = _Server();
+    await _pump(t, server, const LibraryScreen(initialTab: 2), size: const Size(3840, 2081));
+    server.failing = true;
+    server.asked.clear();
+    t.view.physicalSize = const Size(7680, 4000);
+    await _settle(t, 5000);
+    expect(server.asked.length, lessThan(2));
+  });
 }

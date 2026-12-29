@@ -122,6 +122,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
   }
 
   final _albums = <Album>[];
+  int _from = 0; // where the next page starts
   bool _loading = false, _done = false;
   String? _error;
   final _scroll = ScrollController();
@@ -143,12 +144,19 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _more());
   }
 
+  /// Once a page is in, or the window has another size: another page where what's there leaves nothing to scroll (a
+  /// very large window). Not after an error, which would be asked for over and over.
+  void _fill() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _error == null && _scroll.hasClients && _scroll.position.extentAfter < 600) _more();
+  });
+
   int _asked = 0; // goes up when the list starts over: a page asked for before that isn't added to it
 
   Future<void> _reset() async {
     _asked++;
     _safeSetState(() {
       _albums.clear();
+      _from = 0;
       _done = false;
       _loading = false;
       _error = null;
@@ -164,16 +172,21 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
       final repo = ref.read(repoProvider);
       final page = _type == 'starred'
           ? (await repo.starred()).albums
-          : await repo.albums(_type, size: 60, offset: _albums.length);
+          : await repo.albums(_type, size: 60, offset: _from);
       if (asked != _asked) return;
       _safeSetState(() {
+        _error = null;
+        _from += page.length;
         _albums.addAll(page.where((a) => !a.isLookup));
         _done = page.length < 60 || _type == 'starred' || _type == 'random' && _albums.length >= 240;
       });
     } catch (e) {
       if (asked == _asked) _safeSetState(() => _error = '$e');
     } finally {
-      if (asked == _asked) _safeSetState(() => _loading = false);
+      if (asked == _asked) {
+        _safeSetState(() => _loading = false);
+        _fill();
+      }
     }
   }
 
@@ -225,7 +238,10 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     }
     return RefreshIndicator(
       onRefresh: _reset,
-      child: CustomScrollView(
+      child: NotificationListener<ScrollMetricsNotification>(onNotification: (_) {
+        _fill();
+        return false;
+      }, child: CustomScrollView(
         controller: _scroll,
         slivers: [
           if (header != null) SliverToBoxAdapter(child: header),
@@ -284,7 +300,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ],
-      ),
+      )),
     );
   }
 }
