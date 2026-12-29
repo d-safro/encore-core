@@ -39,10 +39,14 @@ class BrowserBack extends NavigatorObserver with WidgetsBindingObserver {
   static bool _same(RouteInformation a, RouteInformation b) =>
       a.uri == b.uri && const DeepCollectionEquality().equals(a.state, b.state);
 
-  List<Route<dynamic>> get _here => [
-    for (final (route, page) in _open)
-      if (_same(page, _address.value)) route,
-  ];
+  List<Route<dynamic>> get _here {
+    // (nothing is said of what goes away together with its part of the app: signing out with a menu open)
+    _open.removeWhere((o) => !o.$1.isActive);
+    return [
+      for (final (route, page) in _open)
+        if (_same(page, _address.value)) route,
+    ];
+  }
 
   // ── What opens and closes ──
   void _opened(Route<dynamic> route) {
@@ -51,7 +55,7 @@ class BrowserBack extends NavigatorObserver with WidgetsBindingObserver {
       return;
     }
     void note() {
-      if (route.navigator == null) return; // closed already
+      if (!route.isActive) return; // closed already
       if (_address.value.state is! Map) {
         // the router tells the browser about a page after the frame it's first drawn in
         WidgetsBinding.instance.addPostFrameCallback((_) => note());
@@ -116,6 +120,6 @@ class BrowserBack extends NavigatorObserver with WidgetsBindingObserver {
 
   Future<void> _close(Route<dynamic> route) async {
     await route.navigator?.maybePop();
-    if (_open.any((o) => o.$1 == route)) await _makeRoom(); // it stays (something to save first): Back asks again
+    if (_here.contains(route)) await _makeRoom(); // it stays (something to save first): Back asks again
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
@@ -97,6 +98,13 @@ void main() {
     expect(found('Love Story - Live', [song('s1', 'Love Story', album: 'Live at Leeds')]), 's1');
     expect(found('Love Story', [song('s1', 'Love Story (Live)', album: 'One Night')], album: 'One Night'), 's1');
     expect(found('Love Story', [song('s1', 'Love Story (Live)', album: 'Fearless (Deluxe)')], album: 'Fearless (Deluxe)'), isNull);
+  });
+
+  test('Safari before 16.4 can read every pattern: none looks back (there a list could not be imported at all)', () {
+    expect(bestMatch(ImportEntry('Песня (новое демо)', 'Группа'), [Song(id: 's1', title: 'Песня', artist: 'Группа')]), isNull);
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      expect(f.readAsStringSync(), isNot(matches(r'\(\?<[!=]')), reason: f.path);
+    }
   });
 
   test('asks the server: yours, one to get (⬇ from music-lookup), or not found', () async {

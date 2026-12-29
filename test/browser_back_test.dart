@@ -97,6 +97,7 @@ void main() {
             GoRoute(path: '/album', builder: (_, _) => page('Album')),
           ],
         ),
+        GoRoute(path: '/login', builder: (_, _) => page('Login')),
       ],
     );
     back.attach(router);
@@ -163,5 +164,24 @@ void main() {
     expect(find.text('Home'), findsOneWidget);
     await browser.press(-1);
     expect(browser.left, isTrue);
+  });
+
+  testWidgets('a menu that went away with its part of the app: Back still leaves the page', (tester) async {
+    await start(tester);
+    router.go('/album');
+    await tester.pumpAndSettle();
+    await tap(tester, 'More');
+    router.go('/login'); // signed out meanwhile
+    await tester.pumpAndSettle();
+    expect(find.text('Album menu'), findsNothing);
+    router.go('/album');
+    await tester.pumpAndSettle();
+    await tap(tester, 'More');
+    await browser.press(-1);
+    expect(find.text('Album menu'), findsNothing);
+    for (var i = 0; i < 3 && router.state.uri.path == '/album'; i++) {
+      await browser.press(-1);
+    }
+    expect(router.state.uri.path, '/login');
   });
 }
