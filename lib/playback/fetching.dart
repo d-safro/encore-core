@@ -47,6 +47,7 @@ class SongFetcher {
 
   final Map<String, FetchInfo> _info = {};
   final Map<String, DateTime> _since = {}; // when each was first asked for
+  final Map<String, DateTime> _heard = {}; // when the server last said how each is going
   final Set<String> _notAtOnce = {}; // songs the server couldn't play at once (it doesn't try again for a while)
   final Set<String> _readied = {}; // songs the server was asked to get ready ahead (once each)
   /// The server's last answer: how long songs stay on trial, the daily limit (null until it has answered).
@@ -65,9 +66,27 @@ class SongFetcher {
 
   /// Still checking on these (asked for, not there yet, not given up on).
   List<String> get watching => [
-    for (final e in _since.entries)
-      if (_now().difference(e.value) < giveUpAfter && (_info[e.key]?.pending ?? true)) e.key,
+    for (final id in _since.keys)
+      if (_checked(id)) id,
   ];
+
+  bool _checked(String id) => _now().difference(_since[id]!) < giveUpAfter && (_info[id]?.pending ?? true);
+
+  /// What's known of this song is old: it isn't checked on any more, and it may have come since, or can be had now.
+  bool outdated(String id) =>
+      _since.containsKey(id) &&
+      !_checked(id) &&
+      _now().difference(_heard[id] ?? _since[id]!) > const Duration(minutes: 1);
+
+  /// [want], for songs whose turn has come: those last heard of a while ago are asked about anew, and how they're
+  /// going is said again ([onChange]).
+  Future<void> again(Iterable<String> ids) async {
+    for (final id in ids.where(outdated).toList()) {
+      _since.remove(id);
+      _info.remove(id);
+    }
+    await want(ids);
+  }
 
   /// Start getting these songs you don't have (ids that aren't songs you don't have, or are already being
   /// got, are left alone).
@@ -116,6 +135,7 @@ class SongFetcher {
         final was = {for (final f in r.songs) f.id: _info[f.id]};
         for (final f in r.songs) {
           _info[f.id] = f;
+          _heard[f.id] = _now();
         }
         for (final f in r.songs) {
           final before = was[f.id];
@@ -166,6 +186,7 @@ class SongFetcher {
     _timer = null;
     _info.clear();
     _since.clear();
+    _heard.clear();
     _notAtOnce.clear();
     _readied.clear();
     rulesNow.value = null; // another server's rules: this one may not play songs at once

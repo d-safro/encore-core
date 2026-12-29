@@ -287,4 +287,38 @@ void main() {
     expect(a.main.song, 'dz-t-2');
     await a.close();
   });
+
+  test('a song that took long to come, or that nobody had at first, is asked about again when it\'s its turn', () async {
+    server.instant = false;
+    server.delay = 0.1;
+    server.status['dz-t-2'] = ('limit', null); // today's songs were used up
+    final a = await _App.start(audio, server);
+    await a.now(() => a.player.playSongs([_App.queue[2], _App.queue[0], const Song(id: 's4', title: 'Yours too', duration: 180), _App.queue[1]]));
+    await a.wait(660); // eleven minutes: neither is checked on any more
+    server.status['dz-t-1'] = ('ready', 'mine-1');
+    server.status['dz-t-2'] = ('ready', 'mine-2');
+    for (final mine in ['mine-1', 'mine-2']) {
+      await a.now(() => a.main.next());
+      await a.wait(0.5);
+      expect(audio.heard, 'main:$mine');
+      if (mine == 'mine-1') await a.now(() => a.main.next()); // yours, between them
+      await a.wait(0.5);
+    }
+    expect(notices.where((n) => n.startsWith('Skipped')), isEmpty);
+    await a.close();
+  });
+
+  test('one that still can\'t be had is skipped right after asking', () async {
+    server.instant = false;
+    server.delay = 0.1;
+    server.status.addAll({'dz-t-1': ('limit', null), 'dz-t-2': ('notfound', null)});
+    final a = await _App.start(audio, server);
+    await a.now(() => a.player.playSongs([_App.queue[2], _App.queue[0], _App.queue[1], const Song(id: 's4', title: 'Yours too', duration: 180)]));
+    await a.wait(660);
+    await a.now(() => a.main.next());
+    await a.wait(0.5);
+    expect(audio.heard, 'main:s4');
+    expect(notices.where((n) => n.startsWith('Skipped')), hasLength(1), reason: 'the other one too, without a word each');
+    await a.close();
+  });
 }

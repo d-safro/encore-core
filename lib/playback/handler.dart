@@ -936,6 +936,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (c == null) throw StateError('no server');
       return c.lookupSongs(ids, fetch: true);
     },
+    clock: () => clock.now(),
     getReady: (id) async {
       final c = container.read(clientProvider);
       if (c == null) return;
@@ -1067,6 +1068,13 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (liked != null && liked != real.starred) real = real.copyWith(starred: liked);
     if (liked != null) container.read(heartsProvider.notifier).set(real.id, liked);
     if (f.temporary && !real.starred) _onTrial.add(real.id);
+    // several can arrive at once: one after the other goes into the queue (each step counts places in it)
+    _arriving = _arriving.then((_) => _putArrived(f, real)).catchError((_) {});
+  }
+
+  Future<void> _arriving = Future.value();
+
+  Future<void> _putArrived(FetchInfo f, Song real) async {
     final cur = player.currentIndex;
     // it's being heard already, at once from the server: it goes on as it is (no start again from your copy
     // in the middle of the song); your copy plays from the next time
@@ -1126,7 +1134,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// for a couple of minutes at most.
   void _waitFor(Song s) {
     final f = fetcher[s.id];
-    if (f != null && f.failed) {
+    if (f != null && f.failed && !fetcher.outdated(s.id)) {
       _giveUp(s, f);
       return;
     }
@@ -1145,7 +1153,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final cur = currentSong;
       if (_waitingFor == s.id && cur != null && cur.id == s.id) _giveUp(cur, null);
     });
-    fetcher.want([s.id]);
+    // (the others too: whether the ones after it can be had is known then)
+    fetcher.again([s.id, for (final x in _songs) if (x.isLookup) x.id]);
   }
 
   void _sayWaiting(Song s) {
@@ -1173,7 +1182,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     playerNotices.add('Skipped "${s.title}": $why');
     final i = player.currentIndex;
     if (i == null || i >= _songs.length || _songs[i].id != s.id) return;
-    final next = _songs.indexWhere((x) => x.id != s.id && !(x.isLookup && (fetcher[x.id]?.failed ?? false)), i + 1);
+    bool failed(Song x) => x.isLookup && (fetcher[x.id]?.failed ?? false) && !fetcher.outdated(x.id);
+    final next = _songs.indexWhere((x) => x.id != s.id && !failed(x), i + 1);
     if (next < 0) {
       await player.pause();
       return;
