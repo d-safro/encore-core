@@ -408,6 +408,24 @@ void main() {
       expect(speaker.state, 'PLAYING');
     });
 
+    test('with Repeat on, the speaker gets each song once, and Next starts a repeated one again ($kind)', () async {
+      final speaker = s();
+      await cast(speaker);
+      await player.setRepeatMode(AudioServiceRepeatMode.all);
+      phone().at(const Duration(seconds: 179));
+      phone().at(Duration.zero); // what the computer's player says at a song's end, just before it's on to the next one
+      await seconds(0.02);
+      phone().next();
+      await seconds(1);
+      expect(speaker.did.where((d) => d.startsWith('load')), ['load s1', 'load s2']);
+      await player.setRepeatMode(AudioServiceRepeatMode.one);
+      await player.seek(const Duration(seconds: 60));
+      await seconds(0.3);
+      await player.skipToNext();
+      await seconds(1);
+      expect(speaker.pos, lessThan(3));
+    });
+
     test('"Stop casting" while the speaker takes the song stops it there ($kind)', () async {
       final speaker = s == _Tv.new ? (_Tv()..takesSongIn = const Duration(seconds: 1)) : _Cast(answersLoad: false);
       speaker is _Tv ? await speaker.start() : await (speaker as _Cast).start();

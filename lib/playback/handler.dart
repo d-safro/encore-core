@@ -2817,7 +2817,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (d.reason != PositionDiscontinuityReason.autoAdvance || _rearranging || _loading || _held) return;
     final from = d.previousEvent.currentIndex, to = d.event.currentIndex;
     if (from == null || to == null || to >= _songs.length || _songs[to].id != _lastSongId) return;
-    final again = to == from ? player.loopMode != LoopMode.off : to == from + 1 && _songs[from].id == _songs[to].id;
+    // (with Repeat all the computer's player says 0:00 at each song's end, before it's on to the next one)
+    final again = to == from
+        ? player.loopMode == LoopMode.one || (player.loopMode == LoopMode.all && _songs.length == 1)
+        : to == from + 1 && _songs[from].id == _songs[to].id;
     if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
     _newPlay();
     if (_extras.sleepAfterTrack) _sleepAtStart();
@@ -3244,9 +3247,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   @override
-  Future<void> skipToNext() {
+  Future<void> skipToNext() async {
     _userMoved(true);
-    return player.seekToNext();
+    final next = player.nextIndex, again = next != null && next == player.currentIndex; // on repeat: from its start
+    await player.seekToNext();
+    if (again) _castSeek(Duration.zero);
   }
 
   void _userMoved(bool forward) {
