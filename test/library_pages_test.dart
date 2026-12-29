@@ -154,4 +154,16 @@ void main() {
     await _settle(t, 5000);
     expect(server.asked.length, lessThan(2));
   });
+
+  testWidgets('an account that has played nothing is told so, and shown the way to the albums', (t) async {
+    final server = _Server(played: 0);
+    await _pump(t, server, const LibraryScreen(initialTab: 2));
+    await _settle(t);
+    expect(find.textContaining('scanned your music'), findsNothing);
+    expect(find.text('Nothing played yet'), findsOneWidget);
+    await t.tap(find.text('Show all albums'));
+    await _settle(t);
+    expect(_first(t), 'Name 0000');
+    expect(find.widgetWithText(TextButton, 'Name'), findsOneWidget, reason: 'the sort button says so too');
+  });
 }

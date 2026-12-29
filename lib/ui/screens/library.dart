@@ -150,6 +150,11 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
     if (mounted && _error == null && _scroll.hasClients && _scroll.position.extentAfter < 600) _more();
   });
 
+  void _sort(AlbumSort by) {
+    ref.read(settingsProvider.notifier).update({'albumSort': by.name});
+    _reset();
+  }
+
   int _asked = 0; // goes up when the list starts over: a page asked for before that isn't added to it
 
   Future<void> _reset() async {
@@ -216,10 +221,7 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
                     for (final e in _sortTypes.entries)
                       MenuItemButton(
                         leadingIcon: Icon(e.key == sort ? Icons.check : null),
-                        onPressed: () {
-                          ref.read(settingsProvider.notifier).update({'albumSort': e.key.name});
-                          _reset();
-                        },
+                        onPressed: () => _sort(e.key),
                         child: Text(e.value.$2),
                       ),
                   ],
@@ -290,13 +292,35 @@ class _AlbumsTabState extends ConsumerState<AlbumsTab> {
           if (!_loading && _done && _albums.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: EmptyState(
-                Icons.album_outlined,
-                _type == 'starred' ? 'No liked albums yet' : 'No albums yet',
-                hint: _type == 'starred'
-                    ? 'Like an album and it shows up here.'
-                    : 'They show up here once your server has scanned your music.',
-              ),
+              child: switch (_type) {
+                'starred' => const EmptyState(
+                  Icons.album_outlined,
+                  'No liked albums yet',
+                  hint: 'Like an album and it shows up here.',
+                ),
+                // these two have only what this account has played (offline, the downloaded ones stand in for them)
+                'recent' || 'frequent' when ref.watch(repoProvider).online => EmptyState(
+                  Icons.album_outlined,
+                  'Nothing played yet',
+                  hint: 'Albums show up here once you\'ve played something from them.',
+                  action: widget.fixedType != null
+                      ? null
+                      : FilledButton.tonal(
+                          onPressed: () => _sort(AlbumSort.alphabetical),
+                          child: const Text('Show all albums'),
+                        ),
+                ),
+                'recent' => EmptyState(
+                  Icons.album_outlined,
+                  'No downloaded albums yet',
+                  hint: 'You\'re offline. The albums you have songs downloaded from show up here.',
+                ),
+                _ => const EmptyState(
+                  Icons.album_outlined,
+                  'No albums yet',
+                  hint: 'They show up here once your server has scanned your music.',
+                ),
+              },
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 16)),
         ],
