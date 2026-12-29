@@ -361,4 +361,21 @@ void main() {
       await seconds(0.2);
     }
   });
+
+  group('Apple Lossless is converted', () {
+    for (final downloaded in [false, true]) {
+      test(downloaded ? 'downloaded' : 'streamed', () async {
+        if (downloaded) _Downloads.files = {'s1': '/downloads/s1.m4a'};
+        final s = _Cast();
+        await cast(s, songs: [song(1, suffix: 'm4a', rate: 900), song(2, suffix: 'm4a', rate: 256)]);
+        expect(s.types, ['audio/mpeg']);
+        await (await (await HttpClient().getUrl(Uri.parse(s.addresses.last))).close()).drain<void>();
+        final sent = asked.lastWhere((u) => u.path.contains('stream')).queryParameters;
+        expect((sent['id'], sent['format']), ('s1', 'mp3'));
+        await player.skipToNext();
+        await seconds(0.3);
+        expect(s.types.last, 'audio/mp4', reason: 'an ordinary m4a (AAC) goes as it is');
+      });
+    }
+  });
 }

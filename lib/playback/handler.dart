@@ -748,9 +748,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final file = container.read(downloadsProvider).files[song.id];
     final suffix = (file?.split('.').last ?? song.suffix).toLowerCase(); // a download may be a smaller Opus copy
     // m4a over ~600 kbps is Apple Lossless, which speakers can't play: converted like any other format
-    final native = castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600);
+    bool plays(String suffix) =>
+        castNative[suffix] != null && !(suffix == 'm4a' && (song.bitRate ?? 0) > 600);
     String src, type;
-    final serverNative = castNative[song.suffix.toLowerCase()] != null;
     if (isAudiobookId(song.id)) {
       // a file of an audiobook: from Audiobookshelf, or the copy downloaded here (not your music server)
       final u = audiobookUrl(song.id);
@@ -763,9 +763,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final t = castNative[song.suffix.toLowerCase()];
       if (path.contains('://') || t == null) return playerNotices.add("This file on your device can't be cast");
       (src, type) = (path, t);
-    } else if (file != null && native) {
-      (src, type) = (file, castNative[suffix]!);
-    } else if (c != null && serverNative) {
+    } else if (file != null && (plays(suffix) || (castNative[suffix] != null && container.read(offlineProvider)))) {
+      (src, type) = (file, castNative[suffix]!); // (offline nothing converts it: some speakers play it anyway)
+    } else if (c != null && plays(song.suffix.toLowerCase())) {
       (src, type) = (c.streamUrl(song.id).toString(), castNative[song.suffix.toLowerCase()]!);
     } else if (c != null) {
       (src, type) = (c.streamUrl(song.id, format: 'mp3', maxBitRate: 320).toString(), 'audio/mpeg');
