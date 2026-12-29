@@ -228,6 +228,9 @@ class DevicesNotifier extends Notifier<DevicesState> {
         _take(r['devices'], null);
         state = DevicesState(supported: true, devices: state.devices, serverNow: state.serverNow, clockSkew: state.clockSkew);
         _startPublishing();
+        // said again also when nothing changed: an older server keeps the hello's place without its time
+        _lastPublished = '';
+        _soon();
         _ack = 0; // what waits there is asked for anew: a server that started again may number from 1 again
         wait = const Duration(seconds: 5);
         _wake.wake(); // the first look at once (commands sent while this device was away)

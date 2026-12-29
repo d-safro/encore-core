@@ -38,6 +38,9 @@ class _Server {
   /// Said by the app with each devicePoll.
   final acks = <int>[];
 
+  /// Each state the app sent by itself (deviceState).
+  final states = <Map<String, dynamic>>[];
+
   void restart({int from = 0}) {
     _cmds = null;
     seq = from;
@@ -57,6 +60,8 @@ class _Server {
       case 'deviceHello':
         _cmds ??= [];
         return _ok({'devices': {'device': []}});
+      case 'deviceState':
+        states.add((jsonDecode(q['state']!) as Map).cast<String, dynamic>());
       case 'devicePoll':
         final ack = int.parse(q['ack']!);
         acks.add(ack);
@@ -162,6 +167,20 @@ void main() {
       expect(app.now, (1, false));
     });
   }
+
+  test('after its connection dropped, a playing device says where it is again', () async {
+    // (a server from before keeps the place said with the hello without its time, and the others show it
+    // standing still)
+    final app = _App(time);
+    await app.open(server);
+    server.press('play');
+    await app.wait(5);
+    server.restart(); // it no longer knows the device: the app says hello again
+    server.states.clear();
+    await app.wait(30);
+    expect(server.states, isNotEmpty);
+    expect(server.states.last['playing'], isTrue);
+  });
 
   group('opened again, the app does not repeat what it did', () {
     for (final (name, from) in [('numbered from 1', 0), ('numbered from the clock', 1_790_000_000_000)]) {
