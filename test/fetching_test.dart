@@ -91,6 +91,13 @@ void main() {
       expect(f.watching, isEmpty);
     });
 
+    test('more than 100 songs are asked about in groups (servers answer for the first 100)', () async {
+      final many = [for (var i = 0; i < 230; i++) 'dz-t-$i'];
+      await f.want(many);
+      expect([for (final a in server.asked) a.length], [100, 100, 30]);
+      expect(changes.length, 230);
+    });
+
     test('the server extra missing says so once', () async {
       server.fail = SubsonicException(0, 'Server answered 404');
       await f.want(['dz-t-1']);

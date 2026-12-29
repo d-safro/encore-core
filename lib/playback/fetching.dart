@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
@@ -105,18 +106,27 @@ class SongFetcher {
     }
     _busy = true;
     try {
-      final r = await ask(ids);
-      rulesNow.value = r;
-      _failures = 0;
-      unreachable = false;
-      for (final f in r.songs) {
-        final was = _info[f.id];
-        _info[f.id] = f;
-        final cant = f.instant == InstantState.failed && _notAtOnce.add(f.id);
-        final after = f.instant == InstantState.playing && _notAtOnce.remove(f.id);
-        if (was == null || was.status != f.status || was.songId != f.songId || was.instant != f.instant) onChange?.call(f);
-        if (cant) onCantPlayAtOnce?.call(f.id);
-        if (after) onPlaysNow?.call(f.id);
+      // (a server may answer for the first 100 only)
+      for (var i = 0; i < ids.length; i += 100) {
+        if (i > 0 && _since.isEmpty) break; // forgotten meanwhile
+        final r = await ask(ids.sublist(i, min(i + 100, ids.length)));
+        rulesNow.value = r;
+        _failures = 0;
+        unreachable = false;
+        final was = {for (final f in r.songs) f.id: _info[f.id]};
+        for (final f in r.songs) {
+          _info[f.id] = f;
+        }
+        for (final f in r.songs) {
+          final before = was[f.id];
+          final cant = f.instant == InstantState.failed && _notAtOnce.add(f.id);
+          final after = f.instant == InstantState.playing && _notAtOnce.remove(f.id);
+          if (before == null || before.status != f.status || before.songId != f.songId || before.instant != f.instant) {
+            onChange?.call(f);
+          }
+          if (cant) onCantPlayAtOnce?.call(f.id);
+          if (after) onPlaysNow?.call(f.id);
+        }
       }
     } catch (e) {
       _failures++;
