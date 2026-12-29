@@ -401,4 +401,44 @@ void main() {
       await asleep(a);
     });
   });
+
+  // (2-second songs: a play counts after half of one)
+  group('plays are counted', () {
+    Future<_App> start() {
+      audio.songLength = sec(2);
+      return _App.start(audio, settings: {'scrobble': true});
+    }
+
+    /// The playing song is heard for over a second (of the real clock, which the listening time is taken from).
+    Future<void> hear(_App a) async {
+      await a.wait(0.2);
+      await Future<void>.delayed(sec(1.1));
+      await a.wait(0.2);
+    }
+
+    test('each time round with Repeat one', () async {
+      final a = await start();
+      await a.play(songs(2, secs: 2));
+      await a.now(() => a.player.setRepeatMode(AudioServiceRepeatMode.one));
+      for (var n = 1; n <= 3; n++) {
+        await hear(a);
+        expect(a.plays, n);
+        await hear(a);
+        expect(a.plays, n, reason: 'once each time');
+        await a.again();
+      }
+      expect(jsonDecode(prefs.getString('skipStats')!), containsPair('s1', isNotNull));
+      await a.close();
+    });
+
+    test('when you play the same song again from its list', () async {
+      final a = await start();
+      await a.play(songs(2, secs: 2));
+      await hear(a);
+      await a.play(songs(2, secs: 2));
+      await hear(a);
+      expect(a.plays, 2);
+      await a.close();
+    });
+  });
 }

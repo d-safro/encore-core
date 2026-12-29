@@ -1225,6 +1225,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       ..clear()
       ..addAll(list);
     await player.setShuffleModeEnabled(false);
+    if (list[start].id == _lastSongId) _lastSongId = null; // played again: a new play
     final ok = await _load(list, index.clamp(0, list.length - 1));
     _broadcastQueue();
     _rebroadcast();
@@ -2429,9 +2430,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _fetchArt(s);
     _applyReplayGain();
     if (_cast != null) _castCurrent();
-    _listened = Duration.zero;
-    _lastTick = null;
-    _submitted = null;
+    _newPlay();
     _keepGoing();
     _smartFill();
     _scheduleSave();
@@ -2447,7 +2446,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (from == null || to == null || to >= _songs.length || _songs[to].id != _lastSongId) return;
     final again = to == from ? player.loopMode != LoopMode.off : to == from + 1 && _songs[from].id == _songs[to].id;
     if (!again || d.event.updatePosition > const Duration(seconds: 1)) return;
+    _newPlay();
     if (_extras.sleepAfterTrack) _sleepAtStart();
+  }
+
+  /// A song starts (the same one again too): how long it's heard, and what's been said about it, begins anew.
+  void _newPlay() {
+    _listened = Duration.zero;
+    _lastTick = null;
+    _submitted = null;
+    _scrobbledNow = null;
+    _playCounted = null;
   }
 
   /// "End of this song", and the next one (or the same one again) has just started: stop there.
@@ -2740,6 +2749,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _songs
       ..clear()
       ..addAll(songs);
+    if (songs[idx].id == _lastSongId) _lastSongId = null; // played again: a new play
     await _load(songs, idx, position: Duration(milliseconds: pos));
     _broadcastQueue();
     return true;
