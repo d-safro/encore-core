@@ -1318,7 +1318,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     _inFlight[_recording(q.song)]?.removeWhere((s) => s.id == id);
     state = state.copy(files: {...state.files, id: path}, progress: {...state.progress}..remove(id));
     await kept;
-    if (before != null && before != path && !state.files.containsValue(before)) {
+    if (before != null && before != path && !state.files.containsValue(before) && !await _sharedFile(before)) {
       await prefs.setStringList('deleteLater', [...?prefs.getStringList('deleteLater'), before]);
     }
     for (final twin in _waiting.remove(id) ?? const <Song>[]) {
