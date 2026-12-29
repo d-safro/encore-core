@@ -4,7 +4,7 @@ import 'dart:convert';
 
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
-import 'package:encore_core/data/library.dart' show heartsProvider;
+import 'package:encore_core/data/library.dart' show DownloadsNotifier, DownloadsState, heartsProvider;
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/ui/screens/podcasts.dart' show PodcastScreen;
@@ -103,6 +103,15 @@ Future<void> _choose(WidgetTester t, String song, String item) async {
   await t.ensureVisible(find.text(item));
   await settle(t);
   await t.tap(find.text(item));
+}
+
+/// Two albums and a playlist kept downloaded, with a song on its way.
+class _Coming extends DownloadsNotifier {
+  @override
+  DownloadsState build() =>
+      const DownloadsState(pins: {'album:al1', 'album:al2', 'playlist:pl1'}, progress: {'s9-9': 0});
+  void step(double v) => state = state.copy(progress: {'s9-9': v});
+  void arrived(String id) => state = state.copy(files: {...state.files, id: '/$id'});
 }
 
 String _title(String id) => FakePlaylists.song(id)['title'] as String;
@@ -294,5 +303,24 @@ void main() {
     await t.tap(find.text('Go to show'));
     await settle(t);
     expect(find.byType(PodcastScreen), findsOneWidget);
+  });
+
+  testWidgets('Downloads asks the server nothing while songs come in', (t) async {
+    if (!asPhone) return;
+    final server = _Server();
+    final downloads = _Coming();
+    await pumpPhone(t, '/downloads', client: server.client, downloads: () => downloads);
+    expect(find.text('0 of 9 songs downloaded'), findsOneWidget);
+    expect(server.asked, containsAll(['getAlbum al1', 'getAlbum al2', 'getPlaylist pl1']));
+    server.asked.clear();
+    for (var i = 1; i <= 5; i++) {
+      downloads.step(i / 10);
+      await t.pump(const Duration(milliseconds: 400));
+    }
+    expect(server.asked, isEmpty);
+    downloads.arrived('s1-0');
+    await settle(t);
+    expect(find.text('1 of 9 songs downloaded'), findsOneWidget);
+    expect(server.asked, isEmpty);
   });
 }
