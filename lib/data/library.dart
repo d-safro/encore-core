@@ -1088,8 +1088,10 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       if (e.permanent) {
         await _drop(q); // the song is gone from the server
       } else {
-        _later(q);
+        _later(q, login: e.status == HttpStatus.unauthorized);
       }
+    } on SubsonicException catch (e) {
+      if (!gone()) _later(q, login: e.code != 0);
     } catch (_) {
       if (!gone()) _later(q); // no signal, the server went away...: kept, and tried again
     } finally {
@@ -1103,9 +1105,17 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   }
 
   /// Try this song again later: 15 s, 30 s, 1 min ... at most every 10 min (sooner when the app comes back).
-  void _later(_Queued q) {
+  /// [login]: the server refuses the login. Then every song waits, and longer: servers count wrong passwords, and
+  /// stop answering the right one too.
+  void _later(_Queued q, {bool login = false}) {
     q.tries++;
     q.waitUntil = DateTime.now().add(Duration(seconds: (15 << (q.tries - 1).clamp(0, 6)).clamp(15, 600)));
+    if (!login) return;
+    final until = DateTime.now().add(const Duration(minutes: 5));
+    for (final x in _queue.values) {
+      x.waitUntil = until;
+    }
+    ref.read(serverReachableProvider.notifier).check(); // a changed password: it stops the queue, and asks for the new one
   }
 
   void _progress(String id, int got, int? total) {
@@ -1121,9 +1131,14 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final id = q.song.id;
     if (!await _isAudio(path)) {
       // The server answered with an error instead of the song; don't keep it as a download.
+      SubsonicException? e;
       try {
-        await File(path).delete();
+        final f = File(path);
+        if (await f.length() < 64 * 1024) e = errorInAnswer(utf8.decode(await f.readAsBytes(), allowMalformed: true));
+        await f.delete();
       } catch (_) {}
+      // the server's own trouble (0) or the login (40 to 44), not the song's: it's asked for again later
+      if (e != null && (e.code == 0 || e.code >= 40 && e.code < 50)) throw e;
       await _drop(q);
       return;
     }
@@ -1140,7 +1155,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     saveLyrics();
   }
 
-  /// Gives up on a song (gone from the server, or it sent something that isn't audio).
+  /// Gives up on a song (gone from the server, or it sent something that isn't audio, nor an error to wait out).
   Future<void> _drop(_Queued q) async {
     final id = q.song.id;
     _queue.remove(id);

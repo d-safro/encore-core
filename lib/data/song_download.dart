@@ -3,11 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 /// The server answered with something other than the song (404, 500, ...). [permanent]: trying again
-/// won't help (the song is gone, or the request is refused).
+/// won't help (the song is gone, or the request is refused). Not a login that's refused (401): that can be put right.
 class DownloadFailed implements Exception {
   DownloadFailed(this.status);
   final int status;
-  bool get permanent => status == 400 || status == 401 || status == 403 || status == 404 || status == 410;
+  bool get permanent => status == 400 || status == 403 || status == 404 || status == 410;
   @override
   String toString() => 'DownloadFailed($status)';
 }

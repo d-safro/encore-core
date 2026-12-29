@@ -105,4 +105,42 @@ void main() {
     expect(await libraryDb.downloads(), isEmpty);
     expect(Directory('${rig.tmp.path}/music/a').listSync(), isEmpty);
   });
+
+  for (final (what, code, message) in [
+    ('the login', 40, 'Wrong username or password'),
+    ('the login for a while', 40, 'Too many wrong passwords. Try again in a few minutes.'),
+    ('with a database error', 0, 'Server error (database)'),
+  ]) {
+    test('songs waiting to download are kept when the server refuses $what', () async {
+      var refuses = true;
+      rig.answer = (r) {
+        if (!refuses) return DownloadRig.song(r);
+        r.response.write(
+          '{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":$code,"message":"$message"}}}',
+        );
+        r.response.close();
+      };
+      final c = await rig.app();
+      final n = c.read(downloadsProvider.notifier);
+      await n.download(DownloadRig.songs(12), manual: true);
+      expect(await until(() => rig.asked.length >= 3), isTrue);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(n.queued, 12);
+      if (code == 40) expect(rig.asked, hasLength(3)); // the rest wait: servers count wrong passwords
+      refuses = false;
+      await c.read(serverReachableProvider.notifier).check(); // the login is right again
+      n.resume();
+      expect(await until(() => c.read(downloadsProvider).files.length == 12), isTrue);
+    });
+  }
+
+  test("a song that's gone from the server is still given up on", () async {
+    rig.answer = (r) {
+      r.response.write('{"subsonic-response":{"status":"failed","error":{"code":70,"message":"File not found"}}}');
+      r.response.close();
+    };
+    final n = (await rig.app()).read(downloadsProvider.notifier);
+    await n.download(DownloadRig.songs(2));
+    expect(await until(() => n.queued == 0), isTrue);
+  });
 }

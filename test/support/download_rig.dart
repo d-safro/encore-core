@@ -29,9 +29,13 @@ class DownloadRig {
   final net = StreamController<List<ConnectivityResult>>.broadcast();
   void Function(HttpRequest r) answer = song;
 
-  /// Sends a song: [size] bytes of [byte].
+  /// Sends a song: [size] bytes of [byte] (or says it's there).
   static void song(HttpRequest r, {int size = 600 * 1024, int byte = 1}) {
-    r.response.add(List.filled(size, byte));
+    if (r.uri.path.contains('ping')) {
+      r.response.write('{"subsonic-response":{"status":"ok","version":"1.16.1"}}');
+    } else {
+      r.response.add(List.filled(size, byte));
+    }
     r.response.close().ignore();
   }
 
