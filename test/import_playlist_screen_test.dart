@@ -168,4 +168,49 @@ void main() {
     await _wait(t);
     expect(store.lists.values.single.songs, ['s1', 's2', 's3', 's4', 's5', 's6']);
   });
+
+  testWidgets('making stops half way: the next try makes only the others', (t) async {
+    await _open(t, 'Playlist1.json', jsonEncode({
+      'playlists': [
+        for (var i = 1; i <= 3; i++)
+          {'name': 'List $i', 'items': [{'track': {'trackName': 'Song $i', 'artistName': 'Band'}}]},
+      ],
+    }));
+    for (var i = 1; i <= 3; i++) {
+      await t.tap(find.text('List $i').first);
+    }
+    await t.pump();
+    await t.tap(find.text('Find them on my server'));
+    await _wait(t);
+    broken = (m, name) => m == 'createPlaylist' && name == 'List 2';
+    await t.tap(find.text('Make the playlists'));
+    await _wait(t);
+    expect(store.writes, ['create List 1']);
+    expect(find.text('Made'), findsOneWidget);
+    broken = (_, _) => false;
+    await _wait(t, 6);
+    await t.tap(find.text('Make the playlists'));
+    await _wait(t);
+    expect(store.writes, ['create List 1', 'create List 2', 'create List 3']);
+    expect(find.text('Library'), findsOneWidget, reason: 'done: back where you were');
+  });
+
+  testWidgets('hundreds of songs to get are asked for a part at a time, and a try again goes on from there', (t) async {
+    await _open(t, 'Big.csv', '${_csv('Song', 2)}${[for (var i = 1; i <= 100; i++) 'New $i,Band'].join('\n')}');
+    await t.tap(find.text('Find them on my server'));
+    await _wait(t, 15);
+    expect(find.text('2 in your library · 100 to get · 0 not found'), findsOneWidget);
+    // the second part gets no answer
+    broken = (m, last) => m == 'updatePlaylist' && last == 'dz-t-80';
+    await t.tap(find.text('Make the playlists'));
+    await _wait(t);
+    broken = (_, _) => false;
+    await _wait(t, 6);
+    await t.tap(find.text('Make the playlists'));
+    await _wait(t);
+    final p = store.lists.values.single;
+    expect(p.songs, ['s1', 's2']);
+    expect(p.pending, [for (var i = 1; i <= 100; i++) 'dz-t-$i']);
+    expect(store.writes.where((w) => w.startsWith('request')), hasLength(100));
+  });
 }

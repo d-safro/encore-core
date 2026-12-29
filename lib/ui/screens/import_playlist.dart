@@ -33,12 +33,17 @@ class _Matched {
       if (answers.containsKey(i)) (e, answers[i]),
   ];
   int get left => list.entries.length - answers.length; // not looked up yet
-  bool chosen = true;
+  bool chosen = true, made = false;
+  String? id; // on the server already, while [toAdd] still has to join it
+  List<String> toAdd = const [];
   late final name = TextEditingController(text: list.name);
   int get have => songs.where((x) => x.$2 != null && !x.$2!.isLookup).length;
   int get toGet => songs.where((x) => x.$2 != null && x.$2!.isLookup).length;
   List<ImportEntry> get missing => [for (final (e, s) in songs) if (s == null) e];
 }
+
+/// How many songs you don't have are asked for in one call.
+const _getAtOnce = 40;
 
 class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
   List<_Matched> _lists = const [];
@@ -110,26 +115,43 @@ class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
   Future<void> _make() async {
     final c = ref.read(clientProvider);
     if (c == null) return;
+    final container = ProviderScope.containerOf(context); // (you may have left the page by the end)
     setState(() => _making = true);
-    var made = 0;
     try {
-      for (final l in _lists.where((l) => l.chosen && l.songs.isNotEmpty)) {
-        final ids = <String>[
-          for (final (_, s) in l.songs)
-            if (s != null && (!s.isLookup || _getMissing)) s.id,
-        ];
-        if (ids.isEmpty) continue;
-        await c.createPlaylist(l.name.text.trim().isEmpty ? l.list.name : l.name.text.trim(), ids);
-        made++;
+      for (final l in _lists.where((l) => l.chosen && l.songs.isNotEmpty).toList()) {
+        if (l.id == null) {
+          final ids = <String>[
+            for (final (_, s) in l.songs)
+              if (s != null && (!s.isLookup || _getMissing)) s.id,
+          ];
+          if (ids.isEmpty) continue;
+          // the server looks each song to get up before it answers: many go a part at a time, so it's never too long
+          final toGet = [for (final (_, s) in l.songs) if (s != null && s.isLookup && _getMissing) s.id];
+          l.toAdd = toGet.length > _getAtOnce ? toGet : const [];
+          final p = await c.createPlaylist(
+            l.name.text.trim().isEmpty ? l.list.name : l.name.text.trim(),
+            l.toAdd.isEmpty ? ids : ids.where((id) => !toGet.contains(id)).toList(),
+          );
+          l.id = p.id;
+        }
+        while (l.toAdd.isNotEmpty) {
+          await c.updatePlaylist(l.id!, add: l.toAdd.take(_getAtOnce).toList());
+          l.toAdd = l.toAdd.skip(_getAtOnce).toList();
+        }
+        l
+          ..made = true
+          ..chosen = false // should another one fail, trying again makes only that one
+          ..id = null;
       }
-      ref.invalidate(playlistsProvider);
+      final made = _lists.where((l) => l.made).length;
       if (mounted) {
         toast(context, made == 1 ? 'Playlist made' : '$made playlists made');
         context.pop();
       }
     } catch (e) {
-      if (mounted) toast(context, 'Couldn\'t make it: $e');
+      if (mounted) toast(context, 'Couldn\'t make it: ${friendlyError(e)}');
     } finally {
+      container.invalidate(playlistsProvider);
       if (mounted) setState(() => _making = false);
     }
   }
@@ -170,7 +192,9 @@ class _ImportPlaylistScreenState extends ConsumerState<ImportPlaylistScreen> {
               value: l.chosen,
               onChanged: _matching || _making ? null : (v) => setState(() => l.chosen = v ?? false),
               title: Text(l.list.name),
-              subtitle: Text(l.songs.isEmpty
+              subtitle: Text(l.made && !l.chosen
+                  ? 'Made'
+                  : l.songs.isEmpty
                   ? nSongs(l.list.entries.length)
                   : '${l.have} in your library · ${l.toGet} to get · ${l.missing.length} not found'
                       '${l.left == 0 ? '' : ' · ${l.left} not looked up yet'}'),
