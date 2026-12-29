@@ -42,6 +42,9 @@ int _serverNow() => DateTime.now().millisecondsSinceEpoch + _ahead;
 class _Server {
   /// A server from before listening along: no `listen` in its answers, no jamTime.
   bool old = false;
+
+  /// It doesn't answer (it's restarting).
+  bool down = false;
   List<Map<String, dynamic>> people = [];
   int peopleRev = 0;
 
@@ -68,6 +71,7 @@ class _Server {
   late final client = MockClient((req) async {
     final name = req.url.pathSegments.last.replaceAll('.view', '');
     final q = {...req.url.queryParameters, if (req.method == 'POST') ...req.bodyFields};
+    if (down) throw http.ClientException('Connection refused');
     calls.add((name, q));
     switch (name) {
       case 'jamStart':
@@ -82,6 +86,7 @@ class _Server {
         final rev = peopleRev;
         for (var i = 0; i < 40 && rev == peopleRev && '${q['people'] ?? peopleRev}' == '$peopleRev'; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (down) throw http.ClientException('Connection closed');
         }
         return _ok({'guests': people.length, 'commands': [], if (!old) 'people': people, if (!old) 'peopleRev': peopleRev});
     }
@@ -338,6 +343,21 @@ void main() {
       expect(server.heads.last['playing'], isFalse, reason: 'not moving while it waits for data');
       await a.now(() => audio.main.buffering(false));
       await a.wait(0.2);
+      expect(server.heads.last['playing'], isTrue);
+      await a.close();
+    });
+
+    test('a server that restarted is told what plays as soon as it answers', () async {
+      final a = await _App.start(audio, server);
+      await a.play();
+      await a.now(() => a.jam.start());
+      await a.wait(16);
+      server.down = true;
+      await a.wait(5);
+      server.down = false;
+      final n = server.states.length;
+      await a.wait(5); // (nothing changes here meanwhile, and the next one was due only 30 s after the start)
+      expect(server.states.length, greaterThan(n));
       expect(server.heads.last['playing'], isTrue);
       await a.close();
     });

@@ -105,7 +105,10 @@ class JamNotifier extends Notifier<JamState> {
     _liveSubs.clear();
     if (live == null) return;
     _liveSubs
-      ..add(live.events.where((e) => e.type == 'jam' || e.type == 'resync').listen((_) => _wake.wake()))
+      ..add(live.events.where((e) => e.type == 'jam' || e.type == 'resync').listen((e) {
+        _wake.wake();
+        if (e.type == 'resync' && _token != null) _pushSoon(); // (as after a failed poll)
+      }))
       ..add(live.healthChanges.listen((_) => _wake.wake()));
     _wake.wake();
   }
@@ -417,7 +420,11 @@ class JamNotifier extends Notifier<JamState> {
       } catch (_) {
         failures++;
       }
-      if (failures > 0) await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+      if (failures > 0) {
+        await Future.delayed(Duration(seconds: min(30, 2 * failures)));
+        // a server that restarted knows of the Ensemble but not what's playing: it's told as soon as it answers
+        if (run == _run) _pushSoon();
+      }
     }
   }
 
