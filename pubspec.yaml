@@ -71,6 +71,7 @@ dev_dependencies:
   fake_async: any   # the version flutter_test pins
   file: any   # the version flutter_cache_manager pins (its File type, in a fake picture cache)
   just_audio_platform_interface: any   # the version just_audio pins (a pretend player, test/fake_audio.dart)
+  just_audio_web: any   # the version just_audio pins (the browser's player, test/web)
   flutter_test:
     sdk: flutter
 

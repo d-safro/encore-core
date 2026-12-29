@@ -876,7 +876,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       for (var i = 0; i < _songs.length; i++) {
         if (_songs[i].id != id) continue;
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(_songs[i]));
+        await _put(i, [_source(_songs[i])]);
         if (i == cur) {
           here = true;
           await player.seek(Duration.zero, index: i);
@@ -943,7 +943,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           continue;
         }
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(real));
+        await _put(i, [_source(real)]);
         if (i == cur) {
           here = true;
           await player.seek(Duration.zero, index: i);
@@ -1088,6 +1088,14 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       c.streamUrl(s.id, format: fmt, maxBitRate: fmt == 'raw' ? null : rate),
       tag: item,
     );
+  }
+
+  /// Puts songs into the player's queue at [at] (null: at its end). In a browser that makes the player forget where a
+  /// paused song was, and Play would start it from 0:00 (just_audio_web): it's told again.
+  Future<void> _put(int? at, List<AudioSource> sources) async {
+    final paused = isWeb && !player.playing && player.processingState != ProcessingState.idle ? player.position : null;
+    await (at == null ? player.addAudioSources(sources) : player.insertAudioSources(at, sources));
+    if (paused != null) await player.seek(paused);
   }
 
   /// The lock screen's, notification's and widget's picture: always one on the phone (it shows with no
@@ -1401,7 +1409,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _addToOriginal(at, add);
     _songs.insertAll(at, add);
     if (held) return _heldChanged(); // after the held song: its place stays
-    await player.insertAudioSources(at, add.map(_source).toList());
+    await _put(at, add.map(_source).toList());
     _broadcastQueue();
     _scheduleSave();
   }
@@ -1565,7 +1573,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (!files.containsKey(s.id) || _onPhone.contains(s.id) || (i == cur && !includeCurrent)) continue;
         final wasPlaying = i == cur && player.playing;
         await player.removeAudioSourceAt(i);
-        await player.insertAudioSource(i, _source(s));
+        await _put(i, [_source(s)]);
         if (i == cur) {
           if (_fadeFrom != null) _cancelFade(); // started again in the middle of its blend: it plays on by itself
           await player.seek(Duration.zero, index: i);
@@ -1605,7 +1613,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (_onPhone.contains(s.id)) continue; // plays from the phone either way
         final wasPlaying = i == cur && player.playing;
         await player.removeAudioSourceAt(i).timeout(limit);
-        await player.insertAudioSource(i, _source(s)).timeout(limit);
+        await _put(i, [_source(s)]).timeout(limit);
         if (i == cur) await player.seek(pos, index: i).timeout(limit);
         if (wasPlaying) player.play();
       }
@@ -1869,7 +1877,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final ended = player.processingState == ProcessingState.completed && player.currentIndex == _songs.length - 1;
       final next = _songs.length;
       _songs.addAll(add);
-      await player.addAudioSources(add.map(_source).toList());
+      await _put(null, add.map(_source).toList());
       _broadcastQueue();
       _scheduleSave();
       if (ended && !_extras.sleepAfterTrack && !_asleep) {
@@ -2209,8 +2217,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       if (i + 1 < _songs.length) await player.removeAudioSourceRange(i + 1, _songs.length);
       if (i > 0) await player.removeAudioSourceRange(0, i);
-      if (before.isNotEmpty) await player.insertAudioSources(0, before.map(_source).toList());
-      if (after.isNotEmpty) await player.addAudioSources(after.map(_source).toList());
+      if (before.isNotEmpty) await _put(0, before.map(_source).toList());
+      if (after.isNotEmpty) await _put(null, after.map(_source).toList());
       _songs
         ..clear()
         ..addAll(before.map(_hearted))
@@ -2305,7 +2313,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           _songs.insert(pos, _hearted(p));
           _suggested.add(p.id);
           _usedPicks.add(p.id);
-          await player.insertAudioSource(pos, _source(p));
+          await _put(pos, [_source(p)]);
           pos++;
         }
       }
