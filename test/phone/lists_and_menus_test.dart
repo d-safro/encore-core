@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
+import 'package:encore_core/data/library.dart' show heartsProvider;
 import 'package:encore_core/data/subsonic.dart';
 import 'package:encore_core/ui/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,7 @@ class _Server {
   final ratings = <String, int>{};
   final asked = <String>[];
   Duration writes = Duration.zero; // how long a heart takes
+  bool failing = false; // hearts aren't taken
 
   Object? _dressed(Object? v) => switch (v) {
     Map() when v['title'] != null && '${v['id']}'.startsWith('s') => {
@@ -43,6 +45,7 @@ class _Server {
       switch (m) {
         case 'star' || 'unstar':
           await Future<void>.delayed(writes);
+          if (failing) return http.Response('no', 500);
           m == 'star' ? hearts.add(q['id']!) : hearts.remove(q['id']);
           body = const {};
         case 'setRating':
@@ -190,5 +193,38 @@ void main() {
     await settle(t);
     expect(find.text('Undo'), findsNothing);
     expect(playlistStore!.lists['pl1']!.songs, ['s0-0', 's1-1']);
+  });
+
+  testWidgets('a heart is kept when the page is left before the server has answered', (t) async {
+    if (!asPhone) return;
+    final server = _Server()..hearts.add('s2-0');
+    final router = await pumpPhone(t, '/liked', client: server.client);
+    router.push('/album/al1');
+    await settle(t);
+    server.writes = const Duration(milliseconds: 1500);
+    await _choose(t, _title('s1-1'), 'Like');
+    await t.pump(const Duration(milliseconds: 400));
+    router.pop();
+    await settle(t);
+    await t.pump(const Duration(seconds: 2));
+    await settle(t);
+    expect(server.hearts, contains('s1-1'));
+    expect(_box(t).read(heartsProvider)['s1-1'], true);
+    expect(find.widgetWithText(SongTile, _title('s1-1')), findsOneWidget, reason: 'it joins Liked songs');
+  });
+
+  testWidgets('a heart that could not be saved says so, on whatever page you are by then', (t) async {
+    if (!asPhone) return;
+    final server = _Server()..failing = true;
+    final router = await pumpPhone(t, '/liked', client: server.client);
+    router.push('/album/al1');
+    await settle(t);
+    server.writes = const Duration(milliseconds: 1500);
+    await _choose(t, _title('s1-1'), 'Like');
+    await t.pump(const Duration(milliseconds: 400));
+    router.pop();
+    await settle(t);
+    await t.pump(const Duration(seconds: 1));
+    expect(find.textContaining("Couldn't update"), findsOneWidget);
   });
 }

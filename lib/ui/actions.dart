@@ -29,10 +29,21 @@ import 'sheets.dart';
 
 void toast(BuildContext context, String text) {
   if (!context.mounted) return; // the screen was closed while waiting
-  ScaffoldMessenger.of(context)
+  _say(ScaffoldMessenger.of(context), text);
+}
+
+/// [toast] for a place that may be gone by the time it shows (you went back before the server answered).
+void _say(ScaffoldMessengerState messenger, String text) {
+  if (!messenger.mounted) return;
+  messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
 }
+
+/// What still works when the row or page something was started from is gone before the server has answered (its `ref`
+/// doesn't): taken before the wait.
+(ProviderContainer, ScaffoldMessengerState) _stays(BuildContext context) =>
+    (ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.of(context));
 
 /// Make a song.link-style page for something and open Android's share sheet with it.
 Future<void> shareLink(BuildContext context, String label, Future<String?> Function() make) async {
@@ -59,55 +70,58 @@ Future<void> shareLink(BuildContext context, String label, Future<String?> Funct
 
 /// Heart / unheart a song. On a song you don't have yet (⬇), the heart asks the server to download it.
 Future<Song> toggleStarSong(BuildContext context, WidgetRef ref, Song s) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return s;
   if (isLocalFileId(s.id)) {
-    toast(context, 'A file on this device can\'t be liked on your server');
+    _say(messenger, 'A file on this device can\'t be liked on your server');
     return s;
   }
-  final next = !(ref.read(heartsProvider)[s.id] ?? s.starred);
+  final next = !(box.read(heartsProvider)[s.id] ?? s.starred);
   try {
     next ? await c.star(id: s.id) : await c.unstar(id: s.id);
-    ref.read(heartsProvider.notifier).set(s.id, next);
+    box.read(heartsProvider.notifier).set(s.id, next);
     // a hearted song is in your library (an account with its own library)
-    if (next && !s.isLookup && !(ref.read(libraryMarksProvider)[s.id] ?? s.inLibrary)) {
-      ref.read(libraryMarksProvider.notifier).set([s.id], true);
-      ref.invalidate(myLibraryProvider);
+    if (next && !s.isLookup && !(box.read(libraryMarksProvider)[s.id] ?? s.inLibrary)) {
+      box.read(libraryMarksProvider.notifier).set([s.id], true);
+      box.invalidate(myLibraryProvider);
     }
     final updated = s.copyWith(starred: next);
     audioHandler.updateSong(updated);
-    ref.read(dbProvider).updateSong(updated);
-    ref.invalidate(starredProvider);
+    box.read(dbProvider).updateSong(updated);
+    box.invalidate(starredProvider);
     if (s.isLookup && next) {
-      toast(context, 'Keeping "${s.title}": your server downloads it to your library');
+      _say(messenger, 'Keeping "${s.title}": your server downloads it to your library');
     } else if (next && audioHandler.isOnTrial(s.id)) {
       audioHandler.kept(s.id);
-      toast(context, 'Kept "${s.title}" in your library for good');
+      _say(messenger, 'Kept "${s.title}" in your library for good');
     }
     return updated;
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
     return s;
   }
 }
 
 Future<void> toggleStarAlbum(BuildContext context, WidgetRef ref, Album a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return;
   try {
     a.starred ? await c.unstar(albumId: a.id) : await c.star(albumId: a.id);
-    ref.invalidate(albumProvider(a.id));
-    ref.invalidate(starredProvider);
-    if (a.isLookup && !a.starred) toast(context, 'Downloading "${a.name}" to your library');
+    box.invalidate(albumProvider(a.id));
+    box.invalidate(starredProvider);
+    if (a.isLookup && !a.starred) _say(messenger, 'Downloading "${a.name}" to your library');
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
   }
 }
 
 /// "Get" on an album: your server downloads the songs of it you don't have yet (⬇), to keep. Of an album you have part
 /// of, each missing song is hearted, since a heart on your own album downloads nothing. Never takes a heart off.
 Future<void> getMissingSongs(BuildContext context, WidgetRef ref, Album a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   final ids = [for (final s in a.songs) if (s.isLookup) s.id];
   if (c == null) return;
   try {
@@ -116,28 +130,29 @@ Future<void> getMissingSongs(BuildContext context, WidgetRef ref, Album a) async
     } else {
       await c.starSongs(ids);
       for (final id in ids) {
-        ref.read(heartsProvider.notifier).set(id, true);
+        box.read(heartsProvider.notifier).set(id, true);
       }
       for (final s in audioHandler.songs) {
         if (ids.contains(s.id)) audioHandler.updateSong(s.copyWith(starred: true));
       }
     }
-    ref.invalidate(albumProvider(a.id));
-    ref.invalidate(starredProvider);
-    if (context.mounted) toast(context, 'Downloading ${a.isLookup ? '"${a.name}"' : nSongs(ids.length)} to your library');
+    box.invalidate(albumProvider(a.id));
+    box.invalidate(starredProvider);
+    _say(messenger, 'Downloading ${a.isLookup ? '"${a.name}"' : nSongs(ids.length)} to your library');
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t get ${a.isLookup || ids.length == 1 ? 'it' : 'them'}: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t get ${a.isLookup || ids.length == 1 ? 'it' : 'them'}: ${friendlyError(e)}');
   }
 }
 
 Future<void> toggleStarArtist(BuildContext context, WidgetRef ref, Artist a) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null) return;
   try {
     a.starred ? await c.unstar(artistId: a.id) : await c.star(artistId: a.id);
-    ref.invalidate(artistProvider(a.id));
+    box.invalidate(artistProvider(a.id));
   } catch (e) {
-    toast(context, 'Couldn\'t update: $e');
+    _say(messenger, 'Couldn\'t update: $e');
   }
 }
 
@@ -874,46 +889,47 @@ Future<void> showSongMenu(
 /// Put songs in your library (an account with its own library, or a song fetched for someone else's): [ids] are
 /// songs, or an album's or artist's id for all their songs; [songIds] the songs on screen to mark as yours now.
 Future<void> addToMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null || ids.isEmpty) return;
   try {
     await c.addToLibrary(ids);
-    ref.read(libraryMarksProvider.notifier).set(songIds ?? ids, true);
-    ref.invalidate(myLibraryProvider);
-    if (context.mounted) toast(context, 'Added $what to your library');
+    box.read(libraryMarksProvider.notifier).set(songIds ?? ids, true);
+    box.invalidate(myLibraryProvider);
+    _say(messenger, 'Added $what to your library');
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t add it: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t add it: ${friendlyError(e)}');
   }
 }
 
 /// Take songs out of your library. They stay on the server (and in your playlists); nobody else's library changes.
 Future<void> removeFromMyLibrary(BuildContext context, WidgetRef ref, List<String> ids, String what, {List<String>? songIds}) async {
-  final c = ref.read(clientProvider);
+  final (box, messenger) = _stays(context);
+  final c = box.read(clientProvider);
   if (c == null || ids.isEmpty) return;
   try {
     final (removed, shared) = await c.removeFromLibrary(ids);
-    if (!context.mounted) return;
     if (removed == 0) {
-      toast(context, shared > 0 ? 'It\'s part of the library everyone shares, so it stays in yours' : 'It wasn\'t in your library');
+      _say(messenger, shared > 0 ? 'It\'s part of the library everyone shares, so it stays in yours' : 'It wasn\'t in your library');
       return;
     }
     final marked = songIds ?? ids;
-    ref.read(libraryMarksProvider.notifier).set(marked, false);
+    box.read(libraryMarksProvider.notifier).set(marked, false);
     for (final id in marked) {
-      if (ref.read(heartsProvider)[id] ?? false) ref.read(heartsProvider.notifier).set(id, false); // its heart goes with it
+      if (box.read(heartsProvider)[id] ?? false) box.read(heartsProvider.notifier).set(id, false); // its heart goes with it
     }
     for (final s in audioHandler.songs) {
       if (s.starred && marked.contains(s.id)) audioHandler.updateSong(s); // in the player and the notification too
     }
-    ref.invalidate(myLibraryProvider);
-    ref.invalidate(starredProvider);
-    undoToast(context, 'Took $what out of your library', () async {
+    box.invalidate(myLibraryProvider);
+    box.invalidate(starredProvider);
+    undoSnack(messenger, 'Took $what out of your library', () async {
       await c.addToLibrary(ids);
-      ref.read(libraryMarksProvider.notifier).set(marked, true);
-      ref.invalidate(myLibraryProvider);
+      box.read(libraryMarksProvider.notifier).set(marked, true);
+      box.invalidate(myLibraryProvider);
     });
   } catch (e) {
-    if (context.mounted) toast(context, 'Couldn\'t take it out: ${friendlyError(e)}');
+    _say(messenger, 'Couldn\'t take it out: ${friendlyError(e)}');
   }
 }
 
