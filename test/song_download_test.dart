@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -193,5 +194,22 @@ void main() {
     expect(await f.readAsBytes(), s.body);
     expect(s.asked.last, 'bytes=$kept-');
     await s.stop();
+  });
+
+  test('a server that takes the request and never answers: given up on, and what arrived stays', () async {
+    final silent = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    silent.listen((_) {});
+    final url = Uri.parse('http://127.0.0.1:${silent.port}/rest/stream');
+    await part().writeAsBytes([1, 2, 3]);
+    await expectLater(
+      resumableDownload(http, url, dest(), answer: const Duration(seconds: 1)),
+      throwsA(isA<TimeoutException>()),
+    );
+    var stop = false;
+    final f = resumableDownload(http, url, dest(), cancelled: () => stop);
+    stop = true;
+    await expectLater(f, throwsA(isA<DownloadCancelled>()));
+    expect(await part().length(), 3);
+    await silent.close(force: true);
   });
 }

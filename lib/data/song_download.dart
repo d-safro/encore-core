@@ -27,7 +27,9 @@ class DownloadCancelled implements Exception {
 /// if they ever differ, the file is kept up to where they match and rewritten from there.
 ///
 /// [onProgress] gets (bytes on the phone, total bytes or null when the server doesn't say).
-/// [cancelled] is checked as data arrives; true stops the download (the `.part` stays).
+/// [cancelled] is checked while the server is still thinking and as data arrives; true stops the download (the
+/// `.part` stays). A server that hasn't begun to answer after [answer] won't (its computer went to sleep or lost its
+/// power): that's a network error too. (Long, as some servers convert the song before they send any of it.)
 /// Throws [DownloadFailed], [DownloadCancelled], or a network error; the `.part` stays for next time,
 /// except for a permanent failure.
 Future<File> resumableDownload(
@@ -37,6 +39,7 @@ Future<File> resumableDownload(
   void Function(int got, int? total)? onProgress,
   bool Function()? cancelled,
   Duration idle = const Duration(seconds: 60),
+  Duration answer = const Duration(minutes: 2),
 }) async {
   final part = File('${dest.path}.part');
   await part.parent.create(recursive: true);
@@ -44,7 +47,7 @@ Future<File> resumableDownload(
 
   final req = await http.getUrl(url);
   if (have > 0) req.headers.set(HttpHeaders.rangeHeader, 'bytes=$have-');
-  final res = await req.close();
+  final res = await _answer(req, cancelled, answer);
 
   if (res.statusCode == HttpStatus.requestedRangeNotSatisfiable && have > 0) {
     // asked for bytes past the end: the .part already holds the whole file
@@ -52,7 +55,7 @@ Future<File> resumableDownload(
     await res.drain<void>().catchError((_) {});
     if (total == null || total == have) return _finish(part, dest);
     await part.delete(); // it holds more than the file: start over
-    return resumableDownload(http, url, dest, onProgress: onProgress, cancelled: cancelled, idle: idle);
+    return resumableDownload(http, url, dest, onProgress: onProgress, cancelled: cancelled, idle: idle, answer: answer);
   }
   if (res.statusCode != HttpStatus.ok && res.statusCode != HttpStatus.partialContent) {
     await res.drain<void>().catchError((_) {});
@@ -70,7 +73,7 @@ Future<File> resumableDownload(
       // not the range we asked for: start over cleanly
       await res.drain<void>().catchError((_) {});
       await _delete(part);
-      return resumableDownload(http, url, dest, onProgress: onProgress, cancelled: cancelled, idle: idle);
+      return resumableDownload(http, url, dest, onProgress: onProgress, cancelled: cancelled, idle: idle, answer: answer);
     }
     pos = have;
     total = _rangeTotal(res.headers.value(HttpHeaders.contentRangeHeader));
@@ -117,6 +120,15 @@ Future<File> resumableDownload(
   }
   if (total != null && pos != total) throw const HttpException('Connection closed before the whole file arrived');
   return _finish(part, dest);
+}
+
+Future<HttpClientResponse> _answer(HttpClientRequest req, bool Function()? cancelled, Duration limit) {
+  final since = Stopwatch()..start();
+  final look = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    if (cancelled?.call() ?? false) return req.abort(DownloadCancelled());
+    if (since.elapsed >= limit) req.abort(TimeoutException('No answer from the server', limit));
+  });
+  return req.close().whenComplete(look.cancel);
 }
 
 Future<File> _finish(File part, File dest) async {

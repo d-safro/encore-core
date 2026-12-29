@@ -67,4 +67,23 @@ void main() {
     expect(c.read(downloadsProvider).files, {'s1': has.path});
     expect((has.existsSync(), old.existsSync()), (true, false));
   });
+
+  test("a song asked for and never answered doesn't hold up the rest for good", () async {
+    var held = 0;
+    rig.answer = (r) {
+      if (held < 3) {
+        held++; // the server's computer went away: the connection stays, nothing comes
+        return;
+      }
+      DownloadRig.song(r);
+    };
+    final c = await rig.app();
+    final n = c.read(downloadsProvider.notifier);
+    await n.download(DownloadRig.songs(5));
+    expect(await until(() => held == 3), isTrue);
+    c.read(settingsProvider.notifier).update({'offlineMode': true});
+    await Future<void>.delayed(const Duration(seconds: 1));
+    c.read(settingsProvider.notifier).update({'offlineMode': false});
+    expect(await until(() => c.read(downloadsProvider).files.length == 5), isTrue);
+  });
 }
