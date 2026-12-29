@@ -113,7 +113,8 @@ final serverKindProvider = FutureProvider<String>((ref) async {
 final accountsProvider = FutureProvider<List<AccountEntry>>((ref) async {
   final cur = ref.watch(accountProvider).value;
   ref.watch(serverKindProvider); // a card that learned its server's kind
-  final me = ref.watch(meProvider).value;
+  final asked = ref.watch(meProvider);
+  final me = asked.isLoading ? null : asked.value; // (while it's asked for another account, it's still the last one's)
   final all = await savedAccounts();
   bool isCur(SavedAccount a) => cur != null && a.server == cur.base && a.user == cur.username;
   final current = all.where(isCur).firstOrNull ??

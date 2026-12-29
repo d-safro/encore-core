@@ -129,4 +129,21 @@ void main() {
       c.dispose();
     });
   });
+
+  test("switching to an account whose server doesn't answer doesn't give it the name of the one before", () {
+    fakeAsync((t) {
+      final c = app();
+      c.listen(currentAccountProvider, (_, _) {});
+      t.elapse(const Duration(seconds: 1));
+      expect(c.read(currentAccountProvider)!.name, 'Ann');
+      down.add('friend.test');
+      (c.read(accountProvider.notifier) as _Account).use(_kids);
+      t.elapse(const Duration(seconds: 5));
+      expect(c.read(currentAccountProvider)!.name, 'kids');
+      (c.read(accountProvider.notifier) as _Account).use(_ann);
+      t.elapse(const Duration(seconds: 5));
+      expect([for (final e in c.read(accountsProvider).value!) e.name], ['Ann', 'kids']);
+      c.dispose();
+    });
+  });
 }
