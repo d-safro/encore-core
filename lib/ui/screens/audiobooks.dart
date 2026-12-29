@@ -317,6 +317,7 @@ class _BookPage extends ConsumerWidget {
     final cs = Theme.of(context).colorScheme;
     final dl = ref.watch(bookDownloadsProvider);
     final kept = dl.kept.containsKey(b.id), going = dl.progress[b.id];
+    final waits = going != null && ref.watch(booksWaitForWifiProvider);
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
       children: [
@@ -350,12 +351,14 @@ class _BookPage extends ConsumerWidget {
           const SizedBox.shrink()
         else if (going != null)
           OutlinedButton.icon(
-            icon: SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2, value: going > 0 ? going : null),
-            ),
-            label: Text('Downloading ${(going * 100).round()}% · Stop'),
+            icon: waits
+                ? const Icon(Icons.wifi_rounded)
+                : SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, value: going > 0 ? going : null),
+                  ),
+            label: Text(waits ? 'Waiting for Wi-Fi · Stop' : 'Downloading ${(going * 100).round()}% · Stop'),
             onPressed: () => ref.read(bookDownloadsProvider.notifier).cancel(b.id),
           )
         else if (kept)

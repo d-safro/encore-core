@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/book_downloads.dart';
+import 'package:encore_core/data/library.dart' show connectivityProvider;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -11,6 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// The app, on Wi-Fi.
+ProviderContainer app() => ProviderContainer(overrides: [connectivityProvider.overrideWith((ref) => Stream.value([ConnectivityResult.wifi]))]);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,7 +61,7 @@ void main() {
 
   test('downloads every file, then plays from the phone', () async {
     const a = AbsAccount('http://abs', 'tok');
-    final c = ProviderContainer();
+    final c = app();
     addTearDown(c.dispose);
     // the play session's addresses point at the little file server
     final abs = mockAbs();
@@ -68,7 +74,7 @@ void main() {
     expect(kept.book.chapters.single.title, 'One');
     expect(c.read(bookDownloadsProvider).progress, isEmpty);
     // kept across restarts
-    final again = ProviderContainer();
+    final again = app();
     addTearDown(again.dispose);
     expect(again.read(bookDownloadsProvider).kept['b1']!.tracks[0].start, 0);
     // offline (no account): plays the files on the phone
@@ -84,7 +90,7 @@ void main() {
   });
 
   test('a stopped download keeps nothing', () async {
-    final c = ProviderContainer();
+    final c = app();
     addTearDown(c.dispose);
     final n = c.read(bookDownloadsProvider.notifier);
     final abs = mockAbs();
@@ -122,7 +128,7 @@ void main() {
       req.response.add(List.filled(size - from, i));
       await req.response.close();
     });
-    final c = ProviderContainer();
+    final c = app();
     addTearDown(c.dispose);
     final n = c.read(bookDownloadsProvider.notifier);
     final abs = mockAbs();
@@ -141,8 +147,68 @@ void main() {
     }
   });
 
+  test('on mobile data a book waits for Wi-Fi, and carries on there where it was', () async {
+    const size = 400000;
+    final asked = <String?>[];
+    final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => s.close(force: true));
+    s.listen((req) async {
+      final range = req.headers.value('range');
+      asked.add('${req.uri.path} ${range ?? ''}'.trim());
+      final from = int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range ?? '')?.group(1) ?? '0');
+      if (from > 0) {
+        req.response.statusCode = 206;
+        req.response.headers.set('content-range', 'bytes $from-${size - 1}/$size');
+      }
+      req.response.contentLength = size - from;
+      req.response.bufferOutput = false;
+      try {
+        for (var i = from; i < size; i += 20000) {
+          req.response.add(List.filled(size - i < 20000 ? size - i : 20000, 7));
+          await req.response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        await req.response.close();
+      } catch (_) {}
+    });
+    final net = StreamController<List<ConnectivityResult>>();
+    final c = ProviderContainer(overrides: [connectivityProvider.overrideWith((ref) => net.stream)]);
+    addTearDown(c.dispose);
+    final n = c.read(bookDownloadsProvider.notifier);
+    net.add([ConnectivityResult.mobile]);
+    Future<void> download() => n.download(const AbsAccount('http://abs', 'tok'), const Book(id: 'b1', title: 'Dune', duration: 1500),
+        client: _Rewrite(mockAbs(), 'http://127.0.0.1:${s.port}', mockAbs().play));
+    Future<void> settle([int ms = 300]) => Future.delayed(Duration(milliseconds: ms));
+
+    final first = download();
+    await settle();
+    expect(asked, isEmpty);
+    expect(c.read(bookDownloadsProvider).progress, {'b1': 0});
+    n.cancel('b1'); // called off while it waits
+    await first;
+    expect(c.read(bookDownloadsProvider).progress, isEmpty);
+
+    final done = download();
+    await settle();
+    net.add([ConnectivityResult.wifi]);
+    await settle(200);
+    expect(asked, ['/file0']);
+    net.add([ConnectivityResult.mobile]); // out of the house
+    await settle();
+    final had = await File('${tmp.path}/b1/000.mp3.part').length();
+    await settle();
+    expect(await File('${tmp.path}/b1/000.mp3.part').length(), had);
+    expect(asked, hasLength(1));
+    net.add([ConnectivityResult.wifi]);
+    await done;
+    expect(c.read(bookDownloadsProvider).kept, contains('b1'));
+    expect(asked.last, '/file1');
+    expect(await File('${tmp.path}/b1/000.mp3').length(), size);
+    if (had > 65536) expect(asked[1], '/file0 bytes=${had - 65536}-');
+  });
+
   test("downloading a book you're part-way through keeps your place on the server", () async {
-    final c = ProviderContainer();
+    final c = app();
     addTearDown(c.dispose);
     final abs = mockAbs(at: 1234);
     final rw = _Rewrite(abs, 'http://127.0.0.1:${files.port}', abs.play);
@@ -163,7 +229,7 @@ void main() {
     tearDown(() => s.close(force: true));
 
     Future<BookDownloads> download() async {
-      final c = ProviderContainer();
+      final c = app();
       addTearDown(c.dispose);
       final a = AbsAccount(abs.base, 'jwt1', user: 'dl', refresh: 'r1');
       await c.read(bookDownloadsProvider.notifier).download(a, const Book(id: 'b1', title: 'Dune', duration: 1500), client: AbsClient(a, client: abs.client));
