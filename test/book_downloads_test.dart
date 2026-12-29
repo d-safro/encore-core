@@ -97,6 +97,50 @@ void main() {
     expect(c.read(bookDownloadsProvider).failed, isEmpty);
   });
 
+  test('a book that stopped part-way carries on with the file it was at', () async {
+    const size = 200000;
+    final sent = <int, int>{}; // file -> bytes asked for
+    var breaks = true;
+    final s = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => s.close(force: true));
+    s.listen((req) async {
+      final i = int.parse(req.uri.path.substring(5));
+      final from = int.parse(RegExp(r'bytes=(\d+)-').firstMatch(req.headers.value('range') ?? '')?.group(1) ?? '0');
+      sent[i] = (sent[i] ?? 0) + size - from;
+      if (i == 1 && breaks) {
+        req.response.contentLength = size;
+        final socket = await req.response.detachSocket();
+        socket.add(List.filled(100000, i));
+        await socket.flush();
+        return socket.destroy();
+      }
+      if (from > 0) {
+        req.response.statusCode = 206;
+        req.response.headers.set('content-range', 'bytes $from-${size - 1}/$size');
+      }
+      req.response.contentLength = size - from;
+      req.response.add(List.filled(size - from, i));
+      await req.response.close();
+    });
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final n = c.read(bookDownloadsProvider.notifier);
+    final abs = mockAbs();
+    Future<void> download() => n.download(const AbsAccount('http://abs', 'tok'), const Book(id: 'b1', title: 'Dune', duration: 1500),
+        client: _Rewrite(abs, 'http://127.0.0.1:${s.port}', abs.play));
+    await download();
+    expect(c.read(bookDownloadsProvider).failed, contains('b1'));
+    sent.clear();
+    breaks = false;
+    await download();
+    // (the last 64 KB of what's here are asked for again, to compare)
+    expect(sent, {0: 65536, 1: 100000 + 65536});
+    final kept = c.read(bookDownloadsProvider).kept['b1']!;
+    for (final (i, t) in kept.tracks.indexed) {
+      expect(await File(t.url).readAsBytes(), List.filled(size, i));
+    }
+  });
+
   test("downloading a book you're part-way through keeps your place on the server", () async {
     final c = ProviderContainer();
     addTearDown(c.dispose);

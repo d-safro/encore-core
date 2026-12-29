@@ -120,6 +120,9 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
           final part = all == null || all == 0 ? 0.0 : got / all;
           _progress(b.id, total == 0 ? 0 : (done + part * t.duration) / total);
         });
+        // whole since an earlier try: only its end is asked for, to see that it's still the server's file
+        final part = File('${f.path}.part');
+        if (await f.exists() && !await part.exists()) await f.rename(part.path);
         try {
           await get();
         } on DownloadFailed catch (e) {
