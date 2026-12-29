@@ -672,8 +672,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     if (_cast != null) await stopCasting();
     castInfo.value = CastInfo(d.name, connecting: true);
     try {
-      _relay ??= await CastRelay.start();
-      if (_relay == null) throw Exception('connect the $deviceWord to the same network as the speaker');
+      // (this device may have another address than the last time)
+      final here = await CastRelay.addressFor(d.host);
+      if (here == null) throw Exception('connect the $deviceWord to the same network as the speaker');
+      (_relay ??= await CastRelay.start(host: here))?.host = here;
       final RemoteSpeaker s = d.isUpnp ? await UpnpSession.connect(d) : await CastSession.connect(d);
       _cast = s;
       _cancelFade();
