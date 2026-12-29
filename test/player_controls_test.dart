@@ -657,6 +657,21 @@ void main() {
     await a.close();
   });
 
+  for (final secs in [0, 2]) {
+    test('autoplay\'s songs come while the first song is loading${secs > 0 ? ', and it has to be loaded again' : ''}', () async {
+      final a = await _App.start(audio, settings: {'autoplay': true});
+      if (secs > 0) audio.loadsFailAfter = sec(secs); // the first try: then it's asked for as MP3
+      await a.now(() => a.player.playSongs(songs(1)));
+      await a.wait(1);
+      audio.loadsFailAfter = null;
+      await a.wait(10);
+      expect(a.queue.split(' '), hasLength(6));
+      expect(a.sound.songs.join(' '), a.queue, reason: 'the player holds what the queue shows');
+      expect(a.sound.heard, isTrue);
+      await a.close();
+    });
+  }
+
   group('a song in a format this device can\'t play', () {
     test('picked: it plays, converted by the server', () async {
       final a = await _App.start(audio);

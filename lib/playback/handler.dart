@@ -1433,10 +1433,17 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _cancelFade(); // a blend into the old queue's next song can't carry on into this one
     _loading = true;
     final run = ++_loadRun;
+    var ok = false;
     try {
-      return await _loadNow(list, index, position: position, quiet: quiet);
+      return ok = await _loadNow(list, index, position: position, quiet: quiet);
     } finally {
-      if (run == _loadRun) _loading = false;
+      if (run == _loadRun) {
+        _loading = false;
+        if (ok) {
+          _keepGoing(); // (not while it was loading)
+          _smartFill();
+        }
+      }
     }
   }
 
@@ -2031,7 +2038,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// otherwise, when what you chose is about to run out, autoplay lines up a few songs like the last ones.
   Future<void> _keepGoing() async {
     final i = player.currentIndex;
-    if (_autoFilling || i == null || i >= _songs.length || radioStation != null) return;
+    // (nothing is added to a queue the player is being given: it'd hold those songs twice, or not at all)
+    if (_autoFilling || _loading || i == null || i >= _songs.length || radioStation != null) return;
     if (player.loopMode != LoopMode.off) return; // repeating: the queue never runs out
     if (isPodcastId(_songs[i].id)) return;
     final radio = radioSeed;
@@ -2048,7 +2056,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     try {
       final picks = await _nextPicks(radio != null ? 15 : 5, radio: radio);
       // something else started playing meanwhile: these were for the old queue
-      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty) return;
+      if (picks.isEmpty || gen != _queueGen || radioSeed != radio || _songs.isEmpty || _loading) return;
       if (radio == null && !_settings.autoplay) return;
       final have = _songs.map((s) => s.id).toSet();
       final add = picks.where((s) => have.add(s.id)).map(_hearted).toList();
@@ -2453,7 +2461,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Keeps smart-shuffle picks lined up ahead: one after every three songs of the list.
   Future<void> _smartFill() async {
-    if (_shuffleKind != ShuffleKind.smart || _filling || _songs.isEmpty) return;
+    if (_shuffleKind != ShuffleKind.smart || _filling || _loading || _songs.isEmpty) return;
     final c = container.read(clientProvider);
     if (c == null || container.read(offlineProvider)) {
       if (!_smartNoticeShown) {
@@ -2481,7 +2489,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _filling = true;
     try {
       final picks = await _smartPicks(6);
-      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty) return;
+      if (_shuffleKind != ShuffleKind.smart || picks.isEmpty || _loading) return;
       (i, last) = where(); // the queue may have moved on while fetching
       var pos = last + 1;
       {
