@@ -383,7 +383,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           if (artists.isNotEmpty)
             Shelf(
               title: 'Artists',
-              height: 160,
+              height: 102 + underCard(context, 58, names: 0, small: 2),
               children: [
                 for (final a in artists)
                   ArtistCircleCard(

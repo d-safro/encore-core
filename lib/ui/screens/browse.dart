@@ -416,7 +416,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
   List<Widget> _discography(List<Album> own, List<Album> missing, ArtistExtra extra) {
     Shelf shelf(String title, List<Album> l) => Shelf(
       title: title,
-      textHeight: 72,
+      textHeight: underCard(context, 72),
       children: [for (final al in l) AlbumCard(al, showArtist: false, showYear: true)],
     );
     if (extra.albums.isEmpty) {
@@ -651,7 +651,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
               AsyncData(:final value) when value.isNotEmpty => [
                 Shelf(
                   title: 'Sounds like',
-                  height: 160,
+                  height: 102 + underCard(context, 58, names: 0, small: 2),
                   children: [
                     for (final s in value)
                       ArtistCircleCard(
@@ -674,7 +674,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen> with _PollWhileDown
             if ((info.value?.similar ?? const []).isNotEmpty)
               Shelf(
                 title: 'Similar artists',
-                height: 160,
+                height: 102 + underCard(context, 58, names: 0, small: 2),
                 children: [
                   for (final s in info.value!.similar)
                     ArtistCircleCard(

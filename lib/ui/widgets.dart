@@ -996,6 +996,14 @@ SliverGridDelegate coverGrid(BuildContext context) {
       : CoverGrid(maxExtent: look.gridExtent - 16, mainAxisSpacing: 8, crossAxisSpacing: 12, words: words);
 }
 
+/// The room a [Shelf] leaves under its cards' pictures: [least], and with large text what the gap, [names] names and
+/// [small] smaller lines take (a fixed height cut the last of them off).
+double underCard(BuildContext context, double least, {int names = 1, int small = 1}) {
+  final scaler = MediaQuery.textScalerOf(context);
+  final lines = names * scaler.scale(14) * 20 / 14 + small * scaler.scale(12) * 16 / 12;
+  return math.max(least, 8 + lines + 2);
+}
+
 /// See [coverGrid]. Cards at most [maxExtent] wide, each as tall as its width with [words] under it, and never
 /// squatter than 0.74 to 1 (the shape the grids had).
 class CoverGrid extends SliverGridDelegate {
@@ -1109,7 +1117,7 @@ class Shelf extends StatefulWidget {
     required this.children,
     this.onMore,
     this.height,
-    this.textHeight = 58,
+    this.textHeight,
     this.subtitle,
     this.onEnd,
   });
@@ -1119,7 +1127,7 @@ class Shelf extends StatefulWidget {
   final List<Widget> children;
   final VoidCallback? onMore;
   final double? height; // default: fits an album card of the chosen size plus [textHeight] for its lines
-  final double textHeight;
+  final double? textHeight; // default: a name and one smaller line
 
   @override
   State<Shelf> createState() => _ShelfState();
@@ -1222,7 +1230,10 @@ class _ShelfState extends State<Shelf> {
                 )
               : null,
         ),
-        SizedBox(height: widget.height ?? AppLook.of(context).cardWidth + widget.textHeight, child: list),
+        SizedBox(
+          height: widget.height ?? AppLook.of(context).cardWidth + (widget.textHeight ?? underCard(context, 58)),
+          child: list,
+        ),
       ],
     );
   }

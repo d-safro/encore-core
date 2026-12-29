@@ -224,7 +224,7 @@ class _Body extends StatelessWidget {
         if (s.artists.isNotEmpty)
           Shelf(
             title: 'Top artists',
-            height: 172,
+            height: 110 + underCard(context, 62, names: 0, small: 2),
             children: [
               for (final (a, plays, _) in s.artists.take(20))
                 ArtistCircleCard(

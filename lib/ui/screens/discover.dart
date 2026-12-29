@@ -100,7 +100,7 @@ class DiscoverScreen extends ConsumerWidget {
             child: Shelf(
               title: name,
               subtitle: 'Not in your library · $tapWordLower ▶ to preview, $tapWordLower the song to get it',
-              height: 200,
+              height: 140 + underCard(context, 60),
               children: [for (final x in songs) DiscoveryCard(x)],
             ),
           ),

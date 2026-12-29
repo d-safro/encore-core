@@ -1,6 +1,7 @@
 // The phone's lists and the menus of their songs, on a pretend server that keeps hearts and ratings. Run as the
 // phone (see test/support/phone_rig.dart).
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:encore_core/core/settings.dart';
 import 'package:encore_core/data/account.dart' show clientProvider;
@@ -323,4 +324,22 @@ void main() {
     expect(find.text('1 of 9 songs downloaded'), findsOneWidget);
     expect(server.asked, isEmpty);
   });
+
+  for (final path in ['/home', '/artist/ar1', '/stats']) {
+    for (final scale in [1.0, 1.3, 1.5, 1.69, 2.0]) {
+      testWidgets('text at $scale: the last line under the cards of $path is whole', (t) async {
+        await pumpPhone(t, path, size: const Size(412, 8000), textScale: scale);
+        var rows = 0;
+        for (final s in find.byType(Shelf).evaluate()) {
+          final row = find.descendant(of: find.byWidget(s.widget), matching: find.byType(ListView));
+          if (row.evaluate().isEmpty) continue;
+          rows++;
+          final texts = find.descendant(of: row, matching: find.byType(Text)).evaluate();
+          final bottom = [for (final x in texts) t.getRect(find.byWidget(x.widget).first).bottom].reduce(max);
+          expect(bottom, lessThanOrEqualTo(t.getRect(row).bottom), reason: (s.widget as Shelf).title);
+        }
+        expect(rows, greaterThan(0));
+      });
+    }
+  }
 }
