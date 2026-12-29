@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -112,7 +113,8 @@ final serverKindProvider = FutureProvider<String>((ref) async {
 final accountsProvider = FutureProvider<List<AccountEntry>>((ref) async {
   final cur = ref.watch(accountProvider).value;
   ref.watch(serverKindProvider); // a card that learned its server's kind
-  final me = ref.watch(meProvider).value;
+  final asked = ref.watch(meProvider);
+  final me = asked.isLoading ? null : asked.value; // (while it's asked for another account, it's still the last one's)
   final all = await savedAccounts();
   bool isCur(SavedAccount a) => cur != null && a.server == cur.base && a.user == cur.username;
   final current = all.where(isCur).firstOrNull ??
@@ -150,7 +152,12 @@ final currentAccountProvider = Provider<AccountEntry?>((ref) {
 final accountExtensionProvider = FutureProvider<bool>((ref) async {
   final c = ref.watch(clientProvider);
   if (c == null) return false;
-  return c.offers('encore.account');
+  final names = await c.askExtensions();
+  if (names == null) {
+    final again = Timer(const Duration(seconds: 30), ref.invalidateSelf); // no answer: ask again soon
+    ref.onDispose(again.cancel);
+  }
+  return names?.contains('encore.account') ?? false;
 });
 
 /// What a server said when a picture or a name wasn't taken, as a person reads it.

@@ -68,7 +68,9 @@ class AccountScreen extends ConsumerWidget {
     // a picture and a name of your own, where the server keeps them (Conductor's encore.account); else greyed out
     // with why
     final editable = ref.watch(accountExtensionProvider).value == true;
-    final why = kind == 'conductor'
+    final why = ref.watch(offlineProvider)
+        ? "You can change your picture and name when you're online again"
+        : kind == 'conductor'
         ? "Your server can't keep a picture or a name: it needs Conductor $_accountConductor or later"
         : "This server can't keep a picture or a name";
     if (me == null) return Scaffold(appBar: AppBar(title: const Text('Your account')));

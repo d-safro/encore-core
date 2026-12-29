@@ -266,7 +266,7 @@ class DevicesNotifier extends Notifier<DevicesState> {
       } on SubsonicException catch (e) {
         if (run != _run) return;
         // Navidrome alone: "unknown" call (or not found). Look again now and then (the extras may come later).
-        final unknown = e.code == 0 || e.code == 70 || e.message.contains('404');
+        final unknown = e is! ServerAway && (e.code == 0 || e.code == 70 || e.message.contains('404'));
         if (unknown && state.supported != true) {
           state = const DevicesState(supported: false);
           wait = const Duration(minutes: 10);

@@ -8,6 +8,17 @@ import 'account.dart';
 import 'library.dart' show connectivityProvider, loginRefusedProvider, onWifiProvider;
 import 'subsonic.dart';
 
+/// A home address as typed, as one that can be used: without a slash at the end, and with http:// or https:// when it
+/// says neither. That's http:// for what only a home network has (192.168.1.20, nas, music.local: nothing there has a
+/// certificate), else https:// as for the main address.
+String homeAddress(String typed) {
+  final a = typed.trim().replaceAll(RegExp(r'/+$'), '');
+  if (a.isEmpty || RegExp('^https?://', caseSensitive: false).hasMatch(a)) return a;
+  final host = a.split('/').first.replaceFirst(RegExp(r':\d+$'), '').toLowerCase();
+  final home = !host.contains('.') || RegExp(r'^[\d.]+$|\.(local|lan|home|internal|home\.arpa)$').hasMatch(host);
+  return '${home ? 'http' : 'https'}://$a';
+}
+
 /// The server's address on your home network (optional, one per server), e.g.
 /// https://lan-music.example.com:4541. On the same Wi-Fi as the server, Encore talks to it there: straight
 /// across the network, no VPN or internet needed. Away from home it uses the main address as usual.
@@ -17,11 +28,11 @@ class LocalAddressNotifier extends Notifier<String> {
   @override
   String build() {
     ref.watch(accountProvider);
-    return prefs.getString(key) ?? '';
+    return homeAddress(prefs.getString(key) ?? '');
   }
 
   Future<void> set(String address) async {
-    final a = address.trim().replaceAll(RegExp(r'/+$'), '');
+    final a = homeAddress(address);
     if (a.isEmpty) {
       await prefs.remove(key);
     } else {
@@ -61,7 +72,7 @@ class LocalLinkNotifier extends Notifier<bool> {
 
   /// Does the server answer at [address] with this login? (for checking an address before saving it)
   static Future<bool> answers(Credentials creds, String address) async {
-    final c = SubsonicClient(creds, via: address.trim().replaceAll(RegExp(r'/+$'), ''));
+    final c = SubsonicClient(creds, via: homeAddress(address));
     try {
       final r = await http.get(c.url('ping')).timeout(const Duration(seconds: 3));
       return r.statusCode == 200 && r.body.contains('"ok"');

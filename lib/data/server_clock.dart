@@ -7,15 +7,41 @@ import 'dart:math';
 /// that came back fastest is kept. A kept answer counts for a little less as it ages (5 ms a minute), so a newer
 /// one of about the same speed replaces it and the clock follows this device's drift.
 class ServerClock {
-  ServerClock({int Function()? local}) : _local = local ?? _monotonic;
+  /// [local], [wall]: this device's counter and its wall clock (tests); a [local] alone never sleeps.
+  ServerClock({int Function()? local, int Function()? wall})
+    : _counter = local ?? _monotonic,
+      _wall = wall ?? (local == null ? _wallClock : null);
 
-  final int Function() _local;
+  final int Function() _counter;
+  final int Function()? _wall;
   static final _watch = Stopwatch()..start();
   static final _origin = DateTime.now().millisecondsSinceEpoch;
 
   /// This device's time (ms) on a clock that only goes forward: its wall clock when the app started, plus the
   /// time since (a wall clock set back or forward in the middle of a song would move every position).
   static int _monotonic() => _origin + _watch.elapsedMilliseconds;
+
+  static int _wallClock() => DateTime.now().millisecondsSinceEpoch;
+
+  int? _ahead; // the wall clock before the counter, at the last look
+  int _slept = 0, _woke = 0;
+  bool _unsure = false; // it slept since the kept answer
+
+  /// The counter, with the time the device slept: on Linux and Android it stands still meanwhile. The wall clock tells:
+  /// it's suddenly further ahead. (It may have been set forward by hand too. So the next answer is taken as it comes.)
+  int _local() {
+    final t = _counter(), wall = _wall?.call();
+    if (wall != null) {
+      final ahead = wall - t, more = ahead - (_ahead ?? ahead);
+      _ahead = ahead;
+      if (more > 2000) {
+        _slept += more;
+        _woke = t + _slept;
+        _unsure = true;
+      }
+    }
+    return t + _slept;
+  }
 
   int? _offset;
   int _rtt = 0, _when = 0;
@@ -35,11 +61,12 @@ class ServerClock {
   /// An answer: asked at [sent] and heard at [heard] (both [localNow]), saying the server's time was [server].
   void add(int sent, int heard, int server) {
     final rtt = heard - sent;
-    if (rtt < 0) return;
-    if (_offset == null || rtt <= _rtt + (heard - _when) * 5 ~/ 60000) {
+    if (rtt < 0 || _unsure && sent < _woke) return; // (it slept while the answer was on its way)
+    if (_offset == null || _unsure || rtt <= _rtt + (heard - _when) * 5 ~/ 60000) {
       _offset = server - (sent + heard) ~/ 2;
       _rtt = rtt;
       _when = heard;
+      _unsure = false;
     }
   }
 }

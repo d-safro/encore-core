@@ -172,7 +172,16 @@ Future<Lyrics> lookUpLyrics(Song s, LyricsAsk a, {void Function()? missed}) asyn
   }
   final c = a.client;
   if (c == null || !a.online) throw const SocketException('no server');
-  final l = await c.lyrics(s, strict: true);
+  Lyrics l;
+  try {
+    l = await c.lyrics(s, strict: true);
+  } on SubsonicException {
+    // the server can't look just now (the music drive is off): the online ones meanwhile
+    l = a.sources.isEmpty ? const Lyrics() : await onlineLyrics(s, a.sources, strict: true, missed: missed);
+    if (l.isEmpty) rethrow;
+    missed?.call();
+    return l;
+  }
   if (l.isEmpty && a.sources.isNotEmpty) return onlineLyrics(s, a.sources, strict: true, missed: missed);
   return l;
 }

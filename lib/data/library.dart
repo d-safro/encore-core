@@ -151,11 +151,37 @@ extension CacheFor on Ref {
   }
 }
 
-/// Hearts changed in this session, by song id: lists that were loaded earlier show the new state.
+/// Hearts changed in this session, by song id: lists that were loaded earlier show the new state. What the server
+/// says in answer to something asked since then is newer still (the heart was changed on another device): [heard].
 class HeartsNotifier extends Notifier<Map<String, bool>> {
+  static int _moment = 0;
+  final _since = <String, int>{}; // the moment each was set
+
   @override
-  Map<String, bool> build() => const {};
-  void set(String id, bool on) => state = {...state, id: on};
+  Map<String, bool> build() {
+    _since.clear();
+    return const {};
+  }
+
+  void set(String id, bool on) {
+    _since[id] = ++_moment;
+    state = {...state, id: on};
+  }
+
+  /// To be noted when something is asked of the server, for [heard].
+  int asking() => ++_moment;
+
+  /// [songs] came in answer to what was asked at [asked] (see [asking]). [allLiked]: they're every song you like.
+  /// (Songs still to come, "dz-", aside: their hearts ask for them, and lists don't say it.)
+  void heard(Iterable<Song> songs, int asked, {bool allLiked = false}) {
+    if (state.isEmpty) return;
+    bool older(String id) => state.containsKey(id) && _since[id]! < asked && !id.startsWith('dz-');
+    final now = {
+      if (allLiked) for (final id in state.keys) if (older(id)) id: false,
+      for (final s in songs) if (older(s.id)) s.id: allLiked || s.starred,
+    }..removeWhere((id, on) => state[id] == on);
+    if (now.isNotEmpty) state = {...state, ...now};
+  }
 }
 
 final heartsProvider = NotifierProvider<HeartsNotifier, Map<String, bool>>(HeartsNotifier.new);
@@ -178,19 +204,23 @@ final offlineProvider = Provider<bool>((ref) {
 /// Everything the screens read goes through here: the server when online, the local copy otherwise
 /// (and as a fallback when the server can't be reached).
 class Repo {
-  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError});
+  Repo(this.client, this.db, this.offline, this.settings, {this.onNetworkError, this.hearts});
   final SubsonicClient? client;
   final LibraryDb db;
   final bool offline;
   final Settings settings;
   final void Function()? onNetworkError; // tells the reachability check to look again
+  final HeartsNotifier? Function()? hearts; // hears what the server says is liked (null: this repo was replaced)
 
   bool get online => client != null && !offline;
 
   Future<T> _either<T>(Future<T> Function(SubsonicClient c) remote, Future<T> Function() local) async {
     if (!online) return local();
     try {
-      return await remote(client!);
+      final asked = hearts?.call()?.asking();
+      final got = await remote(client!);
+      if (asked != null) hearts?.call()?.heard(_songsIn(got), asked);
+      return got;
     } on IOException {
       onNetworkError?.call();
       return local(); // no network, connection refused, TLS problems...
@@ -200,8 +230,19 @@ class Repo {
     } on http.ClientException {
       onNetworkError?.call();
       return local();
+    } on ServerAway {
+      onNetworkError?.call();
+      return local(); // the proxy in front of it says it's away
     }
   }
+
+  static Iterable<Song> _songsIn(Object? answer) => switch (answer) {
+    Album a => a.songs,
+    Playlist p => p.songs,
+    SearchResult r => r.songs,
+    List<Song> l => l,
+    _ => const [],
+  };
 
   String _orderFor(String type) => switch (type) {
     'newest' => 'created DESC',
@@ -219,23 +260,21 @@ class Repo {
     () => type == 'starred'
         ? db.starredAlbums()
         : type == 'recent' && genre == null
-        ? _downloadedAlbums(offset > 0 ? 0 : size)
+        ? _downloadedAlbums(size, offset)
         : db.albums(orderBy: _orderFor(type), limit: size, offset: offset, genre: genre),
   );
 
   /// Offline stand-in for "recently played": albums you have songs downloaded from, newest download first.
-  Future<List<Album>> _downloadedAlbums(int size) async {
-    final ids = <String>[];
-    for (final (song, _, _) in await db.downloads()) {
-      if (song.albumId.isNotEmpty && !ids.contains(song.albumId)) ids.add(song.albumId);
-      if (ids.length >= size) break;
-    }
+  Future<List<Album>> _downloadedAlbums(int size, int offset) async {
+    final ids = {for (final (s, _, _) in await db.downloads()) if (s.albumId.isNotEmpty) s.albumId}.toList();
     final out = <Album>[];
-    for (final id in ids) {
-      final a = await db.album(id);
-      if (a != null) out.add(a);
+    // (one that isn't in the copy of the library doesn't count: a page that isn't full is the last one)
+    for (var i = 0; i < ids.length && out.length < offset + size; i += 100) {
+      final some = ids.skip(i).take(100).toList();
+      final byId = {for (final a in await db.albumsByIds(some)) a.id: a};
+      out.addAll([for (final id in some) ?byId[id]]);
     }
-    return out;
+    return out.skip(offset).take(size).toList();
   }
 
   /// [keep]: it's kept downloaded, so the copy of the library takes it as the server has it now (the next sync may
@@ -335,7 +374,12 @@ class Repo {
   }
 
   Future<SearchResult> starred() => _either(
-    (c) => c.starred(),
+    (c) async {
+      final asked = hearts?.call()?.asking();
+      final got = await c.starred();
+      if (asked != null) hearts?.call()?.heard(got.songs, asked, allLiked: true);
+      return got;
+    },
     () async =>
         SearchResult(songs: await db.starredSongs(), albums: await db.starredAlbums()),
   );
@@ -407,6 +451,7 @@ final repoProvider = Provider<Repo>(
     ref.watch(offlineProvider),
     ref.watch(settingsProvider),
     onNetworkError: () => ref.read(serverReachableProvider.notifier).suspect(),
+    hearts: () => ref.mounted ? ref.read(heartsProvider.notifier) : null,
   ),
 );
 
@@ -448,10 +493,12 @@ class SyncIncomplete implements Exception {
 class SyncNotifier extends Notifier<SyncState> {
   int _gen = 0; // goes up when you switch servers: a sync of the server you left stops
   Future<void>? _busy; // the sync that's running
+  Future<void>? _next; // the one after it ([syncAgain])
 
   @override
   SyncState build() {
     final gen = ++_gen;
+    _next = null;
     ref.read(dbProvider).lastSync().then((d) {
       // (switched servers meanwhile, or signed out: this notifier is gone)
       if (ref.mounted && gen == _gen && !state.running) state = SyncState(last: d);
@@ -476,12 +523,31 @@ class SyncNotifier extends Notifier<SyncState> {
     }
   }
 
+  /// Something changed on the server: the copy follows. A sync that's running may have read that part already, so then
+  /// it's once more after it (once, however many changes wait for it).
+  Future<void> syncAgain() => _busy == null ? sync() : _next ??= _afterThis();
+
+  Future<void> _afterThis() async {
+    final gen = _gen;
+    await _over();
+    if (!ref.mounted || gen != _gen) return; // (switched servers meanwhile: see [build])
+    _next = null; // a change from here on isn't in the sync that starts now
+    await sync();
+  }
+
+  /// No sync is running.
+  Future<void> _over() async {
+    while (_busy != null) {
+      await _busy;
+    }
+  }
+
   /// The same, to the letter, for "Resync with the server" (resync.dart): the copy becomes exactly what the server
   /// has, or stays as it was. Where [sync] carries on past a playlist that won't load, this stops, and it won't take
   /// "no songs" from a server that had some for an answer (a music drive that isn't there right now). Waits for a
   /// sync that's running. Throws what went wrong; null when you switched servers meanwhile.
   Future<SyncedLibrary?> syncExactly() async {
-    await _busy;
+    await _over();
     if (state.running) throw SyncIncomplete('A sync is already running');
     final run = _sync(exact: true);
     final busy = _busy = run.then<void>((_) {}, onError: (_) {});
@@ -509,6 +575,7 @@ class SyncNotifier extends Notifier<SyncState> {
     }
 
     final db = ref.read(dbProvider);
+    final hearts = ref.read(heartsProvider.notifier);
     set(const SyncState(running: true, message: 'Artists…'));
     try {
       final artists = once((await c.artists()).where((a) => !a.isLookup).toList(), (a) => a.id);
@@ -534,7 +601,9 @@ class SyncNotifier extends Notifier<SyncState> {
       // what you liked, newest first as the server lists it (a server that won't say: by each one's own heart)
       List<String>? likedSongs, likedAlbums;
       try {
+        final asked = hearts.asking();
         final liked = await c.starred();
+        if (ref.mounted && gen == _gen) hearts.heard(liked.songs, asked, allLiked: true);
         likedSongs = [for (final s in liked.songs) s.id];
         likedAlbums = [for (final a in liked.albums) a.id];
       } catch (_) {

@@ -1,5 +1,6 @@
 // The copy of the library on this device is made anew at most every 12 hours. A playlist or album you keep downloaded
 // (and a song you download) is put into it at once, so it can be opened and found offline straight away.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -34,6 +35,8 @@ class Server {
     'Chill': ['s2'],
   };
   final asked = <String>[];
+  Completer<void>? hold; // the playlists answer once this is done
+  var asking = Completer<void>(); // they were asked for while [hold] is there
 
   http.Client get client => MockClient((req) async {
     final u = req.method == 'POST' ? req.url.replace(query: req.body) : req.url;
@@ -54,6 +57,8 @@ class Server {
       case 'search3':
         return ok({'searchResult3': {'song': q['songOffset'] == '0' ? [for (final s in songs) if (s['inLibrary'] == true) s] : const []}});
       case 'getPlaylists':
+        if (hold != null && !asking.isCompleted) asking.complete();
+        await hold?.future;
         return ok({'playlists': {'playlist': [for (final k in playlists.keys) {'id': k, 'name': k}]}});
       case 'getPlaylist':
         return ok({
@@ -142,6 +147,20 @@ void main() {
     expect([for (final a in await repo.albums('recent', size: 60)) a.name], containsAll(['Fresh', 'Old']));
   });
 
+  test('"Recently played" offline: every album with downloads once, a page at a time', () async {
+    srv.albums = [for (var i = 0; i < 70; i++) if (i != 5) {'id': 'al-A$i', 'name': 'A$i', 'artist': 'Someone'}];
+    await c.read(syncProvider.notifier).sync();
+    await libraryDb.db.delete('downloads');
+    for (var i = 0; i < 70; i++) {
+      final s = Song.fromJson(song('t$i', 'T$i', album: 'A$i'));
+      await libraryDb.db.insert('downloads', {'song_id': s.id, 'path': '/x$i', 'size': 1, 'added': 1000 - i, 'json': jsonEncode(s.toJson())});
+    }
+    final repo = offline();
+    final pages = [for (final at in [0, 60, 69]) [for (final a in await repo.albums('recent', size: 60, offset: at)) a.name]];
+    // (A5 isn't in the copy of the library: left out, and the page isn't cut short for it)
+    expect(pages, [[for (var i = 0; i < 61; i++) if (i != 5) 'A$i'], [for (var i = 61; i < 70; i++) 'A$i'], isEmpty]);
+  });
+
   test('a kept playlist that changed: the next look at it brings the copy along, and what left it is noted', () async {
     await dl().pin('playlist:Chill', (await online().playlist('Chill')).songs);
     srv.songs.add(song('s8', 'Borrowed', mine: false)); // someone else's, on a server with a library for each account
@@ -151,6 +170,24 @@ void main() {
     final repo = offline();
     expect([for (final s in (await repo.playlist('Chill')).songs) s.id], ['s8', 's1']);
     expect([for (final s in await libraryDb.allSongs()) s.id], ['s1', 's2'], reason: 'the library lists only yours');
+  });
+
+  test('a change made while the library is syncing is in the copy too, once that sync is over', () async {
+    final sync = c.read(syncProvider.notifier);
+    srv.hold = Completer<void>();
+    final first = sync.sync();
+    await srv.asking.future; // the songs were read; its playlists are on their way
+    srv.songs[1] = song('s2', 'Apple fixed');
+    final follows = [sync.syncAgain(), sync.syncAgain()]; // (two changes make one)
+    srv.hold!.complete();
+    await Future.wait([first, ...follows]);
+    expect((await libraryDb.songsByIds(['s2'])).single.title, 'Apple fixed');
+    expect(srv.asked.where((m) => m == 'getArtists'), hasLength(2));
+    expect(c.read(syncProvider).running, isFalse);
+    // with none running it's just a sync
+    srv.songs[1] = song('s2', 'Apple again');
+    await sync.syncAgain();
+    expect((await libraryDb.songsByIds(['s2'])).single.title, 'Apple again');
   });
 
   test('a new song downloaded by itself is found offline', () async {
