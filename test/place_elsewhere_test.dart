@@ -10,6 +10,7 @@ import 'package:encore_core/data/audiobooks.dart';
 import 'package:encore_core/data/library.dart';
 import 'package:encore_core/data/models.dart';
 import 'package:encore_core/data/subsonic.dart';
+import 'package:encore_core/playback/episode_places.dart';
 import 'package:encore_core/playback/handler.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -154,6 +155,166 @@ void main() {
     await wait(20);
     await stopListening();
     container.dispose();
+  });
+
+  int place(String id) => server[id]!.$1 ~/ 60000;
+
+  group('an episode part-way through, in the queue', () {
+    test('its turn comes: it goes on where you stopped', () async {
+      server['pe-1'] = (_min.inMilliseconds * 80, false);
+      await open();
+      await now(() => player.playSongs([song('s1'), song('s2')]));
+      await now(() => player.playNext([song('pe-1')]));
+      await now(() => main().next());
+      await wait(1);
+      expect((main().song, main().position.inMinutes), ('pe-1', 80));
+      await wait(1);
+      await now(() => player.pause());
+      expect(place('pe-1'), 80);
+    });
+
+    test('picked there while the server is away: from the place its page showed', () async {
+      server['pe-1'] = (_min.inMilliseconds * 80, false);
+      await open();
+      episodePlaceSeen('pe-1', _min.inMilliseconds * 80); // what its menu's "Play next" does
+      await now(() => player.playSongs([song('s1'), song('pe-1')]));
+      container.read(_away.notifier).set(true);
+      await now(() => player.skipToQueueItem(1));
+      expect((main().song, main().position.inMinutes), ('pe-1', 80));
+    });
+
+    test('"Play from the start" does', () async {
+      server['pe-1'] = (_min.inMilliseconds * 80, false);
+      await open();
+      await now(() => player.playSongs([song('s1'), song('s2')]));
+      await now(() => player.pause());
+      await wait(70);
+      await now(() => player.playSongs([song('pe-1')]));
+      await wait(1);
+      expect(main().position.inMinutes, 0);
+    });
+  });
+
+  group('left in the player, and gone on with on another device', () {
+    test('an episode: Play goes on from there', () async {
+      server['pe-1'] = (_min.inMilliseconds * 67, false);
+      await open(queue: ['pe-1', 'pe-2'], at: _min * 17);
+      expect(told, isEmpty); // opening the app sends nothing
+      await now(() => player.play());
+      await wait(1);
+      expect(main().position.inMinutes, 67);
+      expect(place('pe-1'), 67);
+    });
+
+    test('an episode paused here all the while: the same, without starting the app again', () async {
+      await open();
+      await now(() => player.playEpisode(const PodcastEpisode(id: 'pe-1', duration: 7200)));
+      await now(() => main().at(_min * 17));
+      await now(() => player.pause());
+      expect(place('pe-1'), 17);
+      await wait(70);
+      server['pe-1'] = (_min.inMilliseconds * 67, false);
+      await now(() => player.play());
+      await wait(1);
+      expect(main().position.inMinutes, 67);
+      expect(place('pe-1'), 67);
+    });
+
+    test('an episode you went back in yourself while it was paused: from there', () async {
+      await open();
+      await now(() => player.playEpisode(const PodcastEpisode(id: 'pe-1', duration: 7200)));
+      await now(() => main().at(_min * 17));
+      await now(() => player.pause());
+      await wait(70);
+      await now(() => player.seek(_min * 5));
+      await now(() => player.play());
+      await wait(1);
+      expect(main().position.inMinutes, 5);
+    });
+
+    test('an episode on a page that has been open since: the same', () async {
+      server['pe-1'] = (_min.inMilliseconds * 67, false);
+      await open();
+      await now(() => player.playEpisode(PodcastEpisode(id: 'pe-1', duration: 7200, position: _min.inMilliseconds * 10)));
+      await wait(1);
+      expect(main().position.inMinutes, 67);
+      expect(place('pe-1'), 67);
+    });
+
+    test('an episode, with the server back only while you listen: neither jumps nor puts you back', () async {
+      server['pe-1'] = (_min.inMilliseconds * 67, false);
+      await open(queue: ['pe-1', 'pe-2'], at: _min * 17);
+      // (it was asked at the start; you go on elsewhere, and the network is gone when you press Play)
+      await now(() => player.seek(_min * 17));
+      await wait(70);
+      container.read(_away.notifier).set(true);
+      await now(() => player.play());
+      await wait(40);
+      container.read(_away.notifier).set(false);
+      await now(() => player.pause());
+      expect(main().position.inMinutes, 17);
+      expect(place('pe-1'), 67);
+      await now(() => player.flushOfflineScrobbles()); // as app.dart does when the server is back
+      expect(place('pe-1'), 67);
+      await wait(70);
+      await now(() => player.play()); // the next time you start it, it's known
+      await wait(1);
+      expect(main().position.inMinutes, 67);
+    });
+
+    test('an episode heard to its end there stays played when Play is only touched here', () async {
+      server['pe-1'] = (0, true);
+      await open(queue: ['pe-1', 'pe-2'], at: _min * 17);
+      await now(() => player.play());
+      await wait(3);
+      await now(() => player.pause());
+      expect(main().position.inMinutes, 17);
+      expect(server['pe-1'], (0, true));
+    });
+
+    test('a book: Play goes on from there, in another of its files', () async {
+      bookAt = 60.0 * 130;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 17);
+      expect(told, isEmpty);
+      await now(() => player.play());
+      await wait(1);
+      expect((player.currentSong!.id, main().position.inMinutes), ('ab-b1-1', 10));
+      expect(bookAt ~/ 60, 130);
+    });
+
+    test('a book heard further here, without a network: from here', () async {
+      bookAt = 60.0 * 17;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 40);
+      await now(() => player.play());
+      await wait(1);
+      expect(main().position.inMinutes, 40);
+      expect(bookAt ~/ 60, 40);
+    });
+
+    test('a book gone back in on the other device: from there too', () async {
+      bookAt = 60.0 * 40;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 40);
+      await now(() => player.play());
+      await wait(1);
+      await now(() => player.pause()); // Audiobookshelf has been told the place here
+      await wait(70);
+      bookAt = 60.0 * 5;
+      await now(() => player.play());
+      await wait(1);
+      expect(main().position.inMinutes, 5);
+      expect(bookAt ~/ 60, 5);
+    });
+
+    test('a book, and another one is opened here: the further place stays', () async {
+      bookAt = 60.0 * 17;
+      await open(queue: ['ab-b1-0', 'ab-b1-1'], at: _min * 17);
+      await now(() => player.play());
+      await wait(1);
+      await now(() => player.pause());
+      bookAt = 60.0 * 67;
+      await stopListening(); // what opening another book does first
+      expect(bookAt ~/ 60, 67);
+    });
   });
 
   test('a finished book left in the player stays finished when another one is opened', () async {
