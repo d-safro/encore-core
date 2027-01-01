@@ -687,6 +687,12 @@ class SubsonicClient {
     return _l(_m(r['podcasts'])['channel']).map(PodcastChannel.fromJson).toList();
   }
 
+  /// Your shows with all their episodes (to search them).
+  Future<List<PodcastChannel>> podcastsWithEpisodes() async {
+    final r = await call('getPodcasts', {'includeEpisodes': 'true'}, null, const Duration(seconds: 60));
+    return _l(_m(r['podcasts'])['channel']).map(PodcastChannel.fromJson).toList();
+  }
+
   Future<PodcastChannel?> podcast(String id) async {
     final r = await call('getPodcasts', {'id': id, 'includeEpisodes': 'true'}, null, const Duration(seconds: 60));
     final l = _l(_m(r['podcasts'])['channel']);

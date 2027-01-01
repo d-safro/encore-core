@@ -18,7 +18,8 @@
   (`lib/data/resync.dart`).
 - **Search that forgives:** a misspelt word, a missing accent, a word too many; `artist:` `album:` `genre:`
   `year:` to narrow it down; songs by a line of their lyrics. The same rules as Conductor's own search, for the
-  copy of the library on the device (offline, or a server that only finds exact words).
+  copy of the library on the device (offline, or a server that only finds exact words). The podcasts you follow
+  and their episodes are found the same way (`lib/data/podcast_search.dart`).
 - **Settings,** and sync between your devices.
 - **Updates:** finding a new release on GitHub, downloading it with its checksum checked, and the update sheet
   (each app puts the new version in place with its own hook).

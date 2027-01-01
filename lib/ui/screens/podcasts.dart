@@ -12,6 +12,7 @@ import '../../core/settings.dart';
 import '../../data/account.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
+import '../../data/podcast_search.dart';
 import '../../data/subsonic.dart';
 import '../../playback/episode_places.dart';
 import '../../playback/handler.dart';
@@ -111,7 +112,65 @@ final newestEpisodesProvider = FutureProvider.autoDispose<List<PodcastEpisode>>(
   }
 });
 
+/// The phone's copy of your shows with their latest episodes.
+List<PodcastChannel> _cachedShows() {
+  Map<String, dynamic> m;
+  try {
+    m = jsonDecode(prefs.getString('podcastCache') ?? '{}') as Map<String, dynamic>;
+  } catch (_) {
+    return const [];
+  }
+  return [
+    for (final e in (m['list'] as List?) ?? const [])
+      if (e is Map)
+        PodcastChannel.fromJson(((m['ch:${e['id']}'] as Map?) ?? e).cast<String, dynamic>()),
+  ];
+}
+
+/// Your podcasts by name, for Search: the phone's copy at once, then everything the server has. Kept for ten
+/// minutes, so that it isn't asked for again each time Search is opened.
+final podcastNamesProvider = StreamProvider.autoDispose<PodcastNames>((ref) async* {
+  final c = ref.watch(clientProvider);
+  final online = ref.watch(repoProvider.select((r) => r.online));
+  final kept = _cachedShows();
+  if (c == null || !online) {
+    yield PodcastNames(kept);
+    return;
+  }
+  if (kept.isNotEmpty) yield PodcastNames(kept, complete: false);
+  final link = ref.keepAlive();
+  final done = Timer(const Duration(minutes: 10), link.close);
+  ref.onDispose(done.cancel);
+  try {
+    yield PodcastNames(await c.podcastsWithEpisodes());
+  } catch (_) {
+    link.close(); // (ask again the next time)
+    yield PodcastNames(kept, supported: kept.isNotEmpty); // away, or a server without podcast support
+  }
+});
+
+/// Plays an episode known by its id (a recent search), at the place you were in it.
+Future<void> playEpisodeAgain(WidgetRef ref, Song e) async {
+  PodcastEpisode? now;
+  try {
+    now = await ref.read(clientProvider)?.podcastEpisode(e.id);
+  } catch (_) {}
+  return audioHandler.playEpisode(
+    now ??
+        PodcastEpisode(
+          id: e.id,
+          channelId: e.albumId,
+          title: e.title,
+          show: e.album,
+          coverArt: e.coverArt,
+          suffix: e.suffix,
+          duration: e.duration ?? 0,
+        ),
+  );
+}
+
 void refreshPodcastViews(WidgetRef ref, [String? channelId]) {
+  ref.invalidate(podcastNamesProvider);
   ref.invalidate(podcastsProvider);
   ref.invalidate(newestEpisodesProvider);
   if (channelId != null) ref.invalidate(podcastProvider(channelId));
@@ -240,9 +299,6 @@ class _PodcastGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final cs = Theme.of(context).colorScheme;
-    final look = AppLook.of(context);
     return CustomScrollView(
       slivers: [
         if (online) SliverToBoxAdapter(child: AddButton('Add podcast', onPressed: () => context.push('/podcasts/add'))),
@@ -250,61 +306,79 @@ class _PodcastGrid extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           sliver: SliverGrid(
             gridDelegate: coverGrid(context),
-            delegate: SliverChildBuilderDelegate(childCount: shows.length, (context, i) {
-              final p = shows[i];
-              final line = [if (p.author.isNotEmpty) p.author, if (p.latest != null) 'Latest: ${_ago(p.latest)}'].join(' · ');
-              return Tappable(
-                onTap: () => context.push('/podcast/${p.id}'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: 1,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Cover(p.coverArt, size: double.infinity, radius: 14, icon: Icons.podcasts_rounded),
-                          if (p.unplayed > 0)
-                            Positioned(
-                              top: 8,
-                              right: 8,
-                              child: Semantics(
-                                label: plural(p.unplayed, 'new episode'),
-                                excludeSemantics: true,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: cs.primary,
-                                    borderRadius: BorderRadius.circular(look.r(6)),
-                                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
-                                  ),
-                                  child: Text(
-                                    p.unplayed > 99 ? '99+' : '${p.unplayed}',
-                                    style: t.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
-                    if (line.isNotEmpty)
-                      Text(
-                        line,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
-                      ),
-                  ],
-                ),
-              );
-            }),
+            delegate: SliverChildBuilderDelegate(childCount: shows.length, (context, i) => PodcastCard(shows[i])),
           ),
         ),
       ],
     );
+  }
+}
+
+/// A show as a card (the grid on the desktop, a row in Search): its cover with the new episodes counted in the
+/// corner, its name, and who makes it.
+class PodcastCard extends StatelessWidget {
+  const PodcastCard(this.p, {super.key, this.width, this.onOpen});
+  final PodcastChannel p;
+  final double? width; // default: as wide as there's room for (a grid)
+  final VoidCallback? onOpen; // told when it's opened (search remembers it)
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final look = AppLook.of(context);
+    final line = [if (p.author.isNotEmpty) p.author, if (p.latest != null) 'Latest: ${_ago(p.latest)}'].join(' · ');
+    final card = Tappable(
+      onTap: () {
+        onOpen?.call();
+        context.push('/podcast/${p.id}');
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Cover(p.coverArt, size: double.infinity, radius: 14, icon: Icons.podcasts_rounded),
+                if (p.unplayed > 0)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Semantics(
+                      label: plural(p.unplayed, 'new episode'),
+                      excludeSemantics: true,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: cs.primary,
+                          borderRadius: BorderRadius.circular(look.r(6)),
+                          boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6)],
+                        ),
+                        child: Text(
+                          p.unplayed > 99 ? '99+' : '${p.unplayed}',
+                          style: t.labelSmall?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+          if (line.isNotEmpty)
+            Text(
+              line,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+    return width == null ? card : SizedBox(width: width, child: card);
   }
 }
 
@@ -505,8 +579,9 @@ class _PodcastScreenState extends ConsumerState<PodcastScreen> {
 }
 
 class EpisodeTile extends ConsumerWidget {
-  const EpisodeTile(this.e, {super.key, this.showCover = false});
+  const EpisodeTile(this.e, {super.key, this.showCover = false, this.onOpen});
   final PodcastEpisode e;
+  final VoidCallback? onOpen; // told when it's played (search remembers it)
   final bool showCover;
 
   @override
@@ -519,10 +594,15 @@ class EpisodeTile extends ConsumerWidget {
     );
     final offline = ref.watch(offlineProvider);
     final left = e.inProgress && e.duration > 0 ? e.duration - e.position ~/ 1000 : null;
+    void play() {
+      onOpen?.call();
+      audioHandler.playEpisode(e);
+    }
+
     return InkWell(
       onTap: () => offline && !onPhone
           ? toast(context, "This episode isn't downloaded, and your server can't be reached")
-          : audioHandler.playEpisode(e),
+          : play(),
       onSecondaryTap: () => showEpisodeMenu(context, ref, e),
       onLongPress: () => showEpisodeMenu(context, ref, e),
       child: Padding(
@@ -620,7 +700,7 @@ class EpisodeTile extends ConsumerWidget {
             IconButton(
               tooltip: playing ? 'Playing' : 'Play',
               icon: Icon(playing ? Icons.graphic_eq_rounded : Icons.play_circle_outline_rounded, color: cs.primary),
-              onPressed: () => audioHandler.playEpisode(e),
+              onPressed: play,
             ),
             IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz_rounded), onPressed: () => showEpisodeMenu(context, ref, e)),
           ],
@@ -758,7 +838,8 @@ Future<void> showEpisodeMenu(BuildContext context, WidgetRef ref, PodcastEpisode
 
 // ── Finding podcasts (Apple's public podcast directory; only the search words are sent) ──
 class AddPodcastScreen extends ConsumerStatefulWidget {
-  const AddPodcastScreen({super.key});
+  const AddPodcastScreen({super.key, this.initialQuery = ''});
+  final String initialQuery; // from Search: look for this at once
   @override
   ConsumerState<AddPodcastScreen> createState() => _AddPodcastScreenState();
 }
@@ -768,6 +849,15 @@ class _AddPodcastScreenState extends ConsumerState<AddPodcastScreen> {
   Timer? _debounce;
   Future<List<Map<String, dynamic>>>? _results;
   final _adding = <String>{}, _added = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    final q = widget.initialQuery.trim();
+    if (q.isEmpty) return;
+    _ctl.text = q;
+    _results = _search(q);
+  }
 
   @override
   void dispose() {

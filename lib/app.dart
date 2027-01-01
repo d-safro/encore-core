@@ -215,7 +215,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/concerts', pageBuilder: (_, s) => _page(s, const ConcertsScreen())),
           GoRoute(path: '/getting', pageBuilder: (_, s) => _page(s, const GettingScreen())),
-          GoRoute(path: '/podcasts/add', pageBuilder: (_, s) => _page(s, const AddPodcastScreen())),
+          GoRoute(
+            path: '/podcasts/add',
+            pageBuilder: (_, s) => _page(s, AddPodcastScreen(initialQuery: s.uri.queryParameters['q'] ?? '')),
+          ),
           GoRoute(
             path: '/podcast/:id',
             pageBuilder: (_, s) => _page(s, PodcastScreen(id: s.pathParameters['id']!)),
