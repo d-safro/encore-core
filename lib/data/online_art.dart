@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/anonymous.dart';
 import '../core/settings.dart';
 
 /// Cover art from the internet for albums / artists your server has no picture for.
@@ -33,12 +34,19 @@ class OnlineArt {
     return _cache!;
   }
 
+  /// Anonymous mode ended: what was found in it isn't known any more.
+  static void forget() {
+    _save?.cancel();
+    _cache = null;
+  }
+
   static void _remember(String key, String url) {
     _mem.remove(key);
     _mem[key] = url.isEmpty ? '-$_today' : url;
     if (_mem.length > 3000) _mem.remove(_mem.keys.first);
     // written once things settle, not once per cover (it's one big entry)
     _save?.cancel();
+    if (anonymous) return;
     _save = Timer(const Duration(seconds: 3), () => prefs.setString('onlineArt', jsonEncode(_mem)));
   }
 

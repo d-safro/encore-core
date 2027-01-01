@@ -7,12 +7,14 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/anonymous.dart';
 import '../core/browser_tab.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../playback/audio_device.dart';
 import '../playback/handler.dart';
 import 'account.dart';
+import 'anonymous_mode.dart';
 import 'events.dart';
 import 'library.dart';
 import 'local_files.dart' show isLocalFileId, serverQueueAround, shareableCover;
@@ -200,7 +202,8 @@ class DevicesNotifier extends Notifier<DevicesState> {
       }));
       _liveSubs.add(live.healthChanges.listen((_) => _wake.wake()));
     }
-    if (c != null && (prefs.getBool('connectDevices') ?? true)) {
+    // (anonymous mode: the others don't see this device, and it doesn't ask about them)
+    if (c != null && !ref.watch(anonymousProvider) && (prefs.getBool('connectDevices') ?? true)) {
       final run = ++_run;
       Future.microtask(() => _loop(run));
     }
@@ -353,7 +356,7 @@ class DevicesNotifier extends Notifier<DevicesState> {
   /// Send what's playing here now (also after a volume change).
   Future<void> publish() async {
     final c = _client;
-    if (c == null || state.supported != true) return;
+    if (c == null || state.supported != true || anonymous) return;
     final me = await _myState();
     final text = jsonEncode(me);
     final key = jsonEncode({...me, 'position': 0});

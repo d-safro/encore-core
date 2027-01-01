@@ -32,6 +32,7 @@ import '../../playback/handler.dart';
 import '../../playback/not_for_me.dart';
 import '../../playback/private_session.dart';
 import '../actions.dart';
+import '../anonymous.dart';
 import '../state.dart' show albumProvider, playlistProvider;
 import '../update.dart';
 import '../download_quality.dart';
@@ -204,6 +205,7 @@ class SettingsScreen extends ConsumerWidget {
             value: privateOn,
             onChanged: (v) => ref.read(privateSessionProvider.notifier).set(v),
           ),
+          const AnonymousSwitch(),
           SwitchListTile(
             secondary: const Icon(Icons.history),
             title: const Text('Scrobble plays'),

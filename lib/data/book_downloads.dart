@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/anonymous.dart';
 import '../core/settings.dart';
 import 'audiobooks.dart';
 import 'keep_awake.dart';
@@ -101,16 +102,46 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
     return BookDownloads(kept: kept);
   }
 
-  void _save(Map<String, KeptBook> kept) =>
-      prefs.setString('bookDownloads', jsonEncode([for (final k in kept.values) k.toJson()]));
+  /// (Those of anonymous mode aren't written down; the others are as they are now, also while it's on.)
+  void _save(Map<String, KeptBook> kept) => keptPrefs.setString(
+    'bookDownloads',
+    jsonEncode([for (final k in kept.values) if (!_isAnonymous(k)) k.toJson()]),
+  );
+
+  static bool _isAnonymous(KeptBook k) => k.tracks.any((t) => isAnonymousFile(t.url));
 
   static Future<Directory> Function(String bookId) dir = (bookId) async =>
       Directory(p.join((await getApplicationSupportDirectory()).path, 'audiobooks', bookId));
+
+  /// Where a book is kept that was downloaded in anonymous mode.
+  static Directory _anonymousDir(String bookId) => Directory(p.join(anonymousFolder!, 'audiobooks', bookId));
+
+  final _anonymousNow = <String>{}; // books on their way since anonymous mode
+
+  /// Anonymous mode ends: its books aren't here any more, and one on its way stops. (Their folder goes with the mode's:
+  /// data/anonymous_mode.dart.)
+  Future<int> forgetAnonymous() async {
+    for (final id in _anonymousNow.toList()) {
+      cancel(id);
+    }
+    for (var i = 0; i < 50 && _anonymousNow.isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    final had = state.kept.values.where(_isAnonymous).length;
+    state = BookDownloads(
+      kept: {for (final e in state.kept.entries) if (!_isAnonymous(e.value)) e.key: e.value},
+      progress: state.progress,
+      failed: state.failed,
+    );
+    return had;
+  }
 
   /// Download a book's files (from a play session, so the addresses carry your token).
   Future<void> download(AbsAccount a, Book b, {HttpClient? http, AbsClient? client}) async {
     if (state.kept.containsKey(b.id) || state.progress.containsKey(b.id)) return;
     _stop.remove(b.id);
+    final hidden = anonymous;
+    if (hidden) _anonymousNow.add(b.id);
     state = BookDownloads(kept: state.kept, progress: {...state.progress, b.id: 0}, failed: {...state.failed}..remove(b.id));
     final c = client ?? AbsClient(a);
     final h = http ?? HttpClient();
@@ -133,7 +164,7 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
       final (session, tracks, _) = await c.play(b.id, download: true);
       c.close(session, null, b.duration).catchError((_) {}); // nothing was played: your place stays as it is
       final full = await c.book(b.id).catchError((_) => b);
-      final d = await dir(b.id);
+      final d = hidden ? _anonymousDir(b.id) : await dir(b.id);
       final total = tracks.fold<double>(0, (s, t) => s + t.duration);
       var done = 0.0;
       final local = <BookTrack>[];
@@ -178,6 +209,7 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
         failed: stopped ? state.failed : {...state.failed, b.id: '$e'},
       );
     } finally {
+      _anonymousNow.remove(b.id);
       wifi.close();
       c.dispose();
       if (http == null) h.close();
@@ -196,11 +228,12 @@ class BookDownloadsNotifier extends Notifier<BookDownloads> {
   }
 
   Future<void> remove(String id) async {
+    final hidden = state.kept[id] != null && _isAnonymous(state.kept[id]!);
     final kept = {...state.kept}..remove(id);
     _save(kept);
     state = BookDownloads(kept: kept, progress: state.progress, failed: state.failed);
     try {
-      final d = await dir(id);
+      final d = hidden ? _anonymousDir(id) : await dir(id);
       if (await d.exists()) await d.delete(recursive: true);
     } catch (_) {}
   }

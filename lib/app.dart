@@ -41,6 +41,7 @@ import 'ui/screens/settings.dart';
 import 'ui/screens/fix_details.dart';
 import 'ui/screens/people.dart';
 import 'ui/screens/account.dart';
+import 'ui/anonymous.dart';
 import 'ui/tab_bar.dart';
 import 'data/updates.dart';
 import 'ui/state.dart';
@@ -126,7 +127,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       ShellRoute(
         builder: (ctx, state, child) => isDesktop
-            ? FileDropArea(child: DesktopShell(location: state.uri.toString(), banner: const _ServerTrouble(), child: child))
+            ? FileDropArea(child: DesktopShell(location: state.uri.toString(), banner: const _Strips(), child: child))
             : _Shell(location: state.uri.path, child: child),
         routes: [
           GoRoute(
@@ -246,6 +247,14 @@ final routerProvider = Provider<GoRouter>((ref) {
 Page<void> _page(GoRouterState s, Widget child) =>
     isDesktop ? encoreHost.desktopPage(key: s.pageKey, child: child) : MaterialPage(key: s.pageKey, child: child);
 
+/// What's said above the player on every page: that anonymous mode is on, and what's wrong with the server.
+class _Strips extends StatelessWidget {
+  const _Strips();
+  @override
+  Widget build(BuildContext context) =>
+      const Column(mainAxisSize: MainAxisSize.min, children: [AnonymousStrip(), _ServerTrouble()]);
+}
+
 /// A plain-words strip above the player when the server answers but can't play music.
 class _ServerTrouble extends ConsumerWidget {
   const _ServerTrouble();
@@ -331,7 +340,7 @@ class _Shell extends ConsumerWidget {
         ),
         bottomNavigationBar: const Column(
           mainAxisSize: MainAxisSize.min,
-          children: [_ServerTrouble(), MiniPlayer(), SizedBox(height: 8)],
+          children: [_Strips(), MiniPlayer(), SizedBox(height: 8)],
         ),
       );
     }
@@ -370,7 +379,7 @@ class _Shell extends ConsumerWidget {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const _ServerTrouble(),
+          const _Strips(),
           const MiniPlayer(),
           EncoreTabBar(
             tabs: tabs,

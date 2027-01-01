@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/anonymous.dart';
 import '../core/settings.dart';
 import 'account.dart';
 import 'db.dart';
@@ -351,6 +352,7 @@ class Repo {
 
   /// (a copy that can't be written stops nothing: the next sync makes it anew)
   static Future<void> _kept(Future<void> Function() write) async {
+    if (anonymous) return;
     try {
       await write();
     } catch (_) {}
@@ -789,6 +791,8 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
 
   String? _copyOf(Song s) {
     for (final (song, path) in _copies[_recording(s)] ?? const <(Song, String)>[]) {
+      // (in anonymous mode a song gets a file of its own, which goes with the mode, and is listed for that one only)
+      if (anonymous && !isAnonymousFile(path)) continue;
       if (sameRecording(song, s)) return path;
     }
     return null;
@@ -796,6 +800,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
 
   String? _downloadingCopyOf(Song s) {
     for (final song in _inFlight[_recording(s)] ?? const <Song>[]) {
+      if (anonymous && _queue[song.id]?.hidden != true) continue;
       if (sameRecording(song, s)) return song.id;
     }
     return null;
@@ -866,12 +871,12 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
       // files replaced by smaller copies while the player was using them (an older Encore could also list
       // the file a song still has)
       final now = {for (final (_, path, _) in rows) path};
-      for (final p in prefs.getStringList('deleteLater') ?? const <String>[]) {
+      for (final p in keptPrefs.getStringList('deleteLater') ?? const <String>[]) {
         try {
           if (!now.contains(p)) File(p).deleteSync();
         } catch (_) {}
       }
-      prefs.remove('deleteLater');
+      keptPrefs.remove('deleteLater');
       final m = {for (final (song, path, _) in rows) song.id: path};
       final bad = <String>[];
       final ok = <String, bool>{};
@@ -960,6 +965,9 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   String get _ownFolder => p.basenameWithoutExtension(ref.read(dbProvider).file);
   Future<Directory> _ownDir() async => Directory(p.join((await musicDir()).path, _ownFolder));
 
+  /// The same for what's downloaded in anonymous mode.
+  Directory _anonymousDir() => Directory(p.join(anonymousFolder!, 'music', _ownFolder));
+
   /// Downloads from before each had its own folder (Encore 1.10 and older) all sit in [musicDir] itself, and
   /// may be another account's download too: a file there stays while another library still lists it.
   Future<bool> _sharedFile(String path) async {
@@ -991,7 +999,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
 
   void _saveQueue() {
     if (_disposed) return;
-    prefs.setString('downloadQueue', jsonEncode([for (final q in _queue.values) q.toJson()]));
+    keptPrefs.setString('downloadQueue', jsonEncode([for (final q in _queue.values) if (!q.hidden) q.toJson()]));
   }
 
   /// [manual]: picked one by one (song menu), so switching off a collection never removes it.
@@ -1018,7 +1026,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
         (_waiting[twin] ??= []).add(song); // gets that file when it arrives
         continue;
       }
-      _queue[song.id] = _Queued(song, s.downloadFormat, s.downloadBitrate);
+      _queue[song.id] = _Queued(song, s.downloadFormat, s.downloadBitrate, hidden: anonymous);
       (_inFlight[_recording(song)] ??= []).add(song);
       added.add(song.id);
     }
@@ -1046,6 +1054,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   /// Soon: saves the covers of downloaded songs that aren't on the phone yet (the song's, its album's,
   /// its artist's and its playlists'), and drops those of songs that were removed. One pass at a time.
   void saveCovers() {
+    if (anonymous) return; // the next pass after it
     _coverSoon?.cancel();
     _coverSoon = Timer(const Duration(seconds: 3), () {
       if (_disposed) return;
@@ -1108,6 +1117,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   /// Soon: looks up the lyrics of downloaded songs that have none saved yet (or old ones), one at a time, and
   /// drops those of songs that were removed. One pass at a time.
   void saveLyrics() {
+    if (anonymous) return;
     _lyricsSoon?.cancel();
     _lyricsSoon = Timer(const Duration(seconds: 5), () {
       if (_disposed) return;
@@ -1221,7 +1231,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final guess = raw ? q.song.size : sizeAt(q.song, q.kbps); // when the server doesn't say how big
     int? from; // what was here of it when it began
     try {
-      final dir = await _ownDir();
+      final dir = q.hidden ? _anonymousDir() : await _ownDir();
       final net = _net ??= HttpClient()
         ..connectionTimeout = const Duration(seconds: 20)
         ..idleTimeout = const Duration(seconds: 30);
@@ -1319,7 +1329,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     state = state.copy(files: {...state.files, id: path}, progress: {...state.progress}..remove(id));
     await kept;
     if (before != null && before != path && !state.files.containsValue(before) && !await _sharedFile(before)) {
-      await prefs.setStringList('deleteLater', [...?prefs.getStringList('deleteLater'), before]);
+      await keptPrefs.setStringList('deleteLater', [...?keptPrefs.getStringList('deleteLater'), before]);
     }
     for (final twin in _waiting.remove(id) ?? const <Song>[]) {
       await _alias(twin, path);
@@ -1343,7 +1353,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   /// The partial files of songs that are called off.
   Future<void> _deleteParts(Set<String> ids) async {
     // (and one left in the shared folder from before, which nothing will carry on with now)
-    for (final dir in [await _ownDir(), await musicDir()]) {
+    for (final dir in [await _ownDir(), await musicDir(), if (anonymousFolder != null) _anonymousDir()]) {
       try {
         await for (final f in dir.list()) {
           // <song>.<format>.part, and .part-of (which version it's from)
@@ -1435,6 +1445,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     final byPath = <String, List<Song>>{};
     for (final (song, path, _) in await ref.read(dbProvider).downloads()) {
       if (isPodcastId(song.id)) continue; // episodes stay as the show published them
+      if (isAnonymousFile(path)) continue; // gone soon
       (byPath[path] ??= []).add(song);
     }
     final out = <(List<Song>, String, int)>[];
@@ -1535,7 +1546,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     if (await _sharedFile(oldPath)) {
       // another account's download too: it keeps the old file
     } else if (busy) {
-      await prefs.setStringList('deleteLater', [...?prefs.getStringList('deleteLater'), oldPath]);
+      await keptPrefs.setStringList('deleteLater', [...?keptPrefs.getStringList('deleteLater'), oldPath]);
     } else {
       try {
         await File(oldPath).delete();
@@ -1597,6 +1608,11 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     }
     final manual = (prefs.getStringList('manualDownloads') ?? const <String>[]).toSet()..removeAll(all);
     prefs.setStringList('manualDownloads', manual.toList());
+    if (anonymous) {
+      // taken off the device, which lasts
+      final was = keptPrefs.getStringList('manualDownloads') ?? const <String>[];
+      keptPrefs.setStringList('manualDownloads', [for (final id in was) if (!all.contains(id)) id]);
+    }
     if (dequeued) _saveQueue();
     final gen = _gen;
     final rows = ref.read(dbProvider).removeDownloads(all);
@@ -1618,11 +1634,50 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
     _lyricsChecked.removeAll(all);
   }
 
+  /// Anonymous mode ends: what was downloaded in it isn't on this device any more, and what's on its way stops. (The
+  /// files themselves go with the mode's folder: data/anonymous_mode.dart.) How many songs there were.
+  Future<int> forgetAnonymous() async {
+    final had = {for (final e in state.files.entries) if (isAnonymousFile(e.value)) e.key};
+    final coming = {for (final q in _queue.values) if (q.hidden) q.song.id};
+    final running = coming.intersection(_running);
+    for (final id in coming) {
+      final q = _queue.remove(id)!;
+      _inFlight[_recording(q.song)]?.removeWhere((s) => s.id == id);
+      _waiting.remove(id);
+    }
+    _cancel.addAll(running);
+    state = state.copy(
+      files: {...state.files}..removeWhere((id, _) => had.contains(id)),
+      progress: {...state.progress}..removeWhere((id, _) => coming.contains(id)),
+    );
+    for (final l in _copies.values) {
+      l.removeWhere((e) => isAnonymousFile(e.$2));
+    }
+    await ref.read(dbProvider).removeDownloads(had);
+    // one that's writing its file stops first: a moment, or at once when its connection hangs
+    for (var i = 0; i < 30 && _running.any(running.contains); i++) {
+      if (i == 10) {
+        _net?.close(force: true);
+        _net = null;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    // (one that arrived while it was called off)
+    final late = {for (final e in state.files.entries) if (isAnonymousFile(e.value)) e.key};
+    await ref.read(dbProvider).removeDownloads(late);
+    return had.length + late.length;
+  }
+
   // ── Collections kept downloaded (like Spotify's download switch) ──
   bool isPinned(String key) => state.pins.contains(key);
 
   void _savePins(Set<String> pins) {
     prefs.setStringList('downloadPins', pins.toList());
+    if (anonymous) {
+      // one switched off stays off (else its songs would come back); one switched on goes with the mode
+      final was = keptPrefs.getStringList('downloadPins') ?? const <String>[];
+      keptPrefs.setStringList('downloadPins', [for (final k in was) if (pins.contains(k)) k]);
+    }
     state = state.copy(pins: pins);
   }
 
@@ -1663,7 +1718,7 @@ class DownloadsNotifier extends Notifier<DownloadsState> {
   /// Download what's new in every kept collection (songs added to a playlist, newly hearted songs...). Returns
   /// how many songs that set off.
   Future<int> refreshPins() async {
-    if (!ref.read(repoProvider).online) return 0;
+    if (!ref.read(repoProvider).online || anonymous) return 0; // (what's new would go with the mode)
     await loaded;
     final fresh = <String>{};
     for (final k in state.pins) {
@@ -1719,7 +1774,8 @@ final downloadsProvider = NotifierProvider<DownloadsNotifier, DownloadsState>(Do
 
 /// A song waiting to download, and how (kept across restarts in the 'downloadQueue' setting).
 class _Queued {
-  _Queued(this.song, this.format, this.kbps);
+  _Queued(this.song, this.format, this.kbps, {this.hidden = false});
+  final bool hidden; // asked for in anonymous mode: it goes when that ends
   final Song song;
   final String format; // 'raw' (the original file) or what the server converts to, e.g. 'opus'
   final int kbps;

@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/anonymous.dart';
 import '../core/settings.dart';
 import 'db.dart';
 import 'jam.dart';
@@ -208,6 +209,7 @@ class AccountNotifier extends AsyncNotifier<Credentials?> {
   /// throws [AccountsBusy], with nothing changed.
   Future<void> _alone(Future<void> Function() change) async {
     if (_changing) throw const AccountsBusy();
+    if (anonymous) throw const AnonymousRefused(); // (the settings of both accounts are moved about)
     _changing = true;
     try {
       await change();

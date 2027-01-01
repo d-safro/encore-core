@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/anonymous.dart';
 import 'lyrics_translation.dart' show LyricsTranslation;
 import 'models.dart';
 import 'search_text.dart';
@@ -59,6 +60,7 @@ class SavedLyrics {
   }
 
   Future<void> write(String server, String id, SavedLyric l) async {
+    if (anonymous) return;
     _words.remove('$server\n$id');
     final f = _file(server, id);
     await f.parent.create(recursive: true);

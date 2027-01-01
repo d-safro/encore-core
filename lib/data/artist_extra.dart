@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/anonymous.dart';
 import 'library.dart';
 import 'models.dart';
 
@@ -21,6 +22,7 @@ class ArtistExtra {
 const _ua = {'User-Agent': 'Encore music player (https://github.com/d-safro/encore)'};
 
 Future<dynamic> _get(Uri u) async {
+  if (anonymous) return null; // (the artist's name would be told)
   final r = await http.get(u, headers: _ua).timeout(const Duration(seconds: 10));
   if (r.statusCode != 200) return null;
   return jsonDecode(utf8.decode(r.bodyBytes));
