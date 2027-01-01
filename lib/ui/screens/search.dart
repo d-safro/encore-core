@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/appearance.dart';
 import '../../core/settings.dart';
 import '../../data/library.dart';
 import '../../data/models.dart';
+import '../../data/podcast_search.dart';
 import '../../playback/handler.dart';
 import '../actions.dart';
 import '../../data/song_id.dart' show canIdentify;
@@ -19,11 +21,13 @@ import '../../data/playlist_covers.dart' show playlistCoversProvider, shownPlayl
 import '../state.dart' show genresProvider, mediaItemProvider, playlistsProvider;
 import '../sheets.dart';
 import '../widgets.dart';
+import 'podcasts.dart' show EpisodeTile, PodcastCard, playEpisodeAgain, podcastNamesProvider;
 
-/// One entry in "Recent searches": a song, album or artist you opened from search, or a search you typed.
+/// One entry in "Recent searches": a song, album, artist, podcast or episode you opened from search, or a
+/// search you typed.
 class RecentItem {
   RecentItem(this.kind, this.id, this.title, {this.subtitle = '', this.cover = '', this.song});
-  final String kind; // song, album, artist, query
+  final String kind; // song, album, artist, podcast, episode, query
   final String id, title, subtitle, cover;
   final Song? song;
 
@@ -101,6 +105,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   List<LyricFind<Song>> _lyrics = const []; // the songs that have the words in their lyrics, with the line
   String _lyricsFor = ''; // what was typed when they were asked for (they're shown for that only)
   String _query = '';
+  String _episodesOpen = ''; // the search whose episodes are all listed (a few are, at first)
   bool _loading = false;
   String? _error;
   int _seq = 0;
@@ -206,6 +211,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
   }
 
+  /// Only words were typed: the filters (artist:, lyrics:, …) are about music.
+  bool get _plainWords {
+    final q = SearchQuery.parse(_query);
+    return q.terms.isNotEmpty && !q.hasFilters;
+  }
+
   void _remember(String q) {
     if (q.isEmpty) return;
     addRecent(RecentItem('query', q, q));
@@ -235,7 +246,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     titleSpacing: 8,
     title: SearchBar(
       controller: _ctl,
-      hintText: offline ? 'Search your downloads' : 'Songs, artists, albums, lyrics',
+      hintText: offline ? 'Search your downloads' : 'Music, podcasts, lyrics',
       leading: const Icon(Icons.search),
       trailing: [
         if (_ctl.text.isEmpty && !offline && canIdentify)
@@ -273,8 +284,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           Icons.search_rounded,
           'Search your library',
           hint:
-              'Songs, albums, artists and playlists, or a line you remember from a song. The spelling doesn\'t '
-              'have to be right. To narrow it down: artist:queen, genre:jazz, year:1975 or year:80s.',
+              'Songs, albums, artists, playlists and podcasts, or a line you remember from a song. The spelling '
+              'doesn\'t have to be right. To narrow it down: artist:queen, genre:jazz, year:1975 or year:80s.',
           scrolls: true,
         );
       }
@@ -297,6 +308,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               leading: switch (h.kind) {
                 'query' => const SizedBox(width: 48, height: 48, child: Icon(Icons.history)),
                 'artist' => Cover(h.cover, size: 48, circle: true, icon: Icons.person),
+                'podcast' || 'episode' => Cover(h.cover, size: 48, radius: 6, icon: Icons.podcasts_rounded),
                 _ => Cover(h.cover, size: 48, radius: 6, icon: Icons.music_note_outlined),
               },
               title: Text(h.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -323,6 +335,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     context.push('/artist/${h.id}');
                   case 'album':
                     context.push('/album/${h.id}');
+                  case 'podcast':
+                    context.push('/podcast/${h.id}');
+                  case 'episode':
+                    if (h.song != null) playEpisodeAgain(ref, h.song!);
                   case 'song':
                     final x = h.song;
                     if (x == null) return;
@@ -363,12 +379,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final genres = [
       for (final i in matchNames(_query, [for (final g in allGenres) g.name]).take(4)) allGenres[i],
     ];
-    if (r.isEmpty && local.isEmpty && lyrics.isEmpty && playlists.isEmpty && genres.isEmpty) {
+    // the podcasts you follow, and their episodes: searched here too (podcast_search.dart)
+    final names = ref.watch(podcastNamesProvider).value;
+    final podcasts = names?.find(_query) ?? PodcastNames.none;
+    // shows you don't follow are looked for only when asked: that search goes to Apple's directory
+    final morePodcasts = names != null && names.supported && !ref.watch(offlineProvider) && _plainWords
+        ? '/podcasts/add?q=${Uri.encodeQueryComponent(_query)}'
+        : null;
+    if (r.isEmpty && local.isEmpty && lyrics.isEmpty && playlists.isEmpty && genres.isEmpty && podcasts.isEmpty) {
       if (_loading) return const SizedBox.shrink();
+      if (names == null || !names.complete) {
+        return const Align(alignment: Alignment.topCenter, child: LinearProgressIndicator(minHeight: 2));
+      }
       return EmptyState(
         Icons.search_off_rounded,
         'Nothing found for "$_query"',
         hint: 'Try fewer words, or a line you remember from the song.',
+        action: morePodcasts == null
+            ? null
+            : TextButton.icon(
+                icon: const Icon(Icons.podcasts_rounded),
+                label: const Text('Find new podcasts'),
+                onPressed: () {
+                  _remember(_query);
+                  context.push(morePodcasts);
+                },
+              ),
         scrolls: true,
       );
     }
@@ -377,6 +413,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       remember();
       _rememberSong(x);
     }
+
+    final shows = podcasts.shows.isEmpty
+        ? null
+        : Shelf(
+            title: 'Podcasts',
+            children: [
+              for (final p in podcasts.shows)
+                PodcastCard(
+                  p,
+                  width: AppLook.of(context).cardWidth,
+                  onOpen: () {
+                    remember();
+                    addRecent(
+                      RecentItem(
+                        'podcast',
+                        p.id,
+                        p.title,
+                        subtitle: ['Podcast', if (p.author.isNotEmpty) p.author].join(' · '),
+                        cover: p.coverArt,
+                      ),
+                    );
+                  },
+                ),
+            ],
+          );
+    final allEpisodes = _episodesOpen == _query;
 
     return NotificationListener<ScrollStartNotification>(
       onNotification: (_) {
@@ -403,6 +465,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
               ],
             ),
+          // a show by its name is above the songs; a guess at a misspelt one is below them
+          if (podcasts.exact) ?shows,
           if (songs.isNotEmpty) ...[
             // an account with its own library: its songs first, then what else the server has (each can be added)
             if (firstOther != 0) const SectionTitle('Songs'),
@@ -439,6 +503,50 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     },
                   ),
               ],
+            ),
+          if (!podcasts.exact) ?shows,
+          if (podcasts.episodes.isNotEmpty) ...[
+            const SectionTitle('Episodes'),
+            for (final e in podcasts.episodes.take(allEpisodes ? podcasts.episodes.length : 5))
+              EpisodeTile(
+                e,
+                showCover: true,
+                onOpen: () {
+                  remember();
+                  addRecent(
+                    RecentItem(
+                      'episode',
+                      e.id,
+                      e.title,
+                      subtitle: ['Episode', if (e.show.isNotEmpty) e.show].join(' · '),
+                      cover: e.coverArt,
+                      song: e.toSong(),
+                    ),
+                  );
+                },
+              ),
+            if (!allEpisodes && podcasts.episodes.length > 5)
+              Center(
+                child: TextButton(
+                  onPressed: () => _safeSetState(() => _episodesOpen = _query),
+                  child: Text('Show more (${podcasts.episodes.length - 5})'),
+                ),
+              ),
+          ],
+          if (morePodcasts != null)
+            ListTile(
+              leading: const SizedBox(width: 46, height: 46, child: Icon(Icons.podcasts_rounded)),
+              title: const Text('Find new podcasts'),
+              subtitle: Text(
+                'Look for "$_query" in shows you don\'t follow',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                remember();
+                context.push(morePodcasts);
+              },
             ),
           if (playlists.isNotEmpty) ...[
             const SectionTitle('Playlists'),
