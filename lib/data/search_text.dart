@@ -402,11 +402,12 @@ class _Term {
 
 /// A song, album or artist as search sees it (its names folded with [fold]).
 class SearchEntry {
-  const SearchEntry(this.id, this.name, {this.artist = '', this.album = '', this.genre = '', this.year = 0});
+  const SearchEntry(this.id, this.name, {this.artist = '', this.album = '', this.genre = '', this.year = 0, this.at = 0});
   final String id;
   final String name; // a song's title, an album's or an artist's name
   final String artist, album, genre;
   final int year;
+  final int at; // when it came out, where the newer of two that match as well comes first (podcasts)
 }
 
 /// What to look for, ready to match.
@@ -581,10 +582,10 @@ class SearchIndex {
     return SearchIndex._(songs, albums, artists, _Vocab(words));
   }
 
-  List<_Plan> _plans(SearchQuery q) => [
+  List<_Plan> _plans(SearchQuery q, {bool spare = true}) => [
     _Plan(q, _vocab, false, 0), // as typed (words the library doesn't have: the nearest it has)
     _Plan(q, _vocab, true, 0), // every word may be a near one
-    if (q.terms.length >= 3) _Plan(q, _vocab, true, 1), // and one may be missing
+    if (spare && q.terms.length >= 3) _Plan(q, _vocab, true, 1), // and one may be missing
   ];
 
   static List<String> _best(List<SearchEntry> all, List<int> at, List<int> scores, int limit) {
@@ -592,6 +593,7 @@ class SearchIndex {
       ..sort((x, y) {
         if (scores[x] != scores[y]) return scores[y] - scores[x];
         final a = all[at[x]], b = all[at[y]];
+        if (a.at != b.at) return b.at - a.at;
         final n = a.name.compareTo(b.name);
         return n != 0 ? n : a.id.compareTo(b.id);
       });
@@ -641,10 +643,11 @@ class SearchIndex {
     }
   }
 
-  /// The songs that match, best first, at once (for a short list: the files on this device).
-  List<String> songsNow(SearchQuery q, {int limit = 100}) {
+  /// The songs that match, best first, at once (for a short list: the files on this device). Without [spare],
+  /// every word has to be there.
+  List<String> songsNow(SearchQuery q, {int limit = 100, bool spare = true}) {
     if (!q.hasNames) return const [];
-    for (final plan in _plans(q)) {
+    for (final plan in _plans(q, spare: spare)) {
       final at = <int>[], scores = <int>[];
       for (var from = 0; from < songs.length; from += _chunk) {
         _scan(songs, plan.song, from, at, scores);
