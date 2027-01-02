@@ -15,6 +15,7 @@ import '../actions.dart';
 import '../../data/song_id.dart' show canIdentify;
 import '../whats_playing.dart';
 import '../../core/platform.dart' show isDesktop;
+import '../../core/anonymous.dart';
 import '../../data/local_files.dart' show localLibraryProvider;
 import '../../data/search_text.dart';
 import '../../data/playlist_covers.dart' show playlistCoversProvider, shownPlaylistCover;
@@ -74,10 +75,13 @@ List<RecentItem> recentSearches() {
 }
 
 void _saveRecents(List<RecentItem> l) =>
-    prefs.setString('recentSearch', jsonEncode(l.take(30).map((e) => e.toJson()).toList()));
+    keptPrefs.setString('recentSearch', jsonEncode(l.take(30).map((e) => e.toJson()).toList()));
 
-void addRecent(RecentItem r) =>
-    _saveRecents([r, ...recentSearches().where((x) => !(x.kind == r.kind && x.id == r.id))]);
+/// (Not in anonymous mode. Taking searches out of the list works in it too, and lasts.)
+void addRecent(RecentItem r) {
+  if (anonymous) return;
+  _saveRecents([r, ...recentSearches().where((x) => !(x.kind == r.kind && x.id == r.id))]);
+}
 
 void removeRecent(RecentItem r) =>
     _saveRecents(recentSearches().where((x) => !(x.kind == r.kind && x.id == r.id)).toList());
@@ -296,8 +300,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               'Recent searches',
               trailing: TextButton(
                 onPressed: () => _safeSetState(() {
-                  prefs.remove('recentSearch');
-                  prefs.remove('searchHistory');
+                  keptPrefs.remove('recentSearch');
+                  keptPrefs.remove('searchHistory');
                 }),
                 child: const Text('Clear all'),
               ),

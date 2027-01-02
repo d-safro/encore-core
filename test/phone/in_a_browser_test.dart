@@ -15,10 +15,10 @@ void main() {
   Future<Set<String>> readAll(WidgetTester t) async {
     final seen = <String>{};
     final list = find.byType(Scrollable).hitTestable().first;
-    for (var i = 0; i < 60 && !seen.contains('Skip back'); i++) {
+    for (var i = 0; i < 180 && !seen.contains('Skip back'); i++) {
       seen.addAll([for (final w in t.widgetList<Text>(find.byType(Text))) w.data ?? '']);
       final at = t.state<ScrollableState>(list).position;
-      at.jumpTo(at.pixels + 300);
+      at.jumpTo(at.pixels + 100); // (small steps: a big one went past the end of Playback to those pictures)
       await t.pump(const Duration(milliseconds: 100));
     }
     return seen;

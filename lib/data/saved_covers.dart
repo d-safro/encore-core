@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/anonymous.dart';
 import 'cover_cache.dart';
 
 /// Covers kept on the phone for the downloaded songs (the song's own picture, its album's, its artist's,
@@ -112,6 +113,7 @@ class SavedCovers {
   /// Keeps [bytes] as the picture of [id] at [size]. Navidrome's "no cover" image (or an error) is noted as
   /// "none", so it isn't asked for again.
   Future<void> save(String server, String id, int size, List<int> bytes) async {
+    if (anonymous) return;
     final key = _key(server, id, size);
     if (isNoCover(bytes)) {
       _index[key] = '';

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../core/anonymous.dart';
 import '../core/settings.dart';
 import 'artist_extra.dart' show normName;
 
@@ -119,6 +120,7 @@ class OnlineShow {
 const _ua = {'User-Agent': 'Encore music player (https://github.com/d-safro/encore)'};
 
 Future<dynamic> _getJson(Uri u) async {
+  if (anonymous) return null; // (the show's or the maker's name would be told)
   final r = await http.get(u, headers: _ua).timeout(const Duration(seconds: 10));
   if (r.statusCode != 200) return null;
   return jsonDecode(utf8.decode(r.bodyBytes));

@@ -12,6 +12,7 @@ import '../data/my_library.dart';
 import '../data/subsonic.dart';
 import '../playback/handler.dart';
 import 'actions.dart';
+import 'anonymous.dart';
 import 'screens/login.dart';
 
 /// Your picture, the switcher it opens, and switching itself. Used by Home (the phone) and meant for the desktop's
@@ -200,6 +201,7 @@ class AccountSwitcherPanel extends ConsumerWidget {
               child: const Text('Manage your account'),
             ),
           ),
+          const AnonymousSwitch(inPanel: true),
           const Divider(height: 16),
         ],
         for (final e in others)

@@ -15,6 +15,7 @@ import 'app.dart';
 import 'core/platform.dart';
 import 'core/settings.dart';
 import 'data/account.dart';
+import 'data/anonymous_mode.dart';
 import 'data/cover_cache.dart';
 import 'data/safe_store.dart';
 import 'data/saved_covers.dart';
@@ -28,6 +29,7 @@ import 'data/subsonic.dart';
 import 'core/host.dart';
 import 'playback/handler.dart';
 import 'playback/local_open.dart';
+import 'playback/quiet_handler.dart';
 
 /// Starts Encore: each app's main() calls this with its own [host] (see core/host.dart).
 Future<void> runEncore(EncoreHost host, List<String> args) async {
@@ -48,6 +50,7 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
   if (isWeb) await SafeStore.check();
   final keyring = await keyringWorks();
   libraryDb = await LibraryDb.open(file: keyring ? await _dbFile() : 'encore.db'); // each server has its own copy
+  await deleteAnonymousLeftovers(); // closed in the middle of anonymous mode: before the downloads are looked at
   // the covers kept with the downloads: before the player, which shows them on the lock screen
   // (not in a browser: there are no downloads and no folder to keep them in, and both stay null, which every
   // reader of them already takes as "nothing saved")
@@ -81,8 +84,9 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
         .then((_) => container.read(downloadsProvider.notifier).adoptOldDownloads());
   }
 
-  audioHandler = await AudioService.init(
-    builder: () => EncoreAudioHandler(container),
+  // (the system gets it through a QuietHandler, which shows it nothing in anonymous mode; Encore itself has the player)
+  await AudioService.init(
+    builder: () => QuietHandler(audioHandler = EncoreAudioHandler(container), hidePlaying: isDesktop),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'dev.safro.encore.playback',
       androidNotificationChannelName: 'Playback',
@@ -93,7 +97,7 @@ Future<void> runEncore(EncoreHost host, List<String> args) async {
     ),
   );
 
-  await host.afterPlayer(audioHandler, container); // the tray (desktop), the home-screen widget (phone)
+  await host.afterPlayer(QuietHandler(audioHandler), container); // the tray (desktop), the home-screen widget (phone)
   container.read(jamProvider); // picks up a Jam that was running when the app closed
   // music that's only on this device (local_files.dart): Android's MediaStore; the desktop set its own source
   // (a browser has no music of its own: localSource stays the one that finds nothing)

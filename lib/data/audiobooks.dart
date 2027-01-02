@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/anonymous.dart';
 import '../playback/episode_places.dart';
 import 'devices.dart' show deviceId;
 import 'models.dart';
@@ -147,6 +148,7 @@ class AbsAccountNotifier extends Notifier<AbsAccount?> {
   }
 
   Future<void> signIn(AbsAccount a) async {
+    if (anonymous) throw const AnonymousRefused();
     await _store.write(key: 'absServer', value: a.base);
     await _store.write(key: 'absToken', value: a.token);
     await _store.write(key: 'absUser', value: a.user);
@@ -520,12 +522,17 @@ Future<Book?> bookNow(String songId) async {
 Future<bool> bookMoved(String songId) async {
   final n = _now;
   if (n == null || !songId.startsWith('ab-${n.book.id}-')) return false;
+  if (anonymous) return n.reopening ??= _reopen(n).whenComplete(() => n.reopening = null); // (it isn't told a place)
   // (it's told the place it has: you may have gone on elsewhere)
   final at = (await bookNow(songId))?.position ?? n.lastAt;
   return at != null && await _sync(n, at, 0);
 }
 
 Future<bool> _sync(_Listening n, double at, double listened) async {
+  if (anonymous) {
+    _known(n, at); // here only, and only for as long as it's on
+    return false;
+  }
   try {
     await n.client.sync(n.session, at, listened, n.book.duration);
     _known(n, at);
@@ -564,7 +571,7 @@ Future<bool> _reopen(_Listening n) async {
     }
     final at = n.lastAt;
     // (not over a place further on, from another device)
-    if (at != null && there <= at + 1) {
+    if (at != null && there <= at + 1 && !anonymous) {
       await n.client.sync(session, at, 0, n.book.duration).then((_) => _known(n, at)).catchError((_) {});
     }
     if (moved) await onBookAddresses?.call();
@@ -582,7 +589,7 @@ Future<void> stopListening() async {
   try {
     // your place is there already, unless it couldn't be sent. Sent once more it could go over a newer one: the book
     // may have been paused here for days, and gone on elsewhere
-    final at = n.told ? null : n.lastAt;
+    final at = n.told || anonymous ? null : n.lastAt;
     final there = at == null ? null : await n.client.book(n.book.id);
     final further = at != null && there != null && (there.finished || there.position > at);
     await n.client.close(n.session, further ? null : at, n.book.duration);

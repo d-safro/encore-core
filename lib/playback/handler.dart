@@ -24,6 +24,7 @@ import 'levelling.dart';
 import 'not_for_me.dart';
 import 'transitions.dart';
 import 'private_session.dart';
+import '../core/anonymous.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../data/account.dart';
@@ -165,8 +166,9 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   Settings get _settings => container.read(settingsProvider);
 
-  /// A private session is on: nothing is scrobbled, reported or learned from (see private_session.dart).
-  bool get _private => container.read(privateSessionProvider.notifier).on;
+  /// A private session or anonymous mode is on: nothing is scrobbled, reported or learned from (see
+  /// private_session.dart and core/anonymous.dart).
+  bool get _private => anonymous || container.read(privateSessionProvider.notifier).on;
 
   Future<void> _init() async {
     if (!isDesktop) {
@@ -690,6 +692,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   int _castRun = 0; // goes up when casting starts or is stopped: a connection still being made is then dropped
 
   Future<void> startCasting(CastDevice d) async {
+    if (anonymous) {
+      playerNotices.add('Anonymous mode is on: a speaker or TV would show what you play');
+      return;
+    }
     if (castInfo.value != null) await stopCasting();
     final run = ++_castRun;
     castInfo.value = CastInfo(d.name, connecting: true);
@@ -949,7 +955,8 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     ask: (ids) async {
       final c = container.read(clientProvider);
       if (c == null) throw StateError('no server');
-      return c.lookupSongs(ids, fetch: true);
+      // (anonymous mode: nothing is got to keep; the server still plays what it can at once)
+      return c.lookupSongs(ids, fetch: !anonymous);
     },
     clock: () => clock.now(),
     getReady: (id) async {
@@ -965,7 +972,11 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Playing or queueing a song you don't have gets it straight away (the setting is on and the server answers).
   bool get autoGet =>
-      _settings.autoGetSongs && container.read(clientProvider) != null && !container.read(offlineProvider);
+      _settings.autoGetSongs &&
+      container.read(clientProvider) != null &&
+      !container.read(offlineProvider) &&
+      // (a server that can't play them at once would have to download them first, which anonymous mode doesn't ask for)
+      (!anonymous || (fetcher.rules?.instant ?? false));
 
   /// Whether a song can go in the queue: one you don't have only when it's got automatically.
   bool usable(Song s) => (!s.isLookup || autoGet) && canPlay(s);
@@ -1017,6 +1028,10 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final cur = currentSong, f = fetcher[id];
     if (cur == null || cur.id != id || !cur.isLookup || _waitingFor == id || !autoGet) return;
     if (f != null && f.failed) return; // (given up on, by _fetchChanged)
+    if (anonymous) {
+      _giveUp(cur, f); // no download is coming
+      return;
+    }
     _waitFor(cur);
   }
 
@@ -1187,6 +1202,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   Future<void> _giveUp(Song s, FetchInfo? f) async {
     _stopWaiting();
     final why = switch (f?.status) {
+      _ when anonymous => "your server can't play it without downloading it, which anonymous mode doesn't ask for",
       FetchStatus.notFound => 'no copy of it was found',
       FetchStatus.limit => "today's ${fetcher.rules?.perDay ?? 40} new songs are used up",
       _ =>
@@ -1307,6 +1323,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   /// Gets the playing song's picture onto the phone (with the downloads' covers), then shows it.
   Future<void> _fetchArt(Song s) async {
+    if (anonymous) return;
     final c = container.read(clientProvider);
     final store = savedCovers;
     final id = s.coverArt;
@@ -2100,7 +2117,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _podDone = played ? s.id : null;
     final place = EpisodePlace(played ? 0 : pos, played: played, at: now.millisecondsSinceEpoch);
     keepEpisodePlace(s.id, place);
-    if (!known || container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
+    if (!known || anonymous || container.read(offlineProvider)) return; // told when the server is back (_sendPlaces)
     await _sendPlace(c, s.id, place);
   }
 
@@ -2983,6 +3000,7 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   /// Plays that happened offline are sent when the server is reachable again (and when the app starts), and so
   /// are your places in episodes.
   Future<void> flushOfflineScrobbles() async {
+    if (anonymous) return; // they wait until it's over
     unawaited(_sendPlaces());
     final list = prefs.getStringList('pendingScrobbles') ?? [];
     final c = container.read(clientProvider);
@@ -3044,12 +3062,42 @@ class EncoreAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     // the server's queue only knows its own songs: an audiobook's place is kept on Audiobookshelf instead
     final serverSongs = [for (final s in _songs) if (!isAudiobookId(s.id) && !isLocalFileId(s.id)) s.id];
     final cur = _songs.isNotEmpty ? _songs[min(i, _songs.length - 1)].id : null;
-    if (_settings.syncPlayQueue && c != null && !container.read(offlineProvider) && serverSongs.isNotEmpty &&
+    if (_settings.syncPlayQueue && !anonymous && c != null && !container.read(offlineProvider) && serverSongs.isNotEmpty &&
         serverSongs.length <= 1000 && (cur == null || (!isAudiobookId(cur) && !isLocalFileId(cur)))) {
       try {
         await c.savePlayQueue(serverSongs, current: cur, positionMs: pos);
       } catch (_) {}
     }
+  }
+
+  /// Anonymous mode is about to start: what plays is saved as it is now, for when it ends, and nobody is shown it any
+  /// more.
+  Future<void> beforeAnonymous() async {
+    // (kept here at once; the server is told too, and not waited for long when it doesn't answer)
+    await Future.wait([_savePodcast(), _saveQueue()]).timeout(const Duration(seconds: 3), onTimeout: () => const []);
+    _saveTimer?.cancel();
+    if (castInfo.value != null) await stopCasting();
+  }
+
+  /// What plays is no longer shown as playing on the server (anonymous mode has started).
+  Future<void> stopShowing() async {
+    _reportTimer?.cancel();
+    await _report();
+  }
+
+  /// Anonymous mode ended (after [leaveServer]): what was played in it isn't known any more.
+  void forgetAnonymous() {
+    _recentIdsCache = _recentKeysCache = null;
+    _skipStats = null;
+    _history.clear();
+    _queueHistory.clear();
+    _autoUsed.clear();
+    _usedPicks.clear();
+    _nowSong = null;
+    playContext = null;
+    playSource = null;
+    radioSeed = null;
+    _unknowPlace();
   }
 
   /// Switching servers: keep this server's queue where it is (it comes back when you switch back) and stop.

@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/appearance.dart';
 import '../../core/settings.dart';
 import '../../data/account.dart';
+import '../../data/anonymous_mode.dart';
 import '../../data/library.dart';
 import '../../data/lyrics_translation.dart';
 import '../../data/local_files.dart' show isLocalFileId;
@@ -274,7 +275,8 @@ class _TopBar extends ConsumerWidget {
         ? '${s.suffix.toUpperCase()}${s.bitRate != null ? ' · ${s.bitRate} kbps' : ''}'
         : '${fmt.toUpperCase()} · ${wifi ? set.wifiBitrate : set.mobileBitrate} kbps';
     final t = Theme.of(context).textTheme;
-    final private = privateSessionOn(ref.watch(privateSessionProvider), DateTime.now());
+    final hidden = ref.watch(anonymousProvider);
+    final private = hidden || privateSessionOn(ref.watch(privateSessionProvider), DateTime.now());
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: Row(
@@ -296,12 +298,12 @@ class _TopBar extends ConsumerWidget {
                   children: [
                     // the private session's badge: plays aren't counted or shared
                     if (private) ...[
-                      Icon(Icons.lock_rounded, size: 12, color: Theme.of(context).colorScheme.primary),
+                      Icon(hidden ? Icons.visibility_off_rounded : Icons.lock_rounded, size: 12, color: Theme.of(context).colorScheme.primary),
                       const SizedBox(width: 4),
                     ],
                     Flexible(
                       child: Text(
-                        private ? 'Private session${quality.isEmpty ? '' : ' · $quality'}' : quality,
+                        private ? '${hidden ? 'Anonymous mode' : 'Private session'}${quality.isEmpty ? '' : ' · $quality'}' : quality,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.labelSmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),

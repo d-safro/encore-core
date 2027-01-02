@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/platform.dart';
+import '../data/anonymous_mode.dart';
 import '../data/devices.dart';
 import '../data/models.dart' show formatDuration;
 import '../core/settings.dart';
 import '../playback/private_session.dart';
 import '../playback/skip.dart';
 import 'actions.dart';
+import 'anonymous.dart';
 import 'cast_sheet.dart';
 import 'widgets.dart';
 import 'sheets.dart';
@@ -40,6 +42,7 @@ class _DevicesSheet extends ConsumerWidget {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final online = st.online;
+    final hidden = ref.watch(anonymousProvider);
     final privateUntil = ref.watch(privateSessionProvider);
     final privateOn = privateSessionOn(privateUntil, DateTime.now());
     return SafeArea(
@@ -65,7 +68,14 @@ class _DevicesSheet extends ConsumerWidget {
               value: privateOn,
               onChanged: (v) => ref.read(privateSessionProvider.notifier).set(v),
             ),
-            if (st.supported == false)
+            const AnonymousSwitch(),
+            if (hidden)
+              const ListTile(
+                leading: Icon(Icons.info_outline_rounded),
+                title: Text("Your devices aren't connected now"),
+                subtitle: Text("In anonymous mode they don't see this one, and it can't play on them or on a speaker."),
+              )
+            else if (st.supported == false)
               const ListTile(
                 leading: Icon(Icons.info_outline_rounded),
                 title: Text('Your server can\'t connect your devices'),
@@ -81,7 +91,7 @@ class _DevicesSheet extends ConsumerWidget {
                     : 'Open Encore on your computer (same server and account) and it shows up here.'),
               ),
             for (final d in online) _DeviceCard(d),
-            if (can.casting) ...[
+            if (can.casting && !hidden) ...[
             const Divider(height: 24),
             ListTile(
               leading: const Icon(Icons.cast_rounded),

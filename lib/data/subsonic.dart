@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/anonymous.dart';
 import '../core/platform.dart';
 import 'net.dart';
 import 'lyrics_translation.dart' show LyricsTranslation;
@@ -23,6 +24,9 @@ final _jsonFromBytes = utf8.decoder.fuse(json.decoder);
 /// as fast as making the text first, which a page of 500 songs shows. The same result and the same
 /// [FormatException]s as `jsonDecode(utf8.decode(bytes))`.
 Object? jsonFromBytes(List<int> bytes) => _jsonFromBytes.convert(bytes);
+
+/// The [SubsonicException.code] of what anonymous mode held back (never a server's own).
+const anonymousCode = -1;
 
 class SubsonicException implements Exception {
   final int code;
@@ -162,7 +166,22 @@ class SubsonicClient {
   /// The server refused the login in answer to something else than [ping].
   void Function()? onRefused;
 
-  void _notRefused(String method) {
+  /// Anonymous mode: the server is only asked things. What would change something there, or tell it (and through it
+  /// your other devices, Discord, Last.fm...) what you're doing, isn't sent. A call that isn't known to only ask
+  /// counts as one that changes something, so a new one is held back until it's listed here.
+  static bool onlyAsks(String method, [Map<String, dynamic> params = const {}]) => switch (method) {
+    // (with fetch the server downloads the songs, and keeps a note of who asked)
+    'lookupSongs' => params['fetch'] != true,
+    'reportPlayback' => params['state'] == 'stopped', // what was showing goes
+    _ => method.startsWith('get') || method.startsWith('search') || _onlyAsk.contains(method),
+  };
+  static const _onlyAsk = {
+    'ping', 'eventStream', 'findSonicPath', 'translateLyrics', 'identifySong', 'jamTime', //
+    'deviceBye', 'jamEnd', // goodbyes
+  };
+
+  void _notRefused(String method, [Map<String, dynamic> params = const {}]) {
+    if (anonymous && !onlyAsks(method, params)) throw SubsonicException(anonymousCode, anonymousRefusal);
     if (method != 'ping' && (refused?.call() ?? false)) throw LoginRefused('Wrong username or password');
   }
 
@@ -200,7 +219,7 @@ class SubsonicClient {
     List<int> bytes, {
     Duration timeout = const Duration(minutes: 10),
   }) async {
-    _notRefused(method);
+    _notRefused(method, params);
     final u = url(method, params);
     final res = await _send(
       u,
@@ -229,7 +248,7 @@ class SubsonicClient {
     Duration timeout,
     bool post,
   ) async {
-    _notRefused(method);
+    _notRefused(method, params);
     final u = url(method, params, client);
     // long requests (a big queue or playlist) go as a form POST (OpenSubsonic formPost); URLs have a size limit
     final res = await _send(
@@ -729,6 +748,7 @@ class SubsonicClient {
   String? _ndToken;
 
   Future<dynamic> _native(String method, String path, [Object? body]) async {
+    if (anonymous && method != 'GET') throw SubsonicException(anonymousCode, anonymousRefusal);
     Future<http.Response> send() {
       final u = Uri.parse('$base$path');
       final h = {'Content-Type': 'application/json', if (_ndToken != null) 'x-nd-authorization': 'Bearer $_ndToken'};
@@ -799,6 +819,7 @@ class SubsonicClient {
   );
 
   Future<void> _imageCall(Future<http.StreamedResponse> Function() send) async {
+    if (anonymous) throw SubsonicException(anonymousCode, anonymousRefusal);
     try {
       if (_ndToken == null) await _nativeLogin();
     } on SubsonicException {
